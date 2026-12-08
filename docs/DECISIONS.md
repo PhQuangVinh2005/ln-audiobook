@@ -137,3 +137,40 @@ Model licenses: **Qwen3.5-9B Apache-2.0; VieNeu-TTS v3 Turbo weights Apache-2.0*
 See `ENVIRONMENT.md` for revision-specific card links, software details and budget.
 
 **Stop here. M1 and later milestones require a new user instruction.**
+
+---
+
+# Approved post-M0 scope — 2026-12-08
+
+The M0 section above is historical and is preserved unchanged. The user approved
+the following amendments to BUILD_SPEC and authorized **A1 only** for execution.
+
+- **A1:** storage, catalog/library.db, per-book state.db, models, runner, S1/S3/S4,
+  English chapter Markdown, `lnab ingest|status`. Stop, commit and report.
+- **A2:** translation with basic reviewed glossary; revision-aware edit/approval;
+  speech prep, TTS, Markdown/MP3 export; persistent queue/worker and remaining CLI.
+  Stop, commit and report separately.
+- **B:** per-page OCR and real/synthetic-scan distinction.
+- **C:** series glossary, temporal relationships and translation hardening.
+- **D:** localhost Streamlit, thin shared-library client; jobs outside UI script.
+- Commit at internal checkpoints as well as completion. Never commit private data.
+- Work layout is `work/library.db`, `work/books/<id>/`, and future
+  `work/series/<id>/`; source imports are copies, never moves.
+- Markdown segment markers are HTML comments (`<!-- c001-s0001 -->`).
+  Manual edits must never be silently overwritten. Revision-aware import is A2.
+- Reading takes priority; audio requires current chapter approval.
+- Approved chapter-N edits mark later dependent translations and summaries
+  **STALE**, showing the range. Re-translation requires explicit user request;
+  ordinary resume must not automatically schedule stale translations.
+- Glossary is series-wide and incremental, with chronological context snapshots.
+  Graph-shaped SQLite + editable JSON behind a future `RelationshipStore`
+  interface replaces the dedicated graph-server idea. Evidence-backed proposals
+  require review and cannot overwrite approved knowledge or leak future volumes.
+- Keep front matter as metadata; include afterwords as normal reading content.
+- Preserve names, English skills/titles, honorifics pending glossary review,
+  original viewpoint and the novel's tone; policy is in style.yaml and prompts.
+- Use existing Qwen Q4_K_M. Q6_K download and co-residency evaluation are deferred
+  until **after C**, with separate permission. The M0 download budget is expired.
+- Future translation failures block context-dependent later chapters.
+
+A1 adds no model inference, OCR, translation, audio, queue, worker or UI.

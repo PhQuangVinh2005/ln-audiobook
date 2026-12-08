@@ -24,3 +24,10 @@ __pycache__/
 .venv/
 /build/
 /dist/
+*.db
+*.db-wal
+*.db-shm
+*.png
+*.jpg
+*.jpeg
+*.webp

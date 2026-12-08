@@ -3,5 +3,12 @@ names: preserve
 skills_and_titles: keep_english
 viewpoint: preserve_source
 tone: follow_novel
-honorifics: deferred_to_human_reviewed_glossary
-character_relationships_and_address_matrix: deferred
+honorifics: preserve_until_human_reviewed_glossary
+character_relationships_and_address_matrix: evidence_based_human_reviewed_series_glossary
+narration: natural_literary_vietnamese_follow_novel
+front_matter: metadata_only
+afterword: normal_reading_content
+audio: require_current_chapter_approval
+knowledge: series_wide_chronological_snapshots_no_future_spoilers
+approved_edit: mark_later_dependent_translations_and_summaries_stale
+retranslation: explicit_user_request_only
