@@ -1,0 +1,4 @@
+# Basic, manually maintained glossary. Use config/local-glossary.yaml for private
+# series terms and point translate.glossary at it in a private config.
+# Entries: {source: ["Example"], vi: "Example", tts_hint: "", status: approved}
+[]

@@ -255,3 +255,29 @@ Image-only pages are warnings until B; no OCR implementation is authorized.
 Commit checkpoints: (a) foundation fixes/tests, (b) real chapter translation,
 (c) review/approval, (d) TTS/export, (e) durable worker. Pin Ruff in a dev extra.
 Real chapter audio still requires the user's review and explicit approval.
+
+## A2(b) real chapter translation checkpoint
+
+Chapter 1 completed: **130 segments / 7 chunks**, **10,095 completion tokens**,
+**148.052 s** total translation HTTP time across the interrupted and resumed runs,
+**68.185 output tokens/s** including HTTP/prompt processing, and **70.48 decode
+tokens/s** from accumulated server prediction timings. Summary compression took
+three requests and produced 177 English words. Two segment warning entries flag
+possible leftover English; these are heuristic warnings, not literary approval.
+
+Budgeting uses the installed server's `/apply-template` then `/tokenize`, not a
+character-count estimate. Chunk source JSON totaled 8,508 tokens; observed output/
+source-JSON ratio was 1.187 (not a language-only tokenizer ratio). Reserving 1.5×
+plus JSON overhead and a 512-token safety margin fit every request inside 8,192;
+the largest measured prompt + output allowance + safety was 5,043 tokens.
+
+A real **SIGKILL** was sent to the orchestrator after chunk 2 was committed.
+Resume started from those two durable chunks, generated only chunks 3–7, and
+asserted that both saved chunk mtimes were unchanged. Linux parent-death SIGTERM
+prevents owned model children from surviving a killed orchestrator; the next
+service started successfully without terminating unrelated GPU processes.
+An initial harness invocation had an accidentally short one-second timeout and
+was restarted with a 20-minute allowance; it is not counted as the hard-kill test.
+
+Reading files and private chunk/budget/provenance reports remain under ignored
+work/books storage. The chapter is **not approved** and no real-book TTS has run.

@@ -99,12 +99,12 @@ def recover(ctx: StageContext, number: int) -> None:
             ctx.state.record_artifact(relative, unit, "chapter", digest)
         elif not tracked or (path.is_file() and file_hash(path) != tracked["hash"]):
             raise ArtifactConflict(f"Edited again during revision recovery: {relative}")
-    ctx.stage, ctx.unit, ctx.outputs = "chapter", unit, {}
-    ctx.write_json(f"segments/{unit}.json", chapter.model_dump())
-    ctx.write(f"text/{unit}.en.md", markdown(chapter, "en"))
+    writer = ctx.writer("chapter", unit)
+    writer.write_json(f"segments/{unit}.json", chapter.model_dump())
+    writer.write(f"text/{unit}.en.md", markdown(chapter, "en"))
     if all(s.text_vi for s in chapter.segments):
-        ctx.write(f"text/{unit}.vi.md", markdown(chapter, "vi"))
-        ctx.write(f"text/{unit}.vi.txt", plain_text(chapter))
+        writer.write(f"text/{unit}.vi.md", markdown(chapter, "vi"))
+        writer.write(f"text/{unit}.vi.txt", plain_text(chapter))
     with connect(ctx.state.path) as db:
         db.execute("UPDATE chapter_heads SET pending=0 WHERE chapter=?", (number,))
 
@@ -145,3 +145,59 @@ def import_edits(ctx: StageContext, number: int) -> dict:
         ctx.state.set_status(unit, "summary", "STALE", f"Chapter {number} edited; summary needs refresh")
     return {"changed": True, "revision": revision, "stale_chapters": [],
             "note": "Approval required; later dependency invalidation occurs on approval"}
+
+
+def approve(ctx: StageContext, number: int) -> dict:
+    from lnab.cache import BlockedWork
+    chapter = load_chapter(ctx, number)
+    unit = f"ch{number:03d}"
+    ctx.state.verify_artifacts(unit)
+    head = ctx.state.head(number)
+    translation = ctx.state.job(unit, "translate")
+    if not head or not translation or translation["status"] != "DONE":
+        raise BlockedWork("Only a completed current translation can be approved")
+    if not all(s.text_vi.strip() for s in chapter.segments):
+        raise BlockedWork("Empty translations cannot be approved")
+    snapshot = json.loads(ctx.paths.path(f"revisions/{unit}/{head['revision']}.json").read_text())
+    if snapshot["chapter"] != chapter.model_dump():
+        raise ArtifactConflict("Chapter differs from current revision")
+    affected = []
+    if head["approved"] != head["revision"]:
+        with connect(ctx.state.path) as db:
+            row = db.execute("SELECT reason FROM chapter_revisions WHERE chapter=? AND revision=?",
+                             (number, head["revision"])).fetchone()
+            db.execute("UPDATE chapter_heads SET approved=revision WHERE chapter=?", (number,))
+        if row and row["reason"] == "human_markdown_import":
+            affected = ctx.state.stale_after(number, f"Approved edit to chapter {number}: {head['revision']}")
+        receipt = ctx.paths.path(f"revisions/{unit}/approvals/{head['revision']}.json")
+        if not receipt.exists():
+            atomic_write(receipt, json_text({"chapter": number, "revision": head["revision"],
+                                            "stale_chapters": affected, "action": "explicit_approval"}))
+    ctx.state.start(unit, "approval", head["revision"], "approval-v1")
+    ctx.state.finish(unit, "approval", ctx.result(counts={"approved": 1}))
+    return {"chapter": number, "revision": head["revision"], "approved": True,
+            "stale_chapters": affected,
+            "stale_range": f"{min(affected)}-{max(affected)}" if affected else None}
+
+
+def require_approval(ctx: StageContext, number: int) -> str:
+    from lnab.cache import BlockedWork
+    head = ctx.state.head(number)
+    job = ctx.state.job(f"ch{number:03d}", "translate")
+    if not head or head["approved"] != head["revision"] or not job or job["status"] != "DONE":
+        raise BlockedWork(f"Chapter {number} requires approval of its current, non-stale translation")
+    ctx.state.verify_artifacts(f"ch{number:03d}")
+    return head["revision"]
+
+
+def review_status(ctx: StageContext, number: int) -> dict:
+    chapter = load_chapter(ctx, number)
+    with connect(ctx.state.path) as db:
+        rows = [dict(r) for r in db.execute(
+            "SELECT revision,reason,created_at FROM chapter_revisions WHERE chapter=? ORDER BY rowid",
+            (number,))]
+    head = ctx.state.head(number)
+    return {"chapter": number, "head": head, "history": rows,
+            "segments": len(chapter.segments),
+            "warnings": {s.id: s.flags for s in chapter.segments if s.flags},
+            "markdown": str(ctx.paths.path(f"text/ch{number:03d}.vi.md"))}

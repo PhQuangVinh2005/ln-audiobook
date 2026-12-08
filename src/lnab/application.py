@@ -63,7 +63,7 @@ def import_book(source: Path, settings: Settings, work: Path, *,
         paths = BookPaths(work, book_id)
         paths.initialize()
         state = StateStore(paths)
-        state.verify_artifacts()
+        state.verify_artifacts("book")
         managed = paths.path(f"source/book{source.suffix.lower()}")
         if managed.exists() and file_hash(managed) != digest:
             raise ArtifactConflict("Managed source changed; it will not be replaced")
@@ -85,6 +85,14 @@ def import_book(source: Path, settings: Settings, work: Path, *,
                 atomic_write(series / "series.json", json_text(
                     {"schema_version": 1, "series_id": series_id, "title": series_id}))
         ctx = StageContext(settings, paths, state, managed, digest, title, series_id, volume)
+        # A2 chapter views have separate ownership. Never overwrite reviewed work
+        # just because an A1 Python helper/config model changed.
+        if state.has_revisions():
+            state.verify_artifacts("book")
+            return {"book_id": book_id, "root": str(paths.root), "stages": {
+                j["stage"]: json.loads(j["result_json"]) | {"cached": True}
+                for j in state.jobs() if j["unit"] == "book" and j["result_json"]},
+                "note": "Reviewed chapter structure frozen; use another ID for structural re-import"}
         results = run_text_pipeline(ctx)
         manifest = BookManifest.model_validate_json(paths.path("book.json").read_text())
         catalog.register(book_id, manifest.title, digest, manifest.source_type, series_id, volume)
@@ -129,3 +137,76 @@ def get_status(work: Path, book_id: str) -> dict:
         job["warnings"] = result.get("warnings", [])
     return {"book": book, "root": str(paths.root), "jobs": jobs, "chapters": chapters,
             "warnings": warnings, "integrity": integrity}
+
+
+def chapter_numbers(value: str) -> list[int]:
+    numbers = set()
+    for part in value.split(","):
+        limits = part.strip().split("-")
+        if len(limits) == 1:
+            numbers.add(int(limits[0]))
+        elif len(limits) == 2:
+            start, stop = map(int, limits)
+            if stop < start or stop - start > 1000:
+                raise ValueError("Invalid chapter range")
+            numbers.update(range(start, stop + 1))
+        else:
+            raise ValueError("Use chapter numbers/ranges such as 1,3-5")
+    if not numbers or min(numbers) < 1 or max(numbers) > 9999:
+        raise ValueError("Chapters must be between 1 and 9999")
+    return sorted(numbers)
+
+
+def book_context(book_id: str, settings: Settings, root: Path, work: Path) -> StageContext:
+    book = Catalog(work).get(book_id)
+    paths = BookPaths(work, book_id)
+    ctx = StageContext(settings, paths, StateStore(paths),
+                       paths.path(f"source/book.{book['source_type']}"), book["source_hash"],
+                       book["title"], book["series_id"], book["volume"])
+    ctx.root = root
+    return ctx
+
+
+def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
+                 chapters: str = "1", action: str = "translate", explicit: bool = False,
+                 services=None, cancel_check=None) -> dict:
+    """Shared synchronous dispatch; the queue worker will call this same function."""
+    from contextlib import nullcontext
+    from lnab.services.factory import ServicePool
+    from lnab.stages.s6_translate import translate_chapter
+    from lnab.cache import BlockedWork
+
+    numbers = chapter_numbers(chapters)
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        ctx.cancel_check = cancel_check or (lambda: None)
+        results = {}
+        with (nullcontext(services) if services is not None else ServicePool(settings, root, work)) as pool:
+            ctx.services = pool
+            for index, number in enumerate(numbers):
+                ctx.cancel_check()
+                try:
+                    if action not in ("translate", "run", "resume"):
+                        raise ValueError("Only translation is available at this checkpoint")
+                    results[number] = translate_chapter(ctx, number, explicit=explicit)
+                except Exception as exc:
+                    for later in numbers[index + 1:]:
+                        ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
+                                             f"Chapter {number} failed: {exc}")
+                    if isinstance(exc, BlockedWork):
+                        raise
+                    raise
+        return {"book_id": book_id, "chapters": results}
+
+
+def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work: Path,
+                *, operation: str = "show") -> dict:
+    from lnab.revisions import approve, import_edits, review_status
+    if operation not in ("show", "import", "approve"):
+        raise ValueError("Review operation must be show, import or approve")
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        return {"book_id": book_id, **{
+            "show": review_status, "import": import_edits, "approve": approve
+        }[operation](ctx, chapter)}

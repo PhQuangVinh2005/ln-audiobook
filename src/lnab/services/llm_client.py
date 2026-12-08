@@ -22,8 +22,20 @@ class LLMClient:
     def close(self):
         self.client.close()
 
+    def token_count(self, text: str) -> int:
+        response = self.client.post("/tokenize", json={"content": text, "add_special": False})
+        response.raise_for_status()
+        return len(response.json()["tokens"])
+
+    def prompt_tokens(self, prompt: str, text: str) -> int:
+        response = self.client.post("/apply-template", json={
+            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
+            "chat_template_kwargs": {"enable_thinking": False}})
+        response.raise_for_status()
+        return self.token_count(response.json()["prompt"])
+
     def chat(self, prompt: str, text: str, *, image: Path | None = None,
-             temperature: float = 0.25) -> dict:
+             temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42) -> dict:
         content: str | list = text
         if image:
             encoded = base64.b64encode(image.read_bytes()).decode("ascii")
@@ -33,7 +45,7 @@ class LLMClient:
             "model": self.model,
             "messages": [{"role": "system", "content": prompt},
                          {"role": "user", "content": content}],
-            "temperature": temperature, "max_tokens": 4096, "seed": 42,
+            "temperature": temperature, "max_tokens": max_tokens, "seed": seed,
             "response_format": {"type": "json_object"},
             "chat_template_kwargs": {"enable_thinking": False},
             "cache_prompt": False,

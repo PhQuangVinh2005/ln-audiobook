@@ -199,6 +199,10 @@ class StateStore:
             row = db.execute("SELECT * FROM chapter_heads WHERE chapter=?", (chapter,)).fetchone()
         return dict(row) if row else None
 
+    def has_revisions(self) -> bool:
+        with connect(self.path) as db:
+            return db.execute("SELECT 1 FROM chapter_heads LIMIT 1").fetchone() is not None
+
     def stale_after(self, chapter: int, reason: str) -> list[int]:
         affected = set()
         for job in self.jobs():

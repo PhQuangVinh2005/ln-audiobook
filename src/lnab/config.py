@@ -26,6 +26,9 @@ class LLM(StrictModel):
     context: int = Field(8192, ge=2048)
     port: int = Field(18081, ge=1024, le=65535)
     temperature: float = Field(0.25, ge=0, le=1)
+    revision: str = "3885219b6810b007914f3a7950a8d1b469d598a5"
+    quant: str = "Q4_K_M"
+    runtime_revision: str = "b13069"
 
 
 class TTS(StrictModel):
@@ -35,6 +38,34 @@ class TTS(StrictModel):
     python_env: str = "lnab-tts"
     backend: Literal["pytorch"] = "pytorch"
     port: int = Field(18082, ge=1024, le=65535)
+    revision: str = "61b85e3d937fbbacb387714180e8182823512523"
+    codec_revision: str = "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68"
+    max_chars: int = Field(220, ge=40, le=500)
+    temperature: float = Field(0.8, gt=0, le=2)
+    seed: int = 42
+    retries: int = Field(2, ge=0, le=5)
+    consent: bool = True  # Existing narrator consent; other voices are not supported.
+    min_chars_per_second: float = Field(1.0, gt=0)
+    max_chars_per_second: float = Field(45.0, gt=0)
+
+
+class Translation(StrictModel):
+    chunk_tokens: int = Field(1100, ge=100, le=2500)
+    context_segments: int = Field(2, ge=1, le=2)
+    max_output_tokens: int = Field(4096, ge=512, le=6000)
+    output_expansion: float = Field(1.5, ge=1.3, le=3)
+    safety_tokens: int = Field(512, ge=256)
+    retries: int = Field(2, ge=0, le=5)
+    seed: int = 42
+    glossary: str = "config/glossary.yaml"
+
+
+class Audio(StrictModel):
+    sentence_pause_ms: int = Field(250, ge=0, le=5000)
+    paragraph_pause_ms: int = Field(600, ge=0, le=5000)
+    scene_pause_ms: int = Field(1200, ge=0, le=10000)
+    lufs: float = Field(-16, ge=-30, le=-10)
+    bitrate: str = "128k"
 
 
 class Doctor(StrictModel):
@@ -61,6 +92,8 @@ class Settings(StrictModel):
     tts: TTS
     doctor: Doctor = Doctor()
     text: TextPipeline = TextPipeline()
+    translate: Translation = Translation()
+    audio: Audio = Audio()
 
 
 def load_config(path: Path) -> tuple[Settings, Path]:

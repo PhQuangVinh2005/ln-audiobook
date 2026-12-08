@@ -1,5 +1,6 @@
 """Shared synchronous A1 runner. Persistent scheduling belongs to A2, not stages."""
 from dataclasses import dataclass
+import copy
 import hashlib
 from pathlib import Path
 from time import perf_counter
@@ -30,6 +31,13 @@ class StageContext:
         self.series_id, self.volume = series_id, volume
         self.stage, self.unit = "", "book"
         self.outputs = {}
+        self.root = Path(__file__).resolve().parents[2]
+        self.cancel_check = lambda: None
+
+    def writer(self, stage: str, unit: str):
+        writer = copy.copy(self)
+        writer.stage, writer.unit, writer.outputs = stage, unit, {}
+        return writer
 
     def write(self, relative: str, data: str | bytes) -> None:
         path = self.paths.path(relative)
@@ -60,6 +68,28 @@ class StageContext:
 
     def write_json(self, relative: str, data: object) -> None:
         self.write(relative, json_text(data))
+
+    def write_file(self, relative: str, source: Path) -> None:
+        """Publish large audio without loading an entire chapter WAV into RAM."""
+        target = self.paths.path(relative)
+        digest = file_hash(source)
+        tracked = self.state.artifact(relative)
+        if tracked and (tracked["stage"] != self.stage or tracked["unit"] != self.unit):
+            raise ArtifactConflict(f"Artifact owned by a different stage: {relative}")
+        previous = file_hash(target) if target.exists() else None
+        if previous != digest:
+            if previous and (not tracked or previous != tracked["hash"]):
+                raise ArtifactConflict(f"Edited audio artifact: {relative}")
+            if previous:
+                archive = self.paths.path(f"revisions/generated/{relative}/{previous}")
+                if archive.exists() and file_hash(archive) != previous:
+                    raise ArtifactConflict(f"Edited revision archive for {relative}")
+                if not archive.exists():
+                    atomic_copy(target, archive)
+            self.state.prepare_write(relative, self.unit, self.stage, digest, previous)
+            atomic_copy(source, target)
+        self.state.record_artifact(relative, self.unit, self.stage, digest)
+        self.outputs[relative] = digest
 
     def result(self, *, counts=None, warnings=None) -> StageResult:
         return StageResult(outputs=dict(self.outputs), counts=counts or {}, warnings=warnings or [])

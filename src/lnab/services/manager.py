@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import ctypes
 import fcntl
 from functools import lru_cache
 import os
@@ -17,6 +18,13 @@ import httpx
 
 from lnab.probe import gpu_memory
 
+_LIBC = ctypes.CDLL(None)
+
+
+def _parent_death_signal(parent_pid: int):
+    # Linux PR_SET_PDEATHSIG: SIGKILL of an orchestrator must not orphan its model.
+    if _LIBC.prctl(1, signal.SIGTERM) != 0 or os.getppid() != parent_pid:
+        os._exit(1)
 
 class MemorySampler:
     """100 ms target sampling interval; actual cadence also includes nvidia-smi."""
@@ -115,10 +123,12 @@ class Service:
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.output = self.log.open("w")
         start = time.perf_counter()
+        parent_pid = os.getpid()
         try:
             self.process = subprocess.Popen(self.args, cwd=self.cwd, env=self.env,
                                             stdout=self.output, stderr=subprocess.STDOUT,
-                                            start_new_session=True)
+                                            start_new_session=True,
+                                            preexec_fn=lambda: _parent_death_signal(parent_pid))
             with httpx.Client(trust_env=False, timeout=2) as client:
                 deadline = time.monotonic() + 240
                 while time.monotonic() < deadline:

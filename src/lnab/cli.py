@@ -7,11 +7,13 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from lnab.application import get_status, import_book, list_books
+from lnab.application import get_status, import_book, list_books, process_book, review_book
 from lnab.config import load_config, resolve
 from lnab.doctor import run_doctor
 
 app = typer.Typer(no_args_is_help=True, help="Local novel pipeline — diagnostics and English import.")
+review_app = typer.Typer(help="Review chapter history and import marked Markdown edits.")
+app.add_typer(review_app, name="review")
 
 
 @app.callback()
@@ -127,6 +129,74 @@ def status(
     except Exception as exc:
         console.print(f"status failed: {exc}")
         raise typer.Exit(1)
+
+
+def process_command(book, chapters, config, work, action, explicit):
+    try:
+        settings, root = load_config(config)
+        result = process_book(book, settings, root, work or resolve(root, settings.paths.work),
+                              chapters=chapters, action=action, explicit=explicit)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"{action} failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def translate(
+    book: str,
+    chapters: Annotated[str, typer.Option(help="Ordered chapter numbers/ranges")] = "1",
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Explicitly translate selected chapters; unchanged valid work is reused."""
+    process_command(book, chapters, config, work, "translate", True)
+
+
+@app.command()
+def resume(
+    book: str,
+    chapters: Annotated[str, typer.Option()] = "1",
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Resume interrupted work, but never regenerate STALE output automatically."""
+    process_command(book, chapters, config, work, "resume", False)
+
+
+def review_command(book, chapter, config, work, operation):
+    try:
+        settings, root = load_config(config)
+        result = review_book(book, chapter, settings, root, work or resolve(root, settings.paths.work),
+                             operation=operation)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"review {operation} failed: {exc}")
+        raise typer.Exit(1)
+
+
+@review_app.command("show")
+def review_show(book: str, chapter: int,
+                config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+                work: Annotated[Path | None, typer.Option()] = None):
+    """Show current revision, approval, history and translation warnings."""
+    review_command(book, chapter, config, work, "show")
+
+
+@review_app.command("import")
+def review_import(book: str, chapter: int,
+                  config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+                  work: Annotated[Path | None, typer.Option()] = None):
+    """Import edited Vietnamese/English Markdown as a new revision; no inference."""
+    review_command(book, chapter, config, work, "import")
+
+
+@app.command()
+def approve(book: str, chapter: int,
+            config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+            work: Annotated[Path | None, typer.Option()] = None):
+    """Explicitly approve the current revision for audio; print later STALE range."""
+    review_command(book, chapter, config, work, "approve")
 
 
 if __name__ == "__main__":

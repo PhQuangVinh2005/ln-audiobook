@@ -186,7 +186,9 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
                                             else:
                                                 result = client.chat(
                                                     (prompt_dir / "translate.md").read_text(),
-                                                    json.dumps({"smoke-001": sample["source"]}),
+                                                    json.dumps({"segments": {"smoke-001": sample["source"]},
+                                                                "previous_summary": "", "context_segments": [],
+                                                                "glossary": []}),
                                                     temperature=settings.llm.temperature)
                                                 text = validate_translation(result["output"], sample["source"])
                                             (out / f"{kind}-{i}.json").write_text(
