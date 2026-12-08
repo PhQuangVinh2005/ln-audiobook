@@ -1,12 +1,17 @@
 """TOC-first chapters, stable segment identities and clean English Markdown."""
 from collections import defaultdict
 import re
+from typing import TYPE_CHECKING
 
 from lnab.config import TextPipeline
 from lnab.models import (BookManifest, ChapterRecord, CleanDocument, Segment,
-                         StructureResult)
-from lnab.stages.s1_ingest import is_front
+                         StageResult, StructureResult)
+from lnab.stages.s1_ingest import READING, is_front
 from lnab.stages.s3_clean import reflow
+from lnab.storage import ArtifactConflict
+
+if TYPE_CHECKING:
+    from lnab.runner import StageContext, WorkUnit
 
 
 def split_text(text: str, limit: int) -> list[str]:
@@ -29,7 +34,12 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
     pattern = re.compile(options.heading_pattern)
     pages = {page.page_id: page for page in manifest.pages}
     boundaries = {}
+    reading_levels = [t.level for t in manifest.toc if READING.match(t.title)]
+    other_levels = [t.level for t in manifest.toc if not is_front(t.title)]
+    primary_level = min(reading_levels or other_levels or [1])
     for entry in manifest.toc:
+        if not is_front(entry.title) and entry.level != primary_level:
+            continue
         positions = [i for i, p in enumerate(document.paragraphs)
                      if any(a.page_id == entry.page_id and (
                          not entry.fragment or a.fragment == entry.fragment) for a in p.anchors)]
@@ -42,6 +52,8 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
             boundaries[position] = entry
     has_reading_boundary = any(not is_front(t.title) for t in boundaries.values())
     has_heading = any(pattern.fullmatch(p.text) for p in document.paragraphs)
+    if not has_reading_boundary and has_heading:
+        result.flags.append("heading_based_boundaries_review_required")
     current = None
     in_front = has_reading_boundary or has_heading
     raw_chapters = []
@@ -78,6 +90,9 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
         if not skip_heading:
             current[1].append(paragraph)
     old_chapters = previous.chapters if previous else []
+    if old_chapters and [c.title_en for c in old_chapters] != [title for title, _ in raw_chapters]:
+        raise ArtifactConflict("Chapter boundaries changed. Use a new --book ID; "
+                               "revision-aware chapter migration is deferred to A2.")
     for number, (title, paragraphs) in enumerate(raw_chapters, 1):
         old = next((c for c in old_chapters if c.chapter == number and c.title_en == title), None)
         available = defaultdict(list)
@@ -92,16 +107,22 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
             if paragraph.kind == "illustration":
                 continue
             for text in split_text(paragraph.text, options.max_segment_chars):
-                prior = next((s for s in available[text] if s.id not in used), None)
+                matches = [s for s in available[text] if s.id not in used]
+                prior = next((s for s in matches if s.anchors == paragraph.anchors),
+                             matches[0] if matches else None)
                 if prior:
                     segment_id = prior.id
                 else:
                     max_id += 1
                     segment_id = f"c{number:03d}-s{max_id:04d}"
                 used.add(segment_id)
-                parents = [s.id for s in old.segments if s.id != segment_id and (
-                    text in s.text_en or s.text_en in text) and any(
-                        a == b for a in s.anchors for b in paragraph.anchors)] if old else []
+                parents = []
+                if prior:
+                    parents = prior.parent_ids
+                elif old:
+                    parents = [s.id for s in old.segments if (
+                        text in s.text_en or s.text_en in text) and any(
+                            a == b for a in s.anchors for b in paragraph.anchors)]
                 kind = "narration"
                 if paragraph.kind in ("heading", "scene_break"):
                     kind = paragraph.kind
@@ -128,7 +149,7 @@ def english_markdown(chapter: ChapterRecord) -> str:
     return "\n\n".join(chunks) + "\n"
 
 
-def run(ctx, unit):
+def run(ctx: "StageContext", unit: "WorkUnit") -> StageResult:
     manifest = BookManifest.model_validate_json(ctx.paths.path("book.json").read_text())
     document = CleanDocument.model_validate_json(ctx.paths.path("metadata/clean.json").read_text())
     old_path = ctx.paths.path("metadata/structure.json")

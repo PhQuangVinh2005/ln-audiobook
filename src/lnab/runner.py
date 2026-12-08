@@ -38,6 +38,7 @@ class StageContext:
         tracked = self.state.artifact(relative)
         if tracked and (tracked["stage"] != self.stage or tracked["unit"] != self.unit):
             raise ArtifactConflict(f"Artifact owned by a different stage: {relative}")
+        current = None
         if path.exists():
             current = file_hash(path)
             if current != digest:
@@ -49,8 +50,10 @@ class StageContext:
                     raise ArtifactConflict(f"Edited revision archive for {relative}")
                 if not revision.exists():
                     atomic_copy(path, revision)
+                self.state.prepare_write(relative, self.unit, self.stage, digest, current)
                 atomic_write(path, payload)
         else:
+            self.state.prepare_write(relative, self.unit, self.stage, digest, current)
             atomic_write(path, payload)
         self.state.record_artifact(relative, self.unit, self.stage, digest)
         self.outputs[relative] = digest
@@ -76,6 +79,13 @@ def run_stage(ctx: StageContext, unit: WorkUnit, stage: str, function: Callable,
     try:
         result = function(ctx, unit)
         result.seconds = perf_counter() - started
+        ctx.write_json(f"reports/{stage}.{unit.key}.json", {
+            "stage": stage, "unit": unit.key, "input_hash": input_hash,
+            "config_hash": config_hash, "counts": result.counts,
+            "warnings": result.warnings, "seconds": result.seconds,
+            "outputs": result.outputs,
+        })
+        result.outputs = dict(ctx.outputs)
         ctx.state.finish(unit.key, stage, result)
         return result
     except Exception as exc:
@@ -101,7 +111,9 @@ def run_text_pipeline(ctx: StageContext) -> dict[str, StageResult]:
         code = {m.__name__: file_hash(Path(m.__file__))
                 for m in (s1_ingest, s3_clean, s4_structure)}
         inputs = {"source": ctx.source_hash,
-                  "dependencies": {key: value.outputs for key, value in results.items()}}
+                  "dependencies": {key: {path: digest for path, digest in value.outputs.items()
+                                         if not path.startswith("reports/")}
+                                   for key, value in results.items()}}
         results[stage] = run_stage(ctx, unit, stage, module.run, inputs,
                                    {"options": options, "code": code, "shared": common_code})
     return results

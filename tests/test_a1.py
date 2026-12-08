@@ -242,6 +242,7 @@ def test_stable_ids_and_split_lineage():
     assert all(s.id != parent for s in new.chapters[0].segments)
     again = structure(document, manifest, TextPipeline(max_segment_chars=100), new)
     assert [s.id for s in again.chapters[0].segments] == [s.id for s in new.chapters[0].segments]
+    assert all(s.parent_ids == [parent] for s in again.chapters[0].segments)
     assert all(len(text) <= 100 for text in split_text(text, 100))
     assert english_markdown(old.chapters[0]).startswith("# Chapter 1\n")
 
@@ -269,6 +270,102 @@ def test_runner_recovers_mid_stage_crash(tmp_path, settings):
     assert state.jobs()[0]["attempt"] == 2
     assert run_stage(recovered, WorkUnit("test"), "fixture", interrupted, "input", "config").cached
     assert len(calls) == 2
+
+
+def test_recovers_atomic_write_before_checkpoint(tmp_path, settings, monkeypatch):
+    paths = BookPaths(tmp_path, "test")
+    paths.initialize()
+    state = StateStore(paths)
+    context = StageContext(settings, paths, state, tmp_path / "source", "abc", "Test")
+    unit = WorkUnit("test")
+
+    def stage(ctx, unit):
+        ctx.write("metadata/atomic.txt", "Complete new version\n")
+        return ctx.result(counts={"one": 1})
+
+    def crash(*args):
+        raise RuntimeError("power loss after atomic replacement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(state, "record_artifact", crash)
+        with pytest.raises(RuntimeError, match="power loss"):
+            run_stage(context, unit, "fixture", stage, "input", "config")
+    recovered = StageContext(settings, paths, StateStore(paths), tmp_path / "source", "abc", "Test")
+    result = run_stage(recovered, unit, "fixture", stage, "input", "config")
+    assert result.counts == {"one": 1}
+    assert paths.path("metadata/atomic.txt").read_text() == "Complete new version\n"
+
+
+def test_generated_revisions_and_untracked_conflicts(tmp_path, settings):
+    paths = BookPaths(tmp_path, "test")
+    paths.initialize()
+    context = StageContext(settings, paths, StateStore(paths), tmp_path / "source", "abc", "Test")
+
+    def stage(ctx, unit):
+        ctx.write("text/example.md", f"{ctx.title}\n")
+        return ctx.result()
+
+    run_stage(context, WorkUnit("test"), "fixture", stage, "input", "v1")
+    old_hash = file_hash(paths.path("text/example.md"))
+    context.title = "Updated"
+    run_stage(context, WorkUnit("test"), "fixture", stage, "input", "v2")
+    assert paths.path(f"revisions/generated/text/example.md/{old_hash}").read_text() == "Test\n"
+    paths.path("text/other.md").write_text("Untracked manual text")
+
+    def other(ctx, unit):
+        ctx.write("text/other.md", "Model result")
+        return ctx.result()
+
+    with pytest.raises(ArtifactConflict, match="Untracked/edited"):
+        run_stage(context, WorkUnit("test"), "other", other, "input", "config")
+    assert paths.path("text/other.md").read_text() == "Untracked manual text"
+
+
+def test_cannot_repurpose_chapter_ids():
+    manifest = BookManifest(book_id="test", title="Test", source_type="epub",
+                            source_path="source/book.epub", source_hash="abc",
+                            pages=[PageRecord(page_id="p0001", number=1, route="text")])
+    document = CleanDocument(paragraphs=[paragraph("Chapter 1"), paragraph("Mira walked home.")])
+    old = structure(document, manifest, TextPipeline())
+    document.paragraphs[0].text = "Prologue"
+    with pytest.raises(ArtifactConflict, match="Chapter boundaries"):
+        structure(document, manifest, TextPipeline(), old)
+
+
+def test_nested_toc_does_not_split_sections_into_chapters():
+    manifest = BookManifest(book_id="test", title="Test", source_type="epub",
+                            source_path="source/book.epub", source_hash="abc",
+                            pages=[PageRecord(page_id="p0001", number=1, route="text")],
+                            toc=[TocEntry(title="Chapter 1", page_id="p0001", fragment="a"),
+                                 TocEntry(title="The key", page_id="p0001", fragment="b", level=2)])
+    first = paragraph("Chapter 1", kind="heading")
+    first.anchors[0].fragment = "a"
+    section = paragraph("The key", block=1, kind="heading")
+    section.anchors[0].fragment = "b"
+    document = CleanDocument(paragraphs=[first, section, paragraph("Mira found a key.", block=2)])
+    result = structure(document, manifest, TextPipeline())
+    assert len(result.chapters) == 1
+    assert result.chapters[0].segments[0].kind == "heading"
+
+
+def test_epub_inline_divs_and_non_linear_afterword(tmp_path):
+    source = tmp_path / "inline.epub"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("META-INF/container.xml",
+                         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+        archive.writestr("book.opf", '<package><metadata><title>Fixture</title></metadata>'
+                         '<manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>'
+                         '</manifest><spine><itemref idref="a"/><itemref idref="b" linear="no"/>'
+                         '</spine></package>')
+        archive.writestr("a.xhtml", '<html><body><h1>Chapter 1</h1><div>Mira found '
+                         '<em>another</em> key.<br/>She smiled.</div></body></html>')
+        archive.writestr("b.xhtml", '<html xmlns:epub="http://www.idpf.org/2007/ops">'
+                         '<body epub:type="afterword"><h1>Afterword</h1>'
+                         '<p>Thank you.</p></body></html>')
+    manifest = ingest(source, "inline", file_hash(source), TextPipeline())
+    result = structure(clean(manifest), manifest, TextPipeline())
+    assert [c.title_en for c in result.chapters] == ["Chapter 1", "Afterword"]
+    assert result.chapters[0].segments[0].text_en == "Mira found another key. She smiled."
 
 
 def test_source_selection_and_cli(tmp_path):

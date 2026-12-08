@@ -174,3 +174,60 @@ the following amendments to BUILD_SPEC and authorized **A1 only** for execution.
 - Future translation failures block context-dependent later chapters.
 
 A1 adds no model inference, OCR, translation, audio, queue, worker or UI.
+
+## A1 implementation and acceptance
+
+**A1 complete; stopped before A2.** Two intermediate commits preserve the scope/
+storage foundation (`60abc8f`) and initial working pipeline (`787dade`); the final
+A1 commit adds crash-boundary hardening, expanded tests and documentation.
+
+Implemented shared `application.py`, catalog, private storage, strict JSON models,
+state/checkpoints, runner, S1/S3/S4 and `lnab ingest|status`. English Markdown uses
+hidden HTML-comment segment markers. Source files are copied and hash-verified.
+Series membership/order is recorded without implementing glossary/graph logic.
+Stage reports include counts, warnings, duration and dependency hashes.
+
+Checkpoint decisions:
+
+- Cache validity includes source/config/code/dependency hashes and all expected
+  output digests; no-op imports do not rewrite chapter files.
+- A pending-write journal closes the atomic-file-replacement/checkpoint crash
+  window. Interrupted stages resume through `ingest`; `resume` remains A2.
+- External edits cause explicit conflicts. Valid generated versions replaced on
+  a configuration rerun are retained by content hash. Markdown import/edit/
+  approval is not implemented prematurely.
+- Preserve IDs for exact matches and parent lineage across re-segmentation;
+  refuse chapter-boundary/title migration that could reuse unrelated IDs.
+- EPUB uses stdlib ZIP/XML with spine order, EPUB3 nav and EPUB2 NCX, fragment
+  destinations, inline text and recognized non-linear afterwords. No added
+  dependency; this is not a full EPUB browser/layout engine.
+- Unknown image-only reading pages are explicitly incomplete/awaiting OCR.
+  Cover/front images are referenced in metadata and remain in the source.
+
+Validation:
+
+- **36 original synthetic tests pass**, including all 12 M0 tests; Ruff 0.14.2
+  passes and `pip check` reports no broken requirements. Ruff was reused from an
+  existing cache executable, not installed or downloaded.
+- Tests cover PDF/EPUB structure, metadata/afterword routing, CLI, stable IDs and
+  lineage, cache repair, interruption (including replacement before checkpoint),
+  manual-edit preservation, generated revisions, unsafe paths and XML entities.
+- Real local PDF imported from its server folder: **267 pages** → **242 text-layer,
+  10 front-matter illustration, 15 unknown image-only reading pages**.
+- Produced **9 chapters + Afterword**, **1,934 segments**, with **10 front-matter
+  pages** stored as metadata. Afterword contains 61 segments.
+- A second identical import was entirely cached; chapter hashes and mtimes were
+  unchanged. Original and managed source hashes matched; original was untouched.
+- **Not whole-book completion:** the image-only Commentary destination has no text
+  layer (`p0255`), and the 15 unknown image-only pages still require Phase B
+  OCR/review. Flags are visible in status; no text was invented for them.
+- No real EPUB sample was supplied: EPUB validation is synthetic, not a claim of
+  coverage for every publisher's formatting.
+
+Private acceptance artifacts remain under `work/books/<book_id>/`; no book,
+page image, voice, generated text/audio, model or work file is committed.
+No model was loaded, no package/model was downloaded, and no sudo, system package
+installation, source move/deletion or GPU residency experiment was performed.
+
+Reproduce/view with `lnab status <book_id>`; see `docs/A1.md` for public contracts,
+acceptance commands, recovery behavior and remaining parser limitations.

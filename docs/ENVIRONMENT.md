@@ -124,3 +124,13 @@ Existing environments are not silently recreated.
 - [VieNeu current README](https://github.com/pnnbao97/VieNeu-TTS/blob/main/README.md),
   existing checkout source and installed 3.8.5 API.
 - [Pinned VieNeu model card/license](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/blob/61b85e3d937fbbacb387714180e8182823512523/README.md).
+
+## A1 verification — 2026-12-08
+
+No environment or model changes. Existing locks remain valid; `pip check` passes.
+A1 uses the existing orchestrator dependencies plus Python's standard-library
+ZIP/XML, hashing, file locks and SQLite (runtime **3.55.0**).
+PyMuPDF extraction/TOC APIs and Typer commands were exercised with original
+synthetic fixtures; the current documentation/spec sources are in `docs/A1.md`.
+Ruff **0.14.2** was run from an existing uv cache executable, without installation.
+No Q6_K download, model load or co-residency experiment was performed.

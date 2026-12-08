@@ -27,6 +27,10 @@ class StateStore:
                     path TEXT PRIMARY KEY, unit TEXT NOT NULL, stage TEXT NOT NULL,
                     hash TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS pending_writes (
+                    path TEXT PRIMARY KEY, unit TEXT NOT NULL, stage TEXT NOT NULL,
+                    hash TEXT NOT NULL, previous_hash TEXT
+                );
                 PRAGMA user_version=1;
             """)
 
@@ -35,6 +39,18 @@ class StateStore:
             return [dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY stage,unit")]
 
     def verify_artifacts(self) -> None:
+        # A crash between atomic replacement and checkpointing is distinguishable
+        # from a manual edit because the intended digest was committed first.
+        with connect(self.path) as db:
+            pending = db.execute("SELECT * FROM pending_writes").fetchall()
+        for row in pending:
+            path = self.paths.path(row["path"])
+            if path.is_file():
+                digest = file_hash(path)
+                if digest == row["hash"]:
+                    self.record_artifact(row["path"], row["unit"], row["stage"], digest)
+                elif digest != row["previous_hash"]:
+                    raise ArtifactConflict(f"Edited interrupted output: {row['path']}")
         with connect(self.path) as db:
             rows = db.execute("SELECT path,hash FROM artifacts").fetchall()
         for row in rows:
@@ -93,6 +109,20 @@ class StateStore:
             db.execute("""INSERT INTO artifacts VALUES (?,?,?,?)
                           ON CONFLICT(path) DO UPDATE SET hash=excluded.hash""",
                        (relative, unit, stage, digest))
+            db.execute("DELETE FROM pending_writes WHERE path=?", (relative,))
+
+    def prepare_write(self, relative: str, unit: str, stage: str,
+                      digest: str, previous_hash: str | None) -> None:
+        with connect(self.path) as db:
+            db.execute("""INSERT INTO pending_writes VALUES (?,?,?,?,?)
+                          ON CONFLICT(path) DO UPDATE SET hash=excluded.hash,
+                          previous_hash=excluded.previous_hash""",
+                       (relative, unit, stage, digest, previous_hash))
+
+    def missing_artifacts(self) -> list[str]:
+        with connect(self.path) as db:
+            return [row["path"] for row in db.execute("SELECT path FROM artifacts")
+                    if not self.paths.path(row["path"]).is_file()]
 
     def result(self, stage: str) -> dict:
         for row in self.jobs():

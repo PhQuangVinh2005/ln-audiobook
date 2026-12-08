@@ -5,6 +5,7 @@ in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **A1 only**. Stop, commit and report after its acceptance:
 server-folder PDF/EPUB import → English chapters; front matter as metadata;
 afterword as reading content. A2 and phases B–D require another instruction.
+**A1 is complete. Do not start A2 or further implementation without authorization.**
 
 1. Ask before assuming; section 12 was answered in the initiating conversation.
 2. Verify APIs, CLI flags, model names and runtime support against README/help or

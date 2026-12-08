@@ -1,10 +1,10 @@
-# LN-Audiobook — M0
+# LN-Audiobook — A1
 
-Local English novel → Vietnamese reading text → optional audiobook. **Only M0 is
-implemented**: a hardware probe and isolated OCR, translation and cloned-voice
-TTS smoke tests. No chapter pipeline, glossary engine, UI, fine-tuning or export
-is implemented. Reserved modules mirror the build spec without implementing
-later milestones.
+Local English novel → Vietnamese reading text → optional audiobook. **M0
+diagnostics and A1 English import** are implemented: text-layer PDF/EPUB →
+clean chapters → hand-editable English Markdown. Vietnamese chapter translation,
+review/approval, audio export, persistent worker and UI are not implemented yet.
+M0 smoke tests remain available. The approved scope is in `docs/DECISIONS.md`.
 
 ## Run
 
@@ -12,6 +12,36 @@ From this repository:
 
 ```bash
 conda activate lnab
+lnab ingest "/server/books" --file "your-book.epub" --book novel-v01 --series novel --volume 1
+lnab status
+lnab status novel-v01
+lnab status novel-v01 --json
+pytest -q
+```
+
+Pass a file directly instead of a folder if convenient. A folder with exactly one
+PDF/EPUB needs no `--file`; ambiguous folders require it. Imports **copy**, never
+move/delete originals. IDs are safe ASCII identifiers, not filesystem paths.
+Use `--work /private/library` on both commands to override storage.
+
+English chapters live in `work/books/<id>/text/chNNN.en.md`, structured records in
+`segments/chNNN.json`, and front matter in `metadata/front_matter.json`.
+HTML comments such as `<!-- c001-s0001 -->` retain segment identities without
+cluttering rendered Markdown. Afterwords are normal reading chapters.
+
+Re-running `ingest` on the same source resumes failed/interrupted stages and
+reuses valid completed output. **Edited artifacts cause a conflict, not an
+overwrite**; revision-aware Markdown import is deferred to A2. Generated versions
+replaced by configuration changes are archived under `revisions/generated/`.
+Do not edit SQLite checkpoints to force a rerun. See [A1 contracts and checks](docs/A1.md).
+
+Image-only reading pages are flagged as incomplete/awaiting OCR (Phase B).
+Their original images remain in the immutable PDF/EPUB; A1 does not render them,
+load models or pretend they have been transcribed.
+
+## M0 diagnostics (unchanged)
+
+```bash
 lnab doctor --help
 lnab doctor --probe-only
 lnab doctor --pdf "/absolute/path/to/book.pdf" --page 11 --voice-consent
@@ -59,8 +89,9 @@ It loads pinned local assets offline; it is not a public production service.
 
 ## Setup / reproducibility
 
-The initial M0 download budget was approved at **14 GB aggregate**. Ask again
-before exceeding it, sudo, system packages or deletion. No sudo is needed.
+The initial M0 download budget was approved at **14 GB aggregate**. That budget
+does not authorize future downloads. Ask before downloads over 2 GB aggregate,
+sudo, system packages or deletion. A1 adds no dependencies.
 
 `bash environment/setup.sh` creates missing `lnab`, `lnab-llm`, `lnab-tts` conda
 environments; add `--install` to replay their pinned pip dependencies. Exact conda

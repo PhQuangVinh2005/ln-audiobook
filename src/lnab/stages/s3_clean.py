@@ -1,9 +1,13 @@
 """Conservative deterministic reflow; raw extraction always remains in book.json."""
 from collections import Counter
 import re
+from typing import TYPE_CHECKING
 
-from lnab.models import BookManifest, CleanDocument, Paragraph
+from lnab.models import BookManifest, CleanDocument, Paragraph, StageResult
 from lnab.stages.s1_ingest import READING
+
+if TYPE_CHECKING:
+    from lnab.runner import StageContext, WorkUnit
 
 SCENE = re.compile(r"^(?:\*\s*){3,}$|^(?:[-—]\s*){3,}$|^(?:[◆◇]\s*)+$")
 
@@ -61,7 +65,7 @@ def clean(manifest: BookManifest) -> CleanDocument:
     return result
 
 
-def run(ctx, unit):
+def run(ctx: "StageContext", unit: "WorkUnit") -> StageResult:
     manifest = BookManifest.model_validate_json(ctx.paths.path("book.json").read_text())
     document = clean(manifest)
     ctx.write_json("metadata/clean.json", document.model_dump())

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 
 from lnab.catalog import Catalog
 from lnab.config import Settings
@@ -55,7 +56,7 @@ def import_book(source: Path, settings: Settings, work: Path, *,
         if existing:
             if existing["source_hash"] != digest:
                 raise ValueError("Book ID already belongs to another source; choose a new --book ID")
-            if series_id is not None and existing["series_id"] != series_id or (
+            if (series_id is not None and existing["series_id"] != series_id) or (
                     volume is not None and existing["volume"] != volume):
                 raise ValueError("Series/volume differs from existing import; no metadata overwritten")
             series_id, volume = existing["series_id"], existing["volume"]
@@ -67,6 +68,8 @@ def import_book(source: Path, settings: Settings, work: Path, *,
         if managed.exists() and file_hash(managed) != digest:
             raise ArtifactConflict("Managed source changed; it will not be replaced")
         if not managed.exists():
+            if shutil.disk_usage(work).free < source.stat().st_size + 16 * 1024**2:
+                raise RuntimeError("Insufficient free space to safely copy source; nothing deleted")
             atomic_copy(source, managed)
         if file_hash(managed) != digest or file_hash(source) != digest:
             raise ArtifactConflict("Source changed during import; no processing was started")
@@ -74,6 +77,8 @@ def import_book(source: Path, settings: Settings, work: Path, *,
         catalog.register(book_id, title, digest, source.suffix.lower()[1:], series_id, volume)
         if series_id:
             series = work / "series" / series_id
+            if not series.resolve().is_relative_to(work / "series"):
+                raise ValueError("Series path escapes library storage")
             for folder in ("glossary/versions", "graph/versions", "summaries"):
                 (series / folder).mkdir(parents=True, exist_ok=True)
             if not (series / "series.json").exists():
@@ -103,6 +108,11 @@ def get_status(work: Path, book_id: str) -> dict:
         state.verify_artifacts()
     except ArtifactConflict as exc:
         integrity.append(str(exc))
+    integrity.extend(f"Missing artifact: {path}; re-import to recover"
+                     for path in state.missing_artifacts())
+    source = paths.path(f"source/book.{book['source_type']}")
+    if not source.is_file() or file_hash(source) != book["source_hash"]:
+        integrity.append("Managed source is missing or changed; no automatic replacement")
     structure_path = paths.path("metadata/structure.json")
     chapters = []
     warnings = []

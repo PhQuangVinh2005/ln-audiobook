@@ -2,6 +2,7 @@
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -9,7 +10,10 @@ from zipfile import ZipFile
 import pymupdf
 
 from lnab.config import TextPipeline
-from lnab.models import BookManifest, PageRecord, SourceAnchor, TextBlock, TocEntry
+from lnab.models import BookManifest, PageRecord, SourceAnchor, StageResult, TextBlock, TocEntry
+
+if TYPE_CHECKING:
+    from lnab.runner import StageContext, WorkUnit
 
 FRONT = re.compile(
     r"(?i)^(?:cover|colou?r illustrations?|illustrations?|title(?: page)?|"
@@ -118,13 +122,15 @@ def _epub(source: Path, book_id: str, digest: str) -> BookManifest:
                     for parent in root if _local(parent.tag) == "metadata" for e in parent
                     if e.text and e.text.strip()}
         ordered = []
+        non_linear = set()
         for ref in spine:
             item = manifest[ref.attrib["idref"]]
             href, _ = _target(package, item.attrib["href"])
-            if ref.attrib.get("linear", "yes") != "no":
-                ordered.append((href, item))
+            ordered.append((href, item))
+            if ref.attrib.get("linear", "yes") == "no":
+                non_linear.add(href)
         if not ordered:
-            raise ValueError("EPUB spine has no linear reading documents")
+            raise ValueError("EPUB spine has no reading documents")
         page_map = {href: f"p{i + 1:04d}" for i, (href, _) in enumerate(ordered)}
         toc = []
         nav_items = [item for item in manifest.values()
@@ -165,47 +171,74 @@ def _epub(source: Path, book_id: str, digest: str) -> BookManifest:
             tree = _xml(archive, href)
             blocks = []
             body = next((e for e in tree.iter() if _local(e.tag) == "body"), tree)
+            block_tags = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote",
+                          "hr", "div", "section", "article", "figure", "figcaption",
+                          "ul", "ol", "table", "tr", "td", "pre"}
+            ignored = {"script", "style", "nav", "head"}
+
+            def text_content(element):
+                if _local(element.tag) in ignored:
+                    return ""
+                content = element.text or ""
+                for child in element:
+                    content += "\n" if _local(child.tag) == "br" else text_content(child)
+                    content += child.tail or ""
+                return content
+
+            def add(text, fragment, kind="paragraph"):
+                text = " ".join(text.split())
+                if text:
+                    blocks.append(TextBlock(text=text, kind=kind, anchor=SourceAnchor(
+                        page_id=page_id, block=len(blocks), href=href, fragment=fragment)))
 
             def collect(element, inherited_id=None):
                 tag = _local(element.tag)
-                if tag in ("script", "style", "nav", "head"):
+                if tag in ignored:
                     return
                 fragment = element.attrib.get("id", inherited_id)
-                if tag in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "hr"):
-                    if any(_local(child.tag) in ("p", "li", "blockquote") for child in element):
-                        for child in element:
-                            collect(child, fragment)
-                        return
-                    text = " ".join("".join(element.itertext()).split())
-                    if tag == "hr":
-                        text = "* * *"
-                    if text:
-                        blocks.append(TextBlock(
-                            text=text, kind="heading" if tag.startswith("h") and tag != "hr"
-                            else "scene_break" if tag == "hr" else "paragraph",
-                            anchor=SourceAnchor(page_id=page_id, block=len(blocks),
-                                                href=href, fragment=fragment)))
+                if tag == "hr":
+                    add("* * *", fragment, "scene_break")
                     return
+                if not any(_local(child.tag) in block_tags for child in element.iter()
+                           if child is not element):
+                    add(text_content(element), fragment,
+                        "heading" if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} else "paragraph")
+                    return
+                pending = element.text or ""
                 for child in element:
-                    collect(child, fragment)
+                    if _local(child.tag) in block_tags:
+                        add(pending, fragment)
+                        pending = ""
+                        collect(child, fragment)
+                    else:
+                        pending += text_content(child)
+                    pending += child.tail or ""
+                add(pending, fragment)
 
             collect(body)
             types = {word for key, value in body.attrib.items()
                      if _local(key) == "type" for word in value.split()}
             titles = [t.title for t in toc if t.page_id == page_id]
+            reading_title = any(READING.match(title) for title in titles)
             role = "front_matter" if types.intersection(
                 {"cover", "titlepage", "copyright-page", "toc", "dedication"}) or (
-                    titles and all(is_front(t) for t in titles)) else None
+                    titles and all(is_front(t) for t in titles)) or (
+                        "nav" in item.attrib.get("properties", "").split()) or (
+                            href in non_linear and not reading_title) else None
+            if ({"afterword", "epilogue"} & types) or reading_title:
+                role = None
             pages.append(PageRecord(page_id=page_id, number=len(pages) + 1,
                                     route="text" if blocks else "illustration",
                                     blocks=blocks, role=role,
                                     flags=[] if blocks or role else ["image_only_epub_document"]))
         return BookManifest(book_id=book_id, title=metadata.get("title") or source.stem,
                             source_type="epub", source_path="source/book.epub",
-                            source_hash=digest, metadata=metadata, pages=pages, toc=toc)
+                            source_hash=digest, metadata=metadata, pages=pages, toc=toc,
+                            flags=["image_only_epub_content_requires_review"]
+                            if any(p.flags for p in pages) else [])
 
 
-def run(ctx, unit):
+def run(ctx: "StageContext", unit: "WorkUnit") -> StageResult:
     manifest = ingest(ctx.source, ctx.paths.root.name, ctx.source_hash, ctx.settings.text)
     if not manifest.metadata.get("title"):
         manifest.title = ctx.title

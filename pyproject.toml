@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ln-audiobook"
 version = "0.1.0"
-description = "Local English-to-Vietnamese novel pipeline: M0 diagnostics"
+description = "Local novel pipeline: model diagnostics and resumable English chapter import"
 requires-python = ">=3.12"
 dependencies = [
   "httpx>=0.28,<0.29",
