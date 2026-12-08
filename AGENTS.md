@@ -2,10 +2,12 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **A1 only**. Stop, commit and report after its acceptance:
-server-folder PDF/EPUB import → English chapters; front matter as metadata;
-afterword as reading content. A2 and phases B–D require another instruction.
-**A1 is complete. Do not start A2 or further implementation without authorization.**
+Current authorization: **A2 only**, following reviewed/approved M0 and A1.
+A2: chapter translation/basic config glossary, revision-aware review/approval,
+speech prep, cached narrator TTS, Vietnamese Markdown/TXT and chapter MP3,
+durable queue/worker/cancel and shared application APIs. Stop and report after A2.
+Commit checkpoints: (a) cache/revision/unit fixes, (b) real chapter translation,
+(c) review/approve, (d) TTS/export, (e) queue/worker. Do not start B/C/D.
 
 1. Ask before assuming; section 12 was answered in the initiating conversation.
 2. Verify APIs, CLI flags, model names and runtime support against README/help or
@@ -19,12 +21,18 @@ afterword as reading content. A2 and phases B–D require another instruction.
    is public: never commit books, page images, reference voices, generated
    text/audio, model weights, caches, work/ or private local configuration.
 6. Production stages must be resumable/idempotent; doctor intentionally reruns
-   inference to measure it. Preserve manual edits; conflicts must stop writes.
+    inference to measure it. Valid marked edits are imported as revisions;
+    malformed/unknown/duplicate/missing markers cause conflicts with no writes.
+    Integrity checks are chapter-scoped; one edited chapter cannot block another.
+    Expensive cache keys use explicit STAGE_VERSION, never Python source hashes.
+    Changed inference inputs mark completed work STALE with reasons; resume must
+    not automatically regenerate STALE work. Only an explicit request may do so.
 7. Test as you go with original synthetic fixtures, not copyrighted book content.
 8. Plain Python, CLI first, isolated local HTTP model services. Stage code must
-   never import Streamlit. A1 needs no inference or background queue.
+    never import Streamlit. All CLI/UI operations go through application.py.
 9. Personal use only; clone only owned/consented voices. No impersonation features.
 10. Only one heavy GPU service at a time; preserve existing desktop processes.
+    Doctor, CLI and worker share one machine/GPU lock independent of work paths.
     Use existing Q4_K_M. Q6_K downloads/co-residency tests wait until after C.
 
 User priorities: readable Vietnamese first, audio second; preserve names and

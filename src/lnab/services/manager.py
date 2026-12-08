@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
+from functools import lru_cache
 import os
 from pathlib import Path
 import signal
@@ -10,6 +11,7 @@ import socket
 import subprocess
 import threading
 import time
+import hashlib
 
 import httpx
 
@@ -64,14 +66,27 @@ class MemorySampler:
                 "note": "Sampled peak, not allocator high-water mark; includes desktop in total."}
 
 
+@lru_cache(maxsize=1)
+def gpu_lock_path() -> Path:
+    """One lock per physical GPU/user, irrespective of repository/library paths."""
+    try:
+        uuid = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True, timeout=10).splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        uuid = "gpu0"
+    directory = Path("/tmp/opencode") / f"lnab-locks-{os.getuid()}"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"gpu-{hashlib.sha256(uuid.encode()).hexdigest()[:16]}.lock"
+
+
 @contextmanager
-def gpu_lock(work: Path):
-    work.mkdir(parents=True, exist_ok=True)
-    with (work / "gpu.lock").open("a") as f:
+def gpu_lock(work: Path | None = None):
+    # Retain the old parameter for doctor callers; deliberately ignore its path.
+    with gpu_lock_path().open("a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
-            raise RuntimeError("Another lnab doctor owns the GPU lock") from e
+            raise RuntimeError("Another lnab process owns the GPU lock") from e
         try:
             yield
         finally:

@@ -21,6 +21,7 @@ pymupdf==1.28.2
 pytest==9.2.0
 PyYAML==6.0.4
 rich==14.3.4
+ruff==0.14.2
 setuptools==84.2.1
 shellingham==1.5.4
 typer==0.29.3

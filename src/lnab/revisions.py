@@ -1,0 +1,147 @@
+"""Revision snapshots and strict marked-text import, independent of UI and models."""
+import json
+import re
+
+from lnab.catalog import connect
+from lnab.models import ChapterRecord
+from lnab.runner import StageContext
+from lnab.stages.s4_structure import english_markdown
+from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
+
+MARKER = re.compile(r"^<!-- (c\d+-s\d+) -->[ \t]*$", re.M)
+
+
+def chapter_hash(chapter: ChapterRecord) -> str:
+    return data_hash(chapter.model_dump())
+
+
+def markdown(chapter: ChapterRecord, language: str) -> str:
+    if language == "en":
+        return english_markdown(chapter)
+    return "# " + chapter.title_en + "\n\n" + "\n\n".join(
+        f"<!-- {s.id} -->\n\n{s.text_vi}" for s in chapter.segments) + "\n"
+
+
+def plain_text(chapter: ChapterRecord) -> str:
+    return chapter.title_en + "\n\n" + "\n\n".join(s.text_vi for s in chapter.segments) + "\n"
+
+
+def parse_markdown(text: str, chapter: ChapterRecord) -> dict[str, str]:
+    markers = list(MARKER.finditer(text))
+    actual = [m.group(1) for m in markers]
+    expected = [s.id for s in chapter.segments]
+    if actual != expected or text.count("<!--") != len(markers):
+        raise ArtifactConflict("Marker conflict: unknown, duplicated, missing or reordered segment IDs")
+    prefix = text[:markers[0].start()].strip() if markers else text.strip()
+    if prefix != "# " + chapter.title_en:
+        raise ArtifactConflict("Unexpected chapter heading or unmarked text")
+    result = {}
+    for index, marker in enumerate(markers):
+        body = text[marker.end():markers[index + 1].start() if index + 1 < len(markers) else len(text)].strip()
+        if not body:
+            raise ArtifactConflict(f"Empty edited segment: {marker.group(1)}")
+        result[marker.group(1)] = body
+    return result
+
+
+def load_chapter(ctx: StageContext, number: int) -> ChapterRecord:
+    if number < 1:
+        raise ValueError("Chapter must be positive")
+    recover(ctx, number)
+    return ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
+
+
+def save_revision(ctx: StageContext, chapter: ChapterRecord, reason: str,
+                  accepted: dict[str, str] | None = None) -> str:
+    number = chapter.chapter
+    unit = f"ch{number:03d}"
+    head = ctx.state.head(number)
+    if head and not head["pending"]:
+        current = json.loads(ctx.paths.path(f"revisions/{unit}/{head['revision']}.json").read_text())
+        if current["chapter"] == chapter.model_dump():
+            return head["revision"]
+    digest = data_hash({"content": chapter_hash(chapter), "parent": head["revision"] if head else None,
+                        "reason": reason})
+    snapshot = {"chapter": chapter.model_dump(), "accepted_files": accepted or {},
+                "base_revision": head["revision"] if head else None,
+                "content_hash": chapter_hash(chapter), "revision": digest}
+    relative = f"revisions/{unit}/{digest}.json"
+    path = ctx.paths.path(relative)
+    if not path.exists():
+        atomic_write(path, json_text(snapshot))
+    elif json.loads(path.read_text())["chapter"] != chapter.model_dump():
+        raise ArtifactConflict("Revision snapshot was modified")
+    ctx.state.adopt_chapter(number)
+    with connect(ctx.state.path) as db:
+        db.execute("INSERT OR IGNORE INTO chapter_revisions(chapter,revision,snapshot,reason) VALUES (?,?,?,?)",
+                   (number, digest, relative, reason))
+        db.execute("""INSERT INTO chapter_heads(chapter,revision,pending) VALUES (?,?,1)
+                      ON CONFLICT(chapter) DO UPDATE SET revision=excluded.revision,pending=1""",
+                   (number, digest))
+    recover(ctx, number)
+    return digest
+
+
+def recover(ctx: StageContext, number: int) -> None:
+    head = ctx.state.head(number)
+    if not head or not head["pending"]:
+        return
+    unit = f"ch{number:03d}"
+    snapshot = json.loads(ctx.paths.path(f"revisions/{unit}/{head['revision']}.json").read_text())
+    chapter = ChapterRecord.model_validate(snapshot["chapter"])
+    if chapter_hash(chapter) != snapshot["content_hash"] or snapshot["revision"] != head["revision"]:
+        raise ArtifactConflict("Revision snapshot digest mismatch")
+    # Accept only the exact files validated when the revision was prepared.
+    for relative, digest in snapshot["accepted_files"].items():
+        path = ctx.paths.path(relative)
+        tracked = ctx.state.artifact(relative)
+        if path.is_file() and file_hash(path) == digest:
+            ctx.state.record_artifact(relative, unit, "chapter", digest)
+        elif not tracked or (path.is_file() and file_hash(path) != tracked["hash"]):
+            raise ArtifactConflict(f"Edited again during revision recovery: {relative}")
+    ctx.stage, ctx.unit, ctx.outputs = "chapter", unit, {}
+    ctx.write_json(f"segments/{unit}.json", chapter.model_dump())
+    ctx.write(f"text/{unit}.en.md", markdown(chapter, "en"))
+    if all(s.text_vi for s in chapter.segments):
+        ctx.write(f"text/{unit}.vi.md", markdown(chapter, "vi"))
+        ctx.write(f"text/{unit}.vi.txt", plain_text(chapter))
+    with connect(ctx.state.path) as db:
+        db.execute("UPDATE chapter_heads SET pending=0 WHERE chapter=?", (number,))
+
+
+def import_edits(ctx: StageContext, number: int) -> dict:
+    chapter = load_chapter(ctx, number)
+    accepted = {}
+    candidate = chapter.model_copy(deep=True)
+    for language in ("en", "vi"):
+        relative = f"text/ch{number:03d}.{language}.md"
+        path = ctx.paths.path(relative)
+        if not path.is_file():
+            if language == "vi":
+                raise ArtifactConflict("Vietnamese Markdown is missing")
+            continue
+        values = parse_markdown(path.read_text(), chapter)
+        for segment in candidate.segments:
+            value = values[segment.id]
+            if language == "en" and segment.kind == "heading" and value.startswith("## "):
+                value = value[3:]
+            setattr(segment, f"text_{language}", value)
+        accepted[relative] = file_hash(path)
+    # Canonical JSON is not an independent editable stream: reject divergence.
+    tracked = ctx.state.artifact(f"segments/ch{number:03d}.json")
+    if tracked and file_hash(ctx.paths.path(f"segments/ch{number:03d}.json")) != tracked["hash"]:
+        raise ArtifactConflict("Segments JSON also changed; resolve it before Markdown import")
+    changed = chapter_hash(candidate) != chapter_hash(chapter)
+    if not changed:
+        return {"changed": False, "revision": chapter_hash(chapter), "stale_chapters": []}
+    for segment in candidate.segments:
+        segment.tts_text = ""
+    revision = save_revision(ctx, candidate, "human_markdown_import", accepted)
+    unit = f"ch{number:03d}"
+    for stage in ("speech", "tts", "export"):
+        if ctx.state.job(unit, stage):
+            ctx.state.set_status(unit, stage, "STALE", f"Chapter {number} edited: {revision}")
+    if ctx.state.job(unit, "summary"):
+        ctx.state.set_status(unit, "summary", "STALE", f"Chapter {number} edited; summary needs refresh")
+    return {"changed": True, "revision": revision, "stale_chapters": [],
+            "note": "Approval required; later dependency invalidation occurs on approval"}

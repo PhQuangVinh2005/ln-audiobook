@@ -231,3 +231,27 @@ installation, source move/deletion or GPU residency experiment was performed.
 
 Reproduce/view with `lnab status <book_id>`; see `docs/A1.md` for public contracts,
 acceptance commands, recovery behavior and remaining parser limitations.
+
+---
+
+# A2 authorization — 2026-12-08
+
+The user reviewed and approved A1 and authorized **A2 only**. M0/A1 history above
+remains intact. A2 adds translation/basic config glossary, revision-aware marked
+Markdown imports, approval, speech prep, segment-cached cloned narrator TTS,
+Vietnamese Markdown/TXT and chapter MP3, persistent queue/worker/cancel.
+All user operations are exposed through application.py for later UI reuse.
+
+Required fixes: expensive identities use explicit semantic STAGE_VERSION, model
+revision/quantization, prompt hashes, settings, glossary and context/input hashes,
+not Python file hashes. Changed completed work becomes STALE with a reason and
+requires explicit regeneration. Integrity and approval are chapter-scoped;
+translation checkpoints chunks, TTS checkpoints speech chunks/segments. Imported
+valid edits create immutable revision history. Invalid markers change nothing.
+Later chapter translations need the preceding translated revision and summary.
+An approved earlier edit marks later dependent translations/summaries STALE.
+Image-only pages are warnings until B; no OCR implementation is authorized.
+
+Commit checkpoints: (a) foundation fixes/tests, (b) real chapter translation,
+(c) review/approval, (d) TTS/export, (e) durable worker. Pin Ruff in a dev extra.
+Real chapter audio still requires the user's review and explicit approval.

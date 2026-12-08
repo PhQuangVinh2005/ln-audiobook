@@ -134,3 +134,9 @@ PyMuPDF extraction/TOC APIs and Typer commands were exercised with original
 synthetic fixtures; the current documentation/spec sources are in `docs/A1.md`.
 Ruff **0.14.2** was run from an existing uv cache executable, without installation.
 No Q6_K download, model load or co-residency experiment was performed.
+
+## A2 development dependency
+
+Ruff **0.14.2** is now pinned in the `dev` extra and installed in `lnab`
+(13.3 MB wheel, plus small package metadata). Orchestrator pip freeze/lock records
+include it. No conda/system/model changes were made for this dependency.

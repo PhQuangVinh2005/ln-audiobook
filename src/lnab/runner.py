@@ -67,7 +67,7 @@ class StageContext:
 
 def run_stage(ctx: StageContext, unit: WorkUnit, stage: str, function: Callable,
               inputs: object, config: object) -> StageResult:
-    ctx.state.verify_artifacts()
+    ctx.state.verify_artifacts(unit.key)
     input_hash = data_hash(inputs)
     config_hash = data_hash(config)
     cached = ctx.state.cached(unit.key, stage, input_hash, config_hash)

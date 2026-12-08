@@ -31,6 +31,20 @@ class StateStore:
                     path TEXT PRIMARY KEY, unit TEXT NOT NULL, stage TEXT NOT NULL,
                     hash TEXT NOT NULL, previous_hash TEXT
                 );
+                CREATE TABLE IF NOT EXISTS identities (
+                    unit TEXT NOT NULL, stage TEXT NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY(unit,stage)
+                );
+                CREATE TABLE IF NOT EXISTS chapter_revisions (
+                    chapter INTEGER NOT NULL, revision TEXT NOT NULL,
+                    snapshot TEXT NOT NULL, reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(chapter,revision)
+                );
+                CREATE TABLE IF NOT EXISTS chapter_heads (
+                    chapter INTEGER PRIMARY KEY, revision TEXT NOT NULL,
+                    approved TEXT, pending INTEGER NOT NULL DEFAULT 0
+                );
                 PRAGMA user_version=1;
             """)
 
@@ -38,11 +52,12 @@ class StateStore:
         with connect(self.path) as db:
             return [dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY stage,unit")]
 
-    def verify_artifacts(self) -> None:
+    def verify_artifacts(self, unit: str | None = None) -> None:
         # A crash between atomic replacement and checkpointing is distinguishable
         # from a manual edit because the intended digest was committed first.
         with connect(self.path) as db:
-            pending = db.execute("SELECT * FROM pending_writes").fetchall()
+            pending = db.execute("SELECT * FROM pending_writes" +
+                                 (" WHERE unit=?" if unit else ""), (unit,) if unit else ()).fetchall()
         for row in pending:
             path = self.paths.path(row["path"])
             if path.is_file():
@@ -52,13 +67,14 @@ class StateStore:
                 elif digest != row["previous_hash"]:
                     raise ArtifactConflict(f"Edited interrupted output: {row['path']}")
         with connect(self.path) as db:
-            rows = db.execute("SELECT path,hash FROM artifacts").fetchall()
+            rows = db.execute("SELECT path,hash FROM artifacts" +
+                              (" WHERE unit=?" if unit else ""), (unit,) if unit else ()).fetchall()
         for row in rows:
             path = self.paths.path(row["path"])
             if path.exists() and file_hash(path) != row["hash"]:
                 raise ArtifactConflict(
                     f"Edited artifact: {row['path']}. Nothing overwritten; "
-                    "review/import with revisions is deferred to A2.")
+                    "Use lnab review import for marked chapter edits.")
 
     def cached(self, unit: str, stage: str, input_hash: str,
                config_hash: str) -> StageResult | None:
@@ -86,6 +102,9 @@ class StateStore:
                 input_hash=excluded.input_hash,config_hash=excluded.config_hash,
                 error=NULL,attempt=jobs.attempt+1,updated_at=CURRENT_TIMESTAMP
             """, (unit, stage, self.paths.root.name, input_hash, config_hash))
+            if unit.startswith("ch") and unit[2:].isdigit():
+                db.execute("UPDATE jobs SET chapter=? WHERE unit=? AND stage=?",
+                           (int(unit[2:]), unit, stage))
 
     def finish(self, unit: str, stage: str, result: StageResult) -> None:
         with connect(self.path) as db:
@@ -129,3 +148,62 @@ class StateStore:
             if row["stage"] == stage and row["result_json"]:
                 return json.loads(row["result_json"])
         return {}
+
+    def job(self, unit: str, stage: str) -> dict | None:
+        with connect(self.path) as db:
+            row = db.execute("SELECT * FROM jobs WHERE unit=? AND stage=?", (unit, stage)).fetchone()
+        return dict(row) if row else None
+
+    def set_status(self, unit: str, stage: str, status: Status, reason: str) -> None:
+        if self.job(unit, stage) is None:
+            self.start(unit, stage, "", "")
+        with connect(self.path) as db:
+            db.execute("""UPDATE jobs SET status=?,error=?,updated_at=CURRENT_TIMESTAMP
+                          WHERE unit=? AND stage=?""", (status, reason, unit, stage))
+
+    def identity(self, unit: str, stage: str, identity, *, explicit: bool = False) -> None:
+        from lnab.cache import StaleWork
+        with connect(self.path) as db:
+            old = db.execute("SELECT payload FROM identities WHERE unit=? AND stage=?",
+                             (unit, stage)).fetchone()
+        job = self.job(unit, stage)
+        changed = identity.changes(json.loads(old["payload"])) if old else []
+        if old and changed:
+            reason = "Changed inference identity: " + ", ".join(changed)
+            self.set_status(unit, stage, "STALE", reason)
+            job = self.job(unit, stage)
+        if job and job["status"] == "STALE" and not explicit:
+            raise StaleWork(job["error"] or "STALE; explicit regeneration required")
+        with connect(self.path) as db:
+            db.execute("""INSERT INTO identities VALUES (?,?,?)
+                          ON CONFLICT(unit,stage) DO UPDATE SET payload=excluded.payload""",
+                       (unit, stage, json.dumps(identity.payload(), sort_keys=True)))
+
+    def adopt_chapter(self, chapter: int) -> None:
+        """Transfer mutable chapter views out of the A1 book-level stage."""
+        unit = f"ch{chapter:03d}"
+        names = (f"segments/{unit}.json", f"text/{unit}.en.md")
+        with connect(self.path) as db:
+            for name in names:
+                db.execute("UPDATE artifacts SET unit=?,stage='chapter' WHERE path=?", (unit, name))
+            row = db.execute("SELECT result_json FROM jobs WHERE unit='book' AND stage='s4_structure'").fetchone()
+            if row and row["result_json"]:
+                result = json.loads(row["result_json"])
+                for name in names:
+                    result["outputs"].pop(name, None)
+                db.execute("UPDATE jobs SET result_json=? WHERE unit='book' AND stage='s4_structure'",
+                           (json.dumps(result),))
+
+    def head(self, chapter: int) -> dict | None:
+        with connect(self.path) as db:
+            row = db.execute("SELECT * FROM chapter_heads WHERE chapter=?", (chapter,)).fetchone()
+        return dict(row) if row else None
+
+    def stale_after(self, chapter: int, reason: str) -> list[int]:
+        affected = set()
+        for job in self.jobs():
+            if job["chapter"] and job["chapter"] > chapter and job["stage"] in (
+                    "translate", "summary", "speech", "tts", "export"):
+                self.set_status(job["unit"], job["stage"], "STALE", reason)
+                affected.add(job["chapter"])
+        return sorted(affected)
