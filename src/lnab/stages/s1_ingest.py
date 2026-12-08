@@ -1,1 +1,224 @@
-"""Reserved for ingest, not implemented during M0."""
+"""Extract text-layer PDF or EPUB spine/TOC without OCR or network access."""
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+import pymupdf
+
+from lnab.config import TextPipeline
+from lnab.models import BookManifest, PageRecord, SourceAnchor, TextBlock, TocEntry
+
+FRONT = re.compile(
+    r"(?i)^(?:cover|colou?r illustrations?|illustrations?|title(?: page)?|"
+    r"copyright(?: page)?|contents|table of contents|dedication|"
+    r"also by\b.*|publisher\b.*|newsletter\b.*|about the author)\s*$")
+READING = re.compile(r"(?i)^(?:chapter\b|prologue\b|epilogue\b|afterword\b|commentary\b|interlude\b)")
+
+
+def is_front(title: str) -> bool:
+    return bool(FRONT.fullmatch(title.strip()))
+
+
+def ingest(source: Path, book_id: str, source_hash: str,
+           options: TextPipeline) -> BookManifest:
+    if source.suffix.lower() == ".pdf":
+        return _pdf(source, book_id, source_hash, options)
+    if source.suffix.lower() == ".epub":
+        return _epub(source, book_id, source_hash)
+    raise ValueError("Only .pdf and .epub sources are supported")
+
+
+def _pdf(source: Path, book_id: str, digest: str, options: TextPipeline) -> BookManifest:
+    with pymupdf.open(source) as doc:
+        if doc.needs_pass:
+            raise ValueError("Encrypted PDF needs an unlocked copy; original was not modified")
+        toc = [TocEntry(title=title.strip(), page_id=f"p{page:04d}", level=level)
+               for level, title, page in doc.get_toc() if 1 <= page <= len(doc)]
+        pages = []
+        current_role = None
+        for index, page in enumerate(doc):
+            page_id = f"p{index + 1:04d}"
+            entries = [entry for entry in toc if entry.page_id == page_id]
+            if entries:
+                current_role = "front_matter" if is_front(entries[-1].title) else "body"
+            blocks = [
+                TextBlock(text=block[4].strip(),
+                          anchor=SourceAnchor(page_id=page_id, block=block[5]),
+                          bbox=tuple(block[:4]))
+                for block in page.get_text("blocks", sort=True)
+                if block[6] == 0 and block[4].strip()
+            ]
+            text = "\n".join(block.text for block in blocks)
+            has_image = bool(page.get_images())
+            alpha = sum(char.isalpha() for char in text)
+            if alpha >= options.min_text_chars or (alpha > 0 and not has_image):
+                route = "text"
+            elif has_image and current_role == "front_matter":
+                route = "illustration"
+            elif has_image:
+                # Image content is unknown until OCR; never silently discard it.
+                route = "ocr"
+            else:
+                route = "empty"
+            pages.append(PageRecord(page_id=page_id, number=index + 1, route=route,
+                                    role=current_role, blocks=blocks,
+                                    width=page.rect.width, height=page.rect.height,
+                                    flags=["needs_ocr"] if route == "ocr" else []))
+        return BookManifest(book_id=book_id, title=doc.metadata.get("title") or source.stem,
+                            source_type="pdf", source_path=f"source/book{source.suffix.lower()}",
+                            source_hash=digest, pages=pages, toc=toc,
+                            metadata={k: str(v) for k, v in doc.metadata.items() if v},
+                            flags=["incomplete_until_ocr"] if any(
+                                p.route == "ocr" for p in pages) else [])
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _target(base: str, href: str) -> tuple[str, str | None]:
+    url = urlsplit(href)
+    if url.scheme or url.netloc or "\\" in href:
+        raise ValueError("EPUB resource must be a local archive path")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(base), unquote(url.path)))
+    if path.startswith("../") or path.startswith("/"):
+        raise ValueError("EPUB resource escapes archive")
+    return path, unquote(url.fragment) or None
+
+
+def _xml(archive: ZipFile, name: str) -> ET.Element:
+    data = archive.read(name)
+    if b"<!ENTITY" in data.upper() or b"<!DOCTYPE" in data.upper() and b"[" in data:
+        raise ValueError("EPUB entity declarations/internal DTDs are not supported")
+    return ET.fromstring(data)
+
+
+def _epub(source: Path, book_id: str, digest: str) -> BookManifest:
+    with ZipFile(source) as archive:
+        infos = archive.infolist()
+        if len(infos) > 20000 or sum(i.file_size for i in infos) > 512 * 1024**2:
+            raise ValueError("EPUB exceeds safe entry/uncompressed-size limits")
+        names = [i.filename for i in infos]
+        if len(names) != len(set(names)):
+            raise ValueError("EPUB contains duplicate archive members")
+        container = _xml(archive, "META-INF/container.xml")
+        package = next((e.attrib["full-path"] for e in container.iter()
+                        if _local(e.tag) == "rootfile"), None)
+        if not package or package.startswith("/") or ".." in PurePosixPath(package).parts:
+            raise ValueError("Invalid EPUB package path")
+        root = _xml(archive, package)
+        manifest = {e.attrib["id"]: e for e in root.iter() if _local(e.tag) == "item"}
+        spine = next((e for e in root if _local(e.tag) == "spine"), None)
+        if spine is None:
+            raise ValueError("EPUB has no spine")
+        metadata = {str(_local(e.tag)): (e.text or "").strip()
+                    for parent in root if _local(parent.tag) == "metadata" for e in parent
+                    if e.text and e.text.strip()}
+        ordered = []
+        for ref in spine:
+            item = manifest[ref.attrib["idref"]]
+            href, _ = _target(package, item.attrib["href"])
+            if ref.attrib.get("linear", "yes") != "no":
+                ordered.append((href, item))
+        if not ordered:
+            raise ValueError("EPUB spine has no linear reading documents")
+        page_map = {href: f"p{i + 1:04d}" for i, (href, _) in enumerate(ordered)}
+        toc = []
+        nav_items = [item for item in manifest.values()
+                     if "nav" in item.attrib.get("properties", "").split()]
+        for item in nav_items:
+            nav_path, _ = _target(package, item.attrib["href"])
+            nav = _xml(archive, nav_path)
+            for section in nav.iter():
+                if _local(section.tag) != "nav":
+                    continue
+                types = next((v for k, v in section.attrib.items()
+                              if _local(k) == "type"), "").split()
+                if "toc" not in types:
+                    continue
+                for link in section.iter():
+                    if _local(link.tag) == "a" and link.attrib.get("href"):
+                        href, fragment = _target(nav_path, link.attrib["href"])
+                        if href in page_map:
+                            toc.append(TocEntry(title=" ".join("".join(link.itertext()).split()),
+                                                page_id=page_map[href], fragment=fragment))
+        if not toc:
+            ncx = manifest.get(spine.attrib.get("toc", ""))
+            if ncx is not None:
+                ncx_path, _ = _target(package, ncx.attrib["href"])
+                for point in _xml(archive, ncx_path).iter():
+                    if _local(point.tag) != "navPoint":
+                        continue
+                    content = next((e for e in point if _local(e.tag) == "content"), None)
+                    label = next((e for e in point if _local(e.tag) == "navLabel"), None)
+                    if content is not None and label is not None:
+                        href, fragment = _target(ncx_path, content.attrib["src"])
+                        if href in page_map:
+                            toc.append(TocEntry(title=" ".join("".join(label.itertext()).split()),
+                                                page_id=page_map[href], fragment=fragment))
+        pages = []
+        for href, item in ordered:
+            page_id = page_map[href]
+            tree = _xml(archive, href)
+            blocks = []
+            body = next((e for e in tree.iter() if _local(e.tag) == "body"), tree)
+
+            def collect(element, inherited_id=None):
+                tag = _local(element.tag)
+                if tag in ("script", "style", "nav", "head"):
+                    return
+                fragment = element.attrib.get("id", inherited_id)
+                if tag in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "hr"):
+                    if any(_local(child.tag) in ("p", "li", "blockquote") for child in element):
+                        for child in element:
+                            collect(child, fragment)
+                        return
+                    text = " ".join("".join(element.itertext()).split())
+                    if tag == "hr":
+                        text = "* * *"
+                    if text:
+                        blocks.append(TextBlock(
+                            text=text, kind="heading" if tag.startswith("h") and tag != "hr"
+                            else "scene_break" if tag == "hr" else "paragraph",
+                            anchor=SourceAnchor(page_id=page_id, block=len(blocks),
+                                                href=href, fragment=fragment)))
+                    return
+                for child in element:
+                    collect(child, fragment)
+
+            collect(body)
+            types = {word for key, value in body.attrib.items()
+                     if _local(key) == "type" for word in value.split()}
+            titles = [t.title for t in toc if t.page_id == page_id]
+            role = "front_matter" if types.intersection(
+                {"cover", "titlepage", "copyright-page", "toc", "dedication"}) or (
+                    titles and all(is_front(t) for t in titles)) else None
+            pages.append(PageRecord(page_id=page_id, number=len(pages) + 1,
+                                    route="text" if blocks else "illustration",
+                                    blocks=blocks, role=role,
+                                    flags=[] if blocks or role else ["image_only_epub_document"]))
+        return BookManifest(book_id=book_id, title=metadata.get("title") or source.stem,
+                            source_type="epub", source_path="source/book.epub",
+                            source_hash=digest, metadata=metadata, pages=pages, toc=toc)
+
+
+def run(ctx, unit):
+    manifest = ingest(ctx.source, ctx.paths.root.name, ctx.source_hash, ctx.settings.text)
+    if not manifest.metadata.get("title"):
+        manifest.title = ctx.title
+    manifest.series_id = ctx.series_id
+    manifest.volume = ctx.volume
+    ctx.write_json("book.json", manifest.model_dump())
+    ctx.write_json("metadata/source.json", {
+        "metadata": manifest.metadata,
+        "toc": [entry.model_dump() for entry in manifest.toc],
+        "front_matter_pages": [page.model_dump() for page in manifest.pages
+                               if page.role == "front_matter"],
+        "note": "Images are retained in the immutable source, referenced by page; no OCR in A1.",
+    })
+    return ctx.result(counts={route: sum(p.route == route for p in manifest.pages)
+                             for route in ("text", "ocr", "illustration", "empty")},
+                      warnings=manifest.flags)

@@ -1,4 +1,4 @@
-"""Validated M0 configuration; relative paths resolve against the repository."""
+"""Validated configuration; default relative paths resolve against the repository."""
 from pathlib import Path
 from typing import Literal
 
@@ -45,11 +45,22 @@ class Doctor(StrictModel):
     consent: bool = False
 
 
+class TextPipeline(StrictModel):
+    min_text_chars: int = Field(30, ge=1)
+    max_segment_chars: int = Field(1800, ge=100, le=20000)
+    heading_pattern: str = (
+        r"(?i)^(?:chapter\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve)\b.*|prologue\b.*|epilogue\b.*|"
+        r"afterword\b.*|commentary\b.*|interlude\b.*)$"
+    )
+
+
 class Settings(StrictModel):
     paths: Paths = Paths()
     llm: LLM
     tts: TTS
     doctor: Doctor = Doctor()
+    text: TextPipeline = TextPipeline()
 
 
 def load_config(path: Path) -> tuple[Settings, Path]:

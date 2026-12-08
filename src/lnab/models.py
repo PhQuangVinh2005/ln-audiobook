@@ -26,6 +26,8 @@ class PageRecord(StrictModel):
     route: Literal["text", "ocr", "illustration", "empty"]
     blocks: list[TextBlock] = Field(default_factory=list)
     role: str | None = None
+    width: float | None = None
+    height: float | None = None
     flags: list[str] = Field(default_factory=list)
 
 

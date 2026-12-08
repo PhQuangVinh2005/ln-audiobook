@@ -1,0 +1,121 @@
+"""Library operations shared by CLI and the future thin UI."""
+import json
+from pathlib import Path
+import re
+
+from lnab.catalog import Catalog
+from lnab.config import Settings
+from lnab.models import BookManifest, StructureResult
+from lnab.runner import StageContext, run_text_pipeline
+from lnab.state import StateStore
+from lnab.storage import (ArtifactConflict, BookPaths, atomic_copy, atomic_write,
+                          file_hash, json_text, library_lock, validate_id)
+
+
+def select_source(source: Path, filename: str | None = None) -> Path:
+    source = source.expanduser().resolve(strict=True)
+    if source.is_dir():
+        if filename:
+            selected = (source / filename).resolve(strict=True)
+            if not selected.is_relative_to(source):
+                raise ValueError("--file must stay inside the selected server folder")
+            source = selected
+        else:
+            matches = sorted(p for p in source.iterdir() if p.is_file()
+                             and p.suffix.lower() in (".pdf", ".epub"))
+            if len(matches) != 1:
+                raise ValueError("Server folder must contain one PDF/EPUB, or specify --file")
+            source = matches[0]
+    elif filename:
+        raise ValueError("--file applies only to a server folder")
+    if not source.is_file() or source.suffix.lower() not in (".pdf", ".epub"):
+        raise ValueError("Select a .pdf or .epub file")
+    return source
+
+
+def import_book(source: Path, settings: Settings, work: Path, *,
+                book_id: str | None = None, filename: str | None = None,
+                series_id: str | None = None, volume: int | None = None) -> dict:
+    """Copy immutable input, then synchronously run only S1/S3/S4."""
+    source = select_source(source, filename)
+    digest = file_hash(source)
+    slug = re.sub(r"[^a-z0-9]+", "-", source.stem.lower()).strip("-")[:50] or "book"
+    book_id = validate_id(book_id or f"{slug}-{digest[:8]}")
+    if series_id:
+        validate_id(series_id)
+    if volume is not None and (volume < 1 or not series_id):
+        raise ValueError("--volume requires --series and a positive integer")
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        catalog = Catalog(work)
+        try:
+            existing = catalog.get(book_id)
+        except ValueError:
+            existing = None
+        if existing:
+            if existing["source_hash"] != digest:
+                raise ValueError("Book ID already belongs to another source; choose a new --book ID")
+            if series_id is not None and existing["series_id"] != series_id or (
+                    volume is not None and existing["volume"] != volume):
+                raise ValueError("Series/volume differs from existing import; no metadata overwritten")
+            series_id, volume = existing["series_id"], existing["volume"]
+        paths = BookPaths(work, book_id)
+        paths.initialize()
+        state = StateStore(paths)
+        state.verify_artifacts()
+        managed = paths.path(f"source/book{source.suffix.lower()}")
+        if managed.exists() and file_hash(managed) != digest:
+            raise ArtifactConflict("Managed source changed; it will not be replaced")
+        if not managed.exists():
+            atomic_copy(source, managed)
+        if file_hash(managed) != digest or file_hash(source) != digest:
+            raise ArtifactConflict("Source changed during import; no processing was started")
+        title = existing["title"] if existing else source.stem
+        catalog.register(book_id, title, digest, source.suffix.lower()[1:], series_id, volume)
+        if series_id:
+            series = work / "series" / series_id
+            for folder in ("glossary/versions", "graph/versions", "summaries"):
+                (series / folder).mkdir(parents=True, exist_ok=True)
+            if not (series / "series.json").exists():
+                atomic_write(series / "series.json", json_text(
+                    {"schema_version": 1, "series_id": series_id, "title": series_id}))
+        ctx = StageContext(settings, paths, state, managed, digest, title, series_id, volume)
+        results = run_text_pipeline(ctx)
+        manifest = BookManifest.model_validate_json(paths.path("book.json").read_text())
+        catalog.register(book_id, manifest.title, digest, manifest.source_type, series_id, volume)
+        return {"book_id": book_id, "root": str(paths.root),
+                "stages": {name: result.model_dump() for name, result in results.items()}}
+
+
+def list_books(work: Path) -> list[dict]:
+    return Catalog(work).list_books() if (work / "library.db").is_file() else []
+
+
+def get_status(work: Path, book_id: str) -> dict:
+    validate_id(book_id)
+    if not (work / "library.db").is_file():
+        raise ValueError("Library is empty; import a book first")
+    book = Catalog(work).get(book_id)
+    paths = BookPaths(work, book_id)
+    state = StateStore(paths)
+    integrity = []
+    try:
+        state.verify_artifacts()
+    except ArtifactConflict as exc:
+        integrity.append(str(exc))
+    structure_path = paths.path("metadata/structure.json")
+    chapters = []
+    warnings = []
+    if structure_path.is_file():
+        structure = StructureResult.model_validate_json(structure_path.read_text())
+        chapters = [{"chapter": c.chapter, "title": c.title_en, "segments": len(c.segments),
+                     "flags": c.flags, "markdown": f"text/ch{c.chapter:03d}.en.md"}
+                    for c in structure.chapters]
+        warnings = structure.flags
+    jobs = state.jobs()
+    for job in jobs:
+        result = json.loads(job["result_json"] or "{}")
+        job["counts"] = result.get("counts", {})
+        job["warnings"] = result.get("warnings", [])
+    return {"book": book, "root": str(paths.root), "jobs": jobs, "chapters": chapters,
+            "warnings": warnings, "integrity": integrity}

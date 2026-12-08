@@ -25,3 +25,6 @@ doctor:
   dpi: 200
   repeats: 3
   consent: false  # Explicit --voice-consent or private local config is required.
+text:
+  min_text_chars: 30
+  max_segment_chars: 1800
