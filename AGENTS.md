@@ -8,6 +8,9 @@ speech prep, cached narrator TTS, Vietnamese Markdown/TXT and chapter MP3,
 durable queue/worker/cancel and shared application APIs. Stop and report after A2.
 Commit checkpoints: (a) cache/revision/unit fixes, (b) real chapter translation,
 (c) review/approve, (d) TTS/export, (e) queue/worker. Do not start B/C/D.
+Implementation is complete through A2. Real chapter 1 is deliberately unapproved
+by user choice; its edit/import/audio/listening acceptance remains pending.
+Never approve that real chapter or generate its audio without the user's review.
 
 1. Ask before assuming; section 12 was answered in the initiating conversation.
 2. Verify APIs, CLI flags, model names and runtime support against README/help or

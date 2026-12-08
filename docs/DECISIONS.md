@@ -325,3 +325,43 @@ This RTF includes first-generation overhead and excludes model service startup;
 it is not a warm whole-chapter performance claim. Source/translation were
 explicitly authored test data, not misreported as model-generated prose.
 Synthetic export/audio artifacts remain private under work/.
+
+## A2(e) durable worker and final implementation checkpoint
+
+The persistent library.db queue now supports idempotent submission, transactional
+single-job claim, heartbeat, cancellation and dead-worker recovery with PID/start
+ticks. A live owner is not stolen solely on timeout. One separate worker process
+holds a library worker lock; shared application dispatch handles the same
+chapter-stage operations as CLI. Stage-major batches retain the appropriate
+model and release it on stage switch/CPU export/empty queue. CLI doctor also
+dispatches through application.py and shares the same GPU lock.
+
+All requested CLI commands are present. A real cached chapter-1 run completed via
+`lnab worker --once` and stopped at approval. A real queued job was cancelled
+through `lnab cancel`; running cancellation/heartbeat and actual dead-claimant
+recovery are covered by original synthetic tests. Repeat real translation/run and
+synthetic TTS/export were guarded against any service load and made **zero model
+calls**. Completed inference caches with missing output require explicit repair;
+partial interrupted chapters still reuse their finished chunk checkpoints.
+
+**Implementation complete; human real-book acceptance pending by explicit user
+choice.** Chapter 1 remains unapproved and has no MP3. No edits/approval were
+fabricated and no synthetic audio metric is presented as real-book performance.
+The next human step is review/edit → import → approve, then real audio acceptance
+within A2. Do not start Phase B. Usage/contracts and limitations are in A2.md.
+
+Final checks: **70 original synthetic tests pass**, pinned Ruff passes, dependency
+checks pass, and all requested CLI help pages are exercised. Durable unit progress
+is stored in state.db, including partial translated chunk/segment counts. Queue
+requests bind policy/stage-version fingerprints and audio target approvals, so an
+old queued explicit request cannot silently authorize changed policy/source/audio.
+An inherited GPU-lock descriptor keeps ownership until an exiting owned child
+has closed it, even if its orchestrator was killed; this is tested without models.
+
+The final CLI test processed three cached jobs through `worker --once` (real
+reading run, synthetic TTS, synthetic export) with service loading guarded to
+raise if invoked: **zero model/service calls**. Real chapter approval remained
+null and no real MP3 existed. The original PDF hash still matched. The real
+summary requests totaled **14.005 s**, in addition to 148.052 s translation
+requests; neither figure includes service startup, token-budget HTTP calls or
+time spent interrupted. Private audit evidence is in the book's reports folder.

@@ -19,6 +19,7 @@ import httpx
 from lnab.probe import gpu_memory
 
 _LIBC = ctypes.CDLL(None)
+_GPU_LOCK_FD: int | None = None
 
 
 def _parent_death_signal(parent_pid: int):
@@ -89,15 +90,19 @@ def gpu_lock_path() -> Path:
 
 @contextmanager
 def gpu_lock(work: Path | None = None):
+    global _GPU_LOCK_FD
     # Retain the old parameter for doctor callers; deliberately ignore its path.
     with gpu_lock_path().open("a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
             raise RuntimeError("Another lnab process owns the GPU lock") from e
+        previous = _GPU_LOCK_FD
+        _GPU_LOCK_FD = f.fileno()
         try:
-            yield
+            yield f.fileno()
         finally:
+            _GPU_LOCK_FD = previous
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
@@ -128,6 +133,7 @@ class Service:
             self.process = subprocess.Popen(self.args, cwd=self.cwd, env=self.env,
                                             stdout=self.output, stderr=subprocess.STDOUT,
                                             start_new_session=True,
+                                            pass_fds=(_GPU_LOCK_FD,) if _GPU_LOCK_FD is not None else (),
                                             preexec_fn=lambda: _parent_death_signal(parent_pid))
             with httpx.Client(trust_env=False, timeout=2) as client:
                 deadline = time.monotonic() + 240

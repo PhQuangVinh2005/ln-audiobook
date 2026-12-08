@@ -100,6 +100,8 @@ def speech_chunks(chapter, settings, glossary):
         text, flags = normalize(segment.text_vi, glossary)
         warnings.extend(f"{segment.id}:{flag}" for flag in flags)
         parts = split_text(text, settings.tts.max_chars)
+        if any(not re.search(r'[.!?…]["”’]?\s*$', part) for part in parts[:-1]):
+            warnings.append(f"{segment.id}:forced_split_before_sentence_end")
         if not parts and segment.text_vi.strip():
             warnings.append(f"{segment.id}:no_speech_after_markup")
         for index, part in enumerate(parts, 1):

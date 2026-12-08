@@ -7,7 +7,7 @@ from time import perf_counter
 import httpx
 import yaml
 
-from lnab.cache import BlockedWork, CacheIdentity
+from lnab.cache import BlockedWork, CacheIdentity, StaleWork
 from lnab.config import resolve
 from lnab.models import StageResult
 from lnab.revisions import load_chapter, save_revision
@@ -24,7 +24,9 @@ def policies(ctx):
     if not isinstance(glossary, list) or any(
             not isinstance(e, dict) or not isinstance(e.get("source"), list)
             or not e["source"] or not all(isinstance(s, str) and s for s in e["source"])
-            or not isinstance(e.get("vi"), str) or e.get("status", "approved") not in (
+            or not isinstance(e.get("vi"), str) or not e["vi"].strip()
+            or ("tts_hint" in e and not isinstance(e["tts_hint"], str))
+            or e.get("status", "approved") not in (
                 "approved", "locked") for e in glossary):
         raise ValueError("Basic glossary must be a list of approved source-list/vi entries")
     return yaml.safe_load(style_path.read_text()), glossary, file_hash(style_path)
@@ -41,7 +43,9 @@ def previous_context(ctx, number):
                 f"{job['status']}: {job['error'] or ''}" if job else "not finished")
             ctx.state.set_status(f"ch{number:03d}", "translate", "BLOCKED", reason)
             raise BlockedWork(reason)
-    ctx.state.verify_artifacts(unit)
+    summary_job = ctx.state.job(unit, "summary")
+    if not ctx.state.cached(unit, "summary", summary_job["input_hash"], summary_job["config_hash"]):
+        raise BlockedWork(f"Chapter {number} blocked: {unit}/summary artifacts are missing or modified")
     return ctx.paths.path(f"summaries/{unit}.md").read_text()
 
 
@@ -91,6 +95,20 @@ def quality_flags(source, target, glossary):
     return flags
 
 
+def image_warnings(ctx, chapter):
+    book = json.loads(ctx.paths.path("book.json").read_text())
+    positions = [int(a.page_id[1:]) for s in chapter.segments for a in s.anchors]
+    if not positions:
+        return []
+    start = min(positions)
+    following = [int(entry["page_id"][1:]) for entry in book["toc"]
+                 if int(entry["page_id"][1:]) > start]
+    stop = min(following) if following else len(book["pages"]) + 1
+    return [f"image_only_page:{p['page_id']}:OCR_deferred_warning_not_blocker"
+            for p in book["pages"] if start <= p["number"] < stop
+            and p["role"] != "front_matter" and (p["route"] == "ocr" or p["flags"])]
+
+
 def refresh_translation_identity(ctx, number):
     """Discover changed settings without loading a service or rerunning output."""
     from lnab.cache import StaleWork
@@ -126,7 +144,10 @@ def translate_chapter(ctx, number, *, explicit=False):
     if cached:
         summary = summarize_chapter(ctx, chapter, explicit=explicit)
         return {"cached": True, "translation": cached.model_dump(), "summary": summary}
+    ctx.state.require_explicit_repair(unit, "translate", explicit=explicit)
     ctx.state.start(unit, "translate", identity.key, identity.key)
+    ctx.state.progress(unit, "translate", {"chunks_done": 0, "segments_done": 0,
+                                          "segments_total": len(chapter.segments)})
     writer = ctx.writer("translate", unit)
     options = ctx.settings.translate
     base = f"translation/{unit}/{identity.key}"
@@ -140,16 +161,24 @@ def translate_chapter(ctx, number, *, explicit=False):
             chunk_index += 1
             path = f"{base}/chunk{chunk_index:04d}.json"
             absolute = ctx.paths.path(path)
+            context = [{"id": s.id, "en": s.text_en, "vi": output.get(s.id, "")}
+                       for s in chapter.segments[max(0, offset - options.context_segments):offset]]
             if absolute.is_file():
                 saved = json.loads(absolute.read_text())
                 ids = [s.id for s in chapter.segments[offset:offset + len(saved["ids"])]]
                 if ids != saved["ids"] or saved["parent_key"] != identity.key:
                     raise ValueError("Chunk checkpoint identity/order mismatch")
-                validate_output(saved["output"], ids)
-                output.update(saved["output"])
-                stats.append(saved)
-                offset += len(ids)
-                continue
+                if saved["context_hash"] == data_hash(context):
+                    validate_output(saved["output"], ids)
+                    output.update(saved["output"])
+                    stats.append(saved)
+                    offset += len(ids)
+                    ctx.state.progress(unit, "translate", {
+                        "chunks_done": chunk_index, "segments_done": offset,
+                        "segments_total": len(chapter.segments)})
+                    continue
+                if not explicit:
+                    raise StaleWork(f"Chunk {chunk_index}: read-only context segment hashes changed")
             client = ctx.services.ensure("llm")
             selected = []
             source_tokens = 0
@@ -159,8 +188,6 @@ def translate_chapter(ctx, number, *, explicit=False):
                     break
                 selected.append(segment)
                 source_tokens += count
-            context = [{"id": s.id, "en": s.text_en, "vi": output.get(s.id, "")}
-                       for s in chapter.segments[max(0, offset - options.context_segments):offset]]
             while True:
                 request = {"previous_summary": previous, "context_segments": context,
                            "glossary": glossary,
@@ -182,7 +209,7 @@ def translate_chapter(ctx, number, *, explicit=False):
                 request["retry_reason"] = error[:700]
                 attempt_text = json.dumps(request, ensure_ascii=False)
                 measured = client.prompt_tokens(prompt, attempt_text)
-                if measured + max_output + 64 > ctx.settings.llm.context:
+                if measured + max_output + options.safety_tokens > ctx.settings.llm.context:
                     raise ValueError("Retry would exceed context budget")
                 try:
                     calls += 1
@@ -199,6 +226,8 @@ def translate_chapter(ctx, number, *, explicit=False):
             else:
                 raise ValueError(f"Chunk {chunk_index} failed after retries: {error}")
             saved = {"ids": ids, "output": values, "parent_key": identity.key,
+                     "chunk_key": data_hash({"parent": identity.key, "context": context,
+                                            "inputs": request["segments"]}),
                      "context_hash": data_hash(context), "failures": failures,
                      "stats": {k: v for k, v in result.items() if k != "output"},
                      "budget": {"prompt_tokens": measured, "source_tokens": source_tokens,
@@ -208,12 +237,16 @@ def translate_chapter(ctx, number, *, explicit=False):
             stats.append(saved)
             output.update(values)
             offset += len(ids)
+            ctx.state.progress(unit, "translate", {
+                "chunks_done": chunk_index, "segments_done": offset,
+                "segments_total": len(chapter.segments)})
             print(f"{unit}: translated chunk {chunk_index}, {offset}/{len(chapter.segments)} segments", flush=True)
         for segment in chapter.segments:
             segment.text_vi = output[segment.id]
             segment.flags = quality_flags(segment.text_en, segment.text_vi, glossary)
         revision = save_revision(ctx, chapter, "model_translation")
         warnings = [f"{s.id}:{flag}" for s in chapter.segments for flag in s.flags]
+        warnings.extend(image_warnings(ctx, chapter))
         total_tokens = sum(s["stats"].get("usage", {}).get("completion_tokens", 0) for s in stats)
         inference_seconds = sum(s["stats"]["seconds"] for s in stats)
         prediction_seconds = sum(s["stats"].get("timings", {}).get("predicted_ms", 0) for s in stats) / 1000
@@ -232,7 +265,10 @@ def translate_chapter(ctx, number, *, explicit=False):
                          counts={"chunks": chunk_index, "segments": len(chapter.segments)},
                          warnings=warnings, seconds=perf_counter() - started))
     except BaseException as exc:
-        ctx.state.fail(unit, "translate", f"{type(exc).__name__}: {exc}")
+        if isinstance(exc, StaleWork):
+            ctx.state.set_status(unit, "translate", "STALE", str(exc))
+        else:
+            ctx.state.fail(unit, "translate", f"{type(exc).__name__}: {exc}")
         raise
     summary = summarize_chapter(ctx, chapter, explicit=explicit)
     return {"cached": False, "translation": report, "summary": summary}
@@ -252,8 +288,11 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
     ctx.state.identity(unit, "summary", identity, explicit=explicit)
     if ctx.state.cached(unit, "summary", identity.key, identity.key):
         return {"cached": True}
+    ctx.state.require_explicit_repair(unit, "summary", explicit=explicit)
     ctx.state.start(unit, "summary", identity.key, identity.key)
     writer = ctx.writer("summary", unit)
+    published = ctx.paths.path(f"summaries/{unit}.md")
+    old_summary = published.read_text().strip() if published.is_file() else None
     try:
         client = ctx.services.ensure("llm")
         # Rolling compression: never put an entire long chapter into an 8192-token request.
@@ -267,12 +306,14 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
                 excerpts = []
         if excerpts:
             parts.append(excerpts)
+        ctx.state.progress(unit, "summary", {"parts_done": 0, "parts_total": len(parts)})
         for excerpts in parts:
             ctx.cancel_check()
             index += 1
             path = f"summaries/cache/{unit}/{identity.key}/part{index:03d}.json"
             if ctx.paths.path(path).is_file():
                 summary = json.loads(ctx.paths.path(path).read_text())["summary"]
+                ctx.state.progress(unit, "summary", {"parts_done": index, "parts_total": len(parts)})
                 continue
             request = json.dumps({"previous_partial_summary": summary, "excerpts": excerpts},
                                  ensure_ascii=False)
@@ -297,11 +338,14 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
                 raise ValueError(error)
             writer.write_json(path, {"summary": summary, "prompt_tokens": measured, "stats": {
                 k: v for k, v in result.items() if k != "output"}})
+            ctx.state.progress(unit, "summary", {"parts_done": index, "parts_total": len(parts)})
         writer.write(f"summaries/{unit}.md", summary + "\n")
         writer.write_json(f"summaries/{unit}.provenance.json",
                           {"revision": head["revision"], "identity": identity.payload(), "parts": len(parts)})
         result = writer.result(counts={"words": len(summary.split()), "parts": len(parts)})
         ctx.state.finish(unit, "summary", result)
+        if old_summary is not None and old_summary != summary:
+            ctx.state.stale_after(chapter.chapter, f"Chapter {chapter.chapter} published summary changed")
         return {"cached": False, "words": len(summary.split()), "calls_this_run": calls}
     except BaseException as exc:
         ctx.state.fail(unit, "summary", f"{type(exc).__name__}: {exc}")

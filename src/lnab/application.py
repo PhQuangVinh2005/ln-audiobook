@@ -5,7 +5,7 @@ import re
 import shutil
 
 from lnab.catalog import Catalog
-from lnab.config import Settings
+from lnab.config import Settings, resolve
 from lnab.models import BookManifest, StructureResult
 from lnab.runner import StageContext, run_text_pipeline
 from lnab.state import StateStore
@@ -111,18 +111,26 @@ def get_status(work: Path, book_id: str, *, settings=None, root=None) -> dict:
     book = Catalog(work).get(book_id)
     paths = BookPaths(work, book_id)
     state = StateStore(paths)
+    integrity = []
     if settings is not None and root is not None:
         from lnab.stages.s6_translate import refresh_translation_identity
-        ctx = book_context(book_id, settings, root, work)
+        ctx = book_context(book_id, settings, root, work, verify_source=False)
         for job in state.jobs():
             if job["stage"] == "translate" and job["chapter"]:
-                refresh_translation_identity(ctx, job["chapter"])
-    integrity = []
+                head = state.head(job["chapter"])
+                if head and head["pending"]:
+                    continue  # A progress read must not materialize the worker's revision.
+                try:
+                    refresh_translation_identity(ctx, job["chapter"])
+                    from lnab.stages.s8_tts import refresh_audio_identity
+                    refresh_audio_identity(ctx, job["chapter"])
+                except (OSError, ValueError, ArtifactConflict) as exc:
+                    integrity.append(f"ch{job['chapter']:03d}: {exc}")
     try:
         state.verify_artifacts()
     except ArtifactConflict as exc:
         integrity.append(str(exc))
-    integrity.extend(f"Missing artifact: {path}; re-import to recover"
+    integrity.extend(f"Missing artifact: {path}; use A1 ingest or explicit A2 stage repair"
                      for path in state.missing_artifacts())
     source = paths.path(f"source/book.{book['source_type']}")
     if not source.is_file() or file_hash(source) != book["source_hash"]:
@@ -146,6 +154,7 @@ def get_status(work: Path, book_id: str, *, settings=None, root=None) -> dict:
         result = json.loads(job["result_json"] or "{}")
         job["counts"] = result.get("counts", {})
         job["warnings"] = result.get("warnings", [])
+        job["progress"] = json.loads(job.get("progress_json") or "{}")
     return {"book": book, "root": str(paths.root), "jobs": jobs, "chapters": chapters,
             "warnings": warnings, "integrity": integrity}
 
@@ -168,11 +177,15 @@ def chapter_numbers(value: str) -> list[int]:
     return sorted(numbers)
 
 
-def book_context(book_id: str, settings: Settings, root: Path, work: Path) -> StageContext:
+def book_context(book_id: str, settings: Settings, root: Path, work: Path, *,
+                 verify_source=True) -> StageContext:
     book = Catalog(work).get(book_id)
     paths = BookPaths(work, book_id)
+    source = paths.path(f"source/book.{book['source_type']}")
+    if verify_source and (not source.is_file() or file_hash(source) != book["source_hash"]):
+        raise ArtifactConflict("Managed source is missing or modified; no inference was started")
     ctx = StageContext(settings, paths, StateStore(paths),
-                       paths.path(f"source/book.{book['source_type']}"), book["source_hash"],
+                       source, book["source_hash"],
                        book["title"], book["series_id"], book["volume"])
     ctx.root = root
     return ctx
@@ -185,47 +198,57 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
     from contextlib import nullcontext
     from lnab.services.factory import ServicePool
     from lnab.stages.s6_translate import refresh_translation_identity, translate_chapter
-    from lnab.cache import BlockedWork
-
     numbers = chapter_numbers(chapters)
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
+        missing = [n for n in numbers if not ctx.paths.path(f"segments/ch{n:03d}.json").is_file()]
+        if missing:
+            raise ValueError(f"Unknown chapters: {missing}")
         ctx.cancel_check = cancel_check or (lambda: None)
         results = {}
         with (nullcontext(services) if services is not None else ServicePool(settings, root, work)) as pool:
             ctx.services = pool
+            if action not in ("translate", "tts", "export", "run", "resume"):
+                raise ValueError("Unknown processing action")
             for index, number in enumerate(numbers):
                 ctx.cancel_check()
-                try:
-                    refresh_translation_identity(ctx, number)
-                    result = {}
-                    if action in ("translate", "run", "resume"):
-                        result = translate_chapter(ctx, number, explicit=explicit)
-                    if action in ("tts", "export", "run", "resume"):
-                        head = ctx.state.head(number)
-                        if action in ("run", "resume") and (
-                                not head or head["approved"] != head["revision"]):
-                            results[number] = result | {"awaiting_approval": True}
-                            continue
-                        if action != "export":
-                            from lnab.stages.s7_speech_prep import prepare_chapter
-                            from lnab.stages.s8_tts import synthesize_chapter
-                            result["speech"] = prepare_chapter(ctx, number, explicit=explicit).model_dump()
-                            result["tts"] = synthesize_chapter(ctx, number, explicit=explicit)
-                        if action != "tts":
-                            from lnab.stages.s9_export import export_chapter
-                            result["export"] = export_chapter(ctx, number, explicit=explicit)
-                    if action not in ("translate", "tts", "export", "run", "resume"):
-                        raise ValueError("Unknown processing action")
-                    results[number] = result
-                except Exception as exc:
-                    for later in numbers[index + 1:]:
-                        ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
-                                             f"Chapter {number} failed: {exc}")
-                    if isinstance(exc, BlockedWork):
+                refresh_translation_identity(ctx, number)
+                results[number] = {}
+                if action in ("translate", "run", "resume"):
+                    try:
+                        results[number] = translate_chapter(ctx, number, explicit=explicit)
+                    except Exception as exc:
+                        for later in numbers[index + 1:]:
+                            ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
+                                                 f"Chapter {number} failed: {exc}")
                         raise
-                    raise
+            ready = []
+            if action in ("tts", "export", "run", "resume"):
+                for number in numbers:
+                    head = ctx.state.head(number)
+                    if action in ("run", "resume") and (
+                            not head or head["approved"] != head["revision"]):
+                        results[number]["awaiting_approval"] = True
+                    else:
+                        from lnab.stages.s8_tts import refresh_audio_identity
+                        refresh_audio_identity(ctx, number)
+                        ready.append(number)
+            # Stage-major batching keeps Qwen/TTS resident across chapters.
+            if action != "export":
+                for number in ready:
+                    from lnab.stages.s7_speech_prep import prepare_chapter
+                    from lnab.stages.s8_tts import synthesize_chapter
+                    ctx.cancel_check()
+                    results[number]["speech"] = prepare_chapter(ctx, number, explicit=explicit).model_dump()
+                    results[number]["tts"] = synthesize_chapter(ctx, number, explicit=explicit)
+            if action != "tts" and ready:
+                from lnab.stages.s9_export import export_chapter
+                if hasattr(pool, "close"):
+                    pool.close()  # Export is CPU-only; release the GPU first.
+                for number in ready:
+                    ctx.cancel_check()
+                    results[number]["export"] = export_chapter(ctx, number, explicit=explicit)
         return {"book_id": book_id, "chapters": results}
 
 
@@ -242,3 +265,89 @@ def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work
         return {"book_id": book_id, **{
             "show": review_status, "import": import_edits, "approve": approve
         }[operation](ctx, chapter)}
+
+
+def submit_job(book_id: str, settings: Settings, root: Path, work: Path, *,
+               chapters="1", action="run", explicit=False, idempotency_key=None) -> dict:
+    from lnab.queue import Queue
+    from lnab.revisions import load_chapter
+    if action not in ("run", "resume", "translate", "tts", "export"):
+        raise ValueError("Unsupported queued action")
+    ctx = book_context(book_id, settings, root, work)
+    inputs, sources, targets = {}, {}, {}
+    for number in chapter_numbers(chapters):
+        chapter = load_chapter(ctx, number)
+        previous = ctx.paths.path(f"summaries/ch{number - 1:03d}.md")
+        inputs[number] = {
+            "source": [{"id": s.id, "text": s.text_en} for s in chapter.segments],
+            "revision": ctx.state.head(number),
+            "previous_summary": file_hash(previous) if previous.is_file() else None}
+        from lnab.storage import data_hash
+        sources[str(number)] = data_hash(inputs[number]["source"])
+        if action in ("tts", "export"):
+            from lnab.revisions import require_approval
+            targets[str(number)] = require_approval(ctx, number)
+    from lnab.storage import data_hash
+    request = {"action": action, "chapters": chapters, "explicit": explicit,
+               "settings": settings.model_dump(), "root": str(root.resolve()),
+               "submission_inputs": data_hash(inputs), "source_inputs": sources,
+               "target_revisions": targets,
+               "policy_files": queued_policy_fingerprint(settings, root)}
+    result = Queue(work).submit(book_id, request, idempotency_key)
+    return {key: result[key] for key in ("id", "status", "idempotency_key", "duplicate")}
+
+
+def queued_policy_fingerprint(settings, root):
+    from lnab.stages import s6_translate, s7_speech_prep, s8_tts, s9_export
+    paths = {name: root / f"config/prompts/{name}.md" for name in ("translate", "summarize")}
+    paths["style"] = root / "config/style.yaml"
+    paths["glossary"] = resolve(root, settings.translate.glossary)
+    paths["reference"] = resolve(root, settings.tts.reference)
+    return {name: file_hash(path) if path.is_file() else None for name, path in paths.items()} | {
+        "stage_versions": {"translate": s6_translate.STAGE_VERSION,
+                           "summary": s6_translate.SUMMARY_VERSION,
+                           "speech": s7_speech_prep.STAGE_VERSION,
+                           "tts": s8_tts.STAGE_VERSION, "export": s9_export.STAGE_VERSION}}
+
+
+def validate_queued_inputs(book_id, settings, root, work, request):
+    from lnab.cache import StaleWork
+    from lnab.models import ChapterRecord
+    from lnab.storage import data_hash
+    if request.get("policy_files") != queued_policy_fingerprint(settings, root):
+        raise StaleWork("Queued policy/stage-version fingerprint changed; submit a new explicit request")
+    ctx = book_context(book_id, settings, root, work)
+    for number, expected in request.get("source_inputs", {}).items():
+        chapter = ChapterRecord.model_validate_json(
+            ctx.paths.path(f"segments/ch{int(number):03d}.json").read_text())
+        actual = data_hash([{"id": s.id, "text": s.text_en} for s in chapter.segments])
+        if actual != expected:
+            raise StaleWork(f"Queued chapter {number} English source changed; submit a new request")
+    for number, expected in request.get("target_revisions", {}).items():
+        head = ctx.state.head(int(number))
+        if not head or head["revision"] != expected or head["approved"] != expected:
+            raise StaleWork(f"Queued audio chapter {number} approval/revision changed; submit a new request")
+
+
+def cancel_job(work: Path, identifier: str) -> dict:
+    from lnab.queue import Queue
+    result = Queue(work).cancel(identifier)
+    return {key: result[key] for key in ("id", "status", "cancel_requested")}
+
+
+def list_jobs(work: Path, book_id=None) -> list[dict]:
+    from lnab.queue import Queue
+    if not (work / "library.db").exists():
+        return []
+    return [{key: row[key] for key in ("id", "book", "status", "attempt", "heartbeat", "error",
+                                     "cancel_requested")} for row in Queue(work).list(book_id)]
+
+
+def work_jobs(work: Path, *, once=False, drain=False) -> dict:
+    from lnab.worker import run_worker
+    return run_worker(work, once=once, drain=drain)
+
+
+def diagnose(settings, root, *, probe_only=False):
+    from lnab.doctor import run_doctor
+    return run_doctor(settings, root, probe_only=probe_only)

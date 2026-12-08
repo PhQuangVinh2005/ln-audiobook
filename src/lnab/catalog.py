@@ -24,6 +24,8 @@ class Catalog:
     def __init__(self, work: Path):
         self.path = work / "library.db"
         with connect(self.path) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] > 2:
+                raise RuntimeError("Library schema is newer than this application")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS books (
                     book_id TEXT PRIMARY KEY, title TEXT NOT NULL,
@@ -31,7 +33,7 @@ class Catalog:
                     series_id TEXT, volume INTEGER,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
-                PRAGMA user_version=1;
+                PRAGMA user_version=2;
             """)
 
     def register(self, book_id: str, title: str, source_hash: str, source_type: str,

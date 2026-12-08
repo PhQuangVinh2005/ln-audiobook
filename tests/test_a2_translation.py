@@ -48,6 +48,9 @@ class FakePool:
         assert kind == "llm"
         return self.client
 
+    def close(self):
+        pass
+
 
 def setup(tmp_path):
     settings, root = load_config(Path(__file__).resolve().parents[1] / "config/default.yaml")
@@ -102,6 +105,15 @@ def test_order_and_scoped_manual_edits(tmp_path):
     process_book("fixture", settings, root, work, chapters="1", services=pool, explicit=True)
 
 
+def test_unimported_previous_markdown_does_not_block_next_chapter(tmp_path):
+    settings, root, work = setup(tmp_path)
+    pool = FakePool()
+    process_book("fixture", settings, root, work, chapters="1", services=pool, explicit=True)
+    path = BookPaths(work, "fixture").path("text/ch001.vi.md")
+    path.write_text(path.read_text().replace("chìa khóa", "bông hoa"))
+    process_book("fixture", settings, root, work, chapters="2", services=pool, explicit=True)
+
+
 def test_chunk_resume_keeps_finished_chunks(tmp_path):
     settings, root, work = setup(tmp_path)
     paths = BookPaths(work, "fixture")
@@ -125,6 +137,22 @@ def test_chunk_resume_keeps_finished_chunks(tmp_path):
         process_book("fixture", settings, root, work, services=pool, explicit=True, cancel_check=cancel)
     checkpoints = list(paths.path("translation/ch001").glob("*/chunk0001.json"))
     assert len(checkpoints) == 1
+    progress = json.loads(next(j for j in StateStore(paths).jobs()
+                               if j["stage"] == "translate")["progress_json"])
+    assert progress["chunks_done"] == 1
+    assert progress["segments_done"] < progress["segments_total"]
     before = checkpoints[0].stat().st_mtime_ns
     process_book("fixture", settings, root, work, services=pool, action="resume")
     assert checkpoints[0].stat().st_mtime_ns == before
+
+
+def test_missing_completed_cache_needs_explicit_repair(tmp_path):
+    settings, root, work = setup(tmp_path)
+    pool = FakePool()
+    process_book("fixture", settings, root, work, services=pool, explicit=True)
+    path = next(BookPaths(work, "fixture").path("translation/ch001").glob("*/chunk0001.json"))
+    path.rename(path.with_suffix(".lost"))
+    calls = len(pool.client.calls)
+    with pytest.raises(StaleWork, match="incomplete"):
+        process_book("fixture", settings, root, work, services=pool, action="resume")
+    assert len(pool.client.calls) == calls

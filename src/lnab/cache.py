@@ -35,5 +35,14 @@ class CacheIdentity:
         return data_hash(self.payload())
 
     def changes(self, previous: dict) -> list[str]:
-        return [name for name, value in self.payload().items()
-                if data_hash(value) != data_hash(previous.get(name))]
+        changed = []
+        for name, value in self.payload().items():
+            before = previous.get(name)
+            if data_hash(value) == data_hash(before):
+                continue
+            if isinstance(value, dict) and isinstance(before, dict):
+                changed.extend(f"{name}.{key}" for key in sorted(set(value) | set(before))
+                               if data_hash(value.get(key)) != data_hash(before.get(key)))
+            else:
+                changed.append(name)
+        return changed

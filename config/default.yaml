@@ -12,6 +12,9 @@ llm:
   context: 8192
   port: 18081
   temperature: 0.25
+  revision: 3885219b6810b007914f3a7950a8d1b469d598a5
+  quant: Q4_K_M
+  runtime_revision: b13069
 tts:
   model: models/vieneu-v3-turbo
   codec: models/moss-codec
@@ -19,6 +22,13 @@ tts:
   python_env: lnab-tts
   backend: pytorch
   port: 18082
+  revision: 61b85e3d937fbbacb387714180e8182823512523
+  codec_revision: 6aa02b01e445cc585582cf0ba480bc3ea6c8dd68
+  max_chars: 220
+  temperature: 0.8
+  seed: 42
+  retries: 2
+  consent: true  # Existing narrator was explicitly consented; not permission for another voice.
 doctor:
   pdf: null  # Set locally with --pdf; never put book content in source control.
   page: 11   # Physical, 1-based PDF page (not printed chapter/page number).
@@ -28,3 +38,18 @@ doctor:
 text:
   min_text_chars: 30
   max_segment_chars: 1800
+translate:
+  glossary: config/glossary.yaml
+  chunk_tokens: 1100
+  context_segments: 2
+  max_output_tokens: 4096
+  output_expansion: 1.5
+  safety_tokens: 512
+  retries: 2
+  seed: 42
+audio:
+  sentence_pause_ms: 250
+  paragraph_pause_ms: 600
+  scene_pause_ms: 1200
+  lufs: -16
+  bitrate: 128k

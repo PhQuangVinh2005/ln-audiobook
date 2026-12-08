@@ -89,3 +89,39 @@ def test_marker_parser_rejects_unmarked_content():
                             segments=[Segment(id="c001-s0001", text_en="Original")])
     with pytest.raises(ArtifactConflict):
         parse_markdown("Unmarked preface\n" + markdown(chapter, "en"), chapter)
+
+
+def test_gpu_lock_is_independent_of_library(tmp_path):
+    from lnab.services.manager import gpu_lock
+    with gpu_lock(tmp_path / "library-one"):
+        with pytest.raises(RuntimeError, match="owns"):
+            with gpu_lock(tmp_path / "library-two"):
+                pass
+
+
+def test_inherited_gpu_lock_survives_dead_owner():
+    import os
+    import subprocess
+    import sys
+    from lnab.services.manager import gpu_lock
+    read, write = os.pipe()
+    script = (
+        "import os,subprocess,sys; from lnab.services.manager import gpu_lock; "
+        "context=gpu_lock(); fd=context.__enter__(); "
+        "child=subprocess.Popen([sys.executable,'-c',"
+        "'import os,sys; os.read(int(sys.argv[1]),1)',sys.argv[1]],"
+        "pass_fds=(fd,int(sys.argv[1]))); print(child.pid,flush=True); os._exit(9)"
+    )
+    helper = subprocess.Popen([sys.executable, "-u", "-c", script, str(read)],
+                              pass_fds=(read,), stdout=subprocess.PIPE, text=True)
+    os.close(read)
+    try:
+        assert int(helper.stdout.readline()) > 0
+        assert helper.wait(timeout=10) == 9
+        with pytest.raises(RuntimeError, match="owns"):
+            with gpu_lock():
+                pass
+    finally:
+        os.write(write, b"x")
+        os.close(write)
+        helper.communicate(timeout=10)

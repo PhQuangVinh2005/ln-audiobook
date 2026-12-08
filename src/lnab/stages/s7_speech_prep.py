@@ -30,10 +30,14 @@ def prepare_chapter(ctx, number, *, explicit=False):
         return cached
     ctx.state.start(unit, "speech", identity.key, identity.key)
     writer = ctx.writer("speech", unit)
-    manifest = speech_chunks(chapter, ctx.settings, glossary)
-    manifest["revision"] = revision
-    writer.write_json(f"speech/{unit}.json", manifest)
-    result = StageResult(outputs=writer.outputs, counts={"chunks": len(manifest["chunks"])},
-                         warnings=manifest["warnings"])
-    ctx.state.finish(unit, "speech", result)
-    return result
+    try:
+        manifest = speech_chunks(chapter, ctx.settings, glossary)
+        manifest["revision"] = revision
+        writer.write_json(f"speech/{unit}.json", manifest)
+        result = StageResult(outputs=writer.outputs, counts={"chunks": len(manifest["chunks"])},
+                             warnings=manifest["warnings"])
+        ctx.state.finish(unit, "speech", result)
+        return result
+    except BaseException as exc:
+        ctx.state.fail(unit, "speech", f"{type(exc).__name__}: {exc}")
+        raise

@@ -2,7 +2,7 @@
 import wave
 
 
-def stitch(paths, audio, target):
+def stitch(paths, audio, target, *, cancel_check=lambda: None):
     first = next((item for item in audio if item["path"]), None)
     if first is None:
         raise ValueError("No speech audio to export")
@@ -15,6 +15,7 @@ def stitch(paths, audio, target):
         output.setsampwidth(2)
         output.setframerate(rate)
         for item in audio:
+            cancel_check()
             if item["path"]:
                 with wave.open(str(paths.path(item["path"])), "rb") as source:
                     if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, rate):

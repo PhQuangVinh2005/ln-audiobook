@@ -7,11 +7,11 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from lnab.application import get_status, import_book, list_books, process_book, review_book
+from lnab.application import (cancel_job, diagnose, get_status, import_book, list_books,
+                              list_jobs, process_book, review_book, submit_job, work_jobs)
 from lnab.config import load_config, resolve
-from lnab.doctor import run_doctor
 
-app = typer.Typer(no_args_is_help=True, help="Local novel pipeline — diagnostics and English import.")
+app = typer.Typer(no_args_is_help=True, help="Local reading-first translation and approved audiobook pipeline.")
 review_app = typer.Typer(help="Review chapter history and import marked Markdown edits.")
 app.add_typer(review_app, name="review")
 
@@ -45,7 +45,7 @@ def doctor(
             settings.doctor.consent = True
         if repeats:
             settings.doctor.repeats = repeats
-        report = run_doctor(settings, root, probe_only=probe_only)
+        report = diagnose(settings, root, probe_only=probe_only)
     except Exception as e:
         console.print(f"[red]doctor failed:[/red] {e}")
         raise typer.Exit(1)
@@ -103,6 +103,7 @@ def status(
         settings, root = load_config(config)
         work = (work or resolve(root, settings.paths.work)).expanduser().resolve()
         result = get_status(work, book, settings=settings, root=root) if book else {"books": list_books(work)}
+        result["queue"] = list_jobs(work, book)
         if json_output:
             typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
         elif book:
@@ -110,7 +111,7 @@ def status(
             table = Table("Unit", "Stage", "Status", "Attempts", "Counts / error")
             for job in result["jobs"]:
                 table.add_row(job["unit"], job["stage"], job["status"], str(job["attempt"]),
-                              job["error"] or str(job["counts"]))
+                              job["error"] or str(job["progress"] or job["counts"]))
             console.print(table)
             chapters = Table("Chapter", "Title", "Segments", "English Markdown")
             for chapter in result["chapters"]:
@@ -126,16 +127,27 @@ def status(
                 table.add_row(row["book_id"], row["title"], row["series_id"] or "",
                               str(row["volume"] or ""))
             console.print(table)
+        if not json_output and result["queue"]:
+            queued = Table("Queue job", "Book", "Status", "Attempt", "Error")
+            for row in result["queue"]:
+                queued.add_row(row["id"], row["book"], row["status"],
+                               str(row["attempt"]), row["error"] or "")
+            console.print(queued)
     except Exception as exc:
         console.print(f"status failed: {exc}")
         raise typer.Exit(1)
 
 
-def process_command(book, chapters, config, work, action, explicit):
+def process_command(book, chapters, config, work, action, explicit, queued=False, request_id=None):
     try:
         settings, root = load_config(config)
-        result = process_book(book, settings, root, work or resolve(root, settings.paths.work),
-                              chapters=chapters, action=action, explicit=explicit)
+        work = work or resolve(root, settings.paths.work)
+        if queued:
+            result = submit_job(book, settings, root, work, chapters=chapters, action=action,
+                                explicit=explicit, idempotency_key=request_id)
+        else:
+            result = process_book(book, settings, root, work,
+                                  chapters=chapters, action=action, explicit=explicit)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"{action} failed: {exc}")
@@ -148,9 +160,11 @@ def translate(
     chapters: Annotated[str, typer.Option(help="Ordered chapter numbers/ranges")] = "1",
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
+    queue: Annotated[bool, typer.Option("--queue", help="Submit durable job; run a separate worker")] = False,
+    request_id: Annotated[str | None, typer.Option(help="Optional idempotency key")] = None,
 ):
     """Explicitly translate selected chapters; unchanged valid work is reused."""
-    process_command(book, chapters, config, work, "translate", True)
+    process_command(book, chapters, config, work, "translate", True, queue, request_id)
 
 
 @app.command()
@@ -159,9 +173,88 @@ def resume(
     chapters: Annotated[str, typer.Option()] = "1",
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
+    queue: Annotated[bool, typer.Option("--queue")] = False,
+    request_id: Annotated[str | None, typer.Option()] = None,
 ):
     """Resume interrupted work, but never regenerate STALE output automatically."""
-    process_command(book, chapters, config, work, "resume", False)
+    process_command(book, chapters, config, work, "resume", False, queue, request_id)
+
+
+@app.command()
+def run(
+    book: str,
+    chapters: Annotated[str, typer.Option()] = "1",
+    regenerate: Annotated[bool, typer.Option(help="Explicitly allow regeneration of STALE work")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+    queue: Annotated[bool, typer.Option("--queue")] = False,
+    request_id: Annotated[str | None, typer.Option()] = None,
+):
+    """Run translation then approved audio/export; pause at the human approval gate."""
+    process_command(book, chapters, config, work, "run", regenerate, queue, request_id)
+
+
+@app.command()
+def tts(
+    book: str,
+    chapters: Annotated[str, typer.Option()] = "1",
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+    queue: Annotated[bool, typer.Option("--queue")] = False,
+    request_id: Annotated[str | None, typer.Option()] = None,
+):
+    """Prepare/synthesize approved chapters; unchanged speech segments are reused."""
+    process_command(book, chapters, config, work, "tts", True, queue, request_id)
+
+
+@app.command()
+def export(
+    book: str,
+    chapters: Annotated[str, typer.Option()] = "1",
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+    queue: Annotated[bool, typer.Option("--queue")] = False,
+    request_id: Annotated[str | None, typer.Option()] = None,
+):
+    """Export current approved audio to normalized MP3 plus Vietnamese Markdown/TXT."""
+    process_command(book, chapters, config, work, "export", True, queue, request_id)
+
+
+@app.command()
+def worker(
+    once: Annotated[bool, typer.Option(help="Claim at most one job, then exit")] = False,
+    drain: Annotated[bool, typer.Option(help="Process queue until empty, then exit")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Run persistent jobs outside the UI; otherwise continue until Ctrl-C."""
+    try:
+        settings, root = load_config(config)
+        result = work_jobs(work or resolve(root, settings.paths.work), once=once, drain=drain)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        if any(o["status"] == "FAILED" for o in result["outcomes"]):
+            raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        typer.echo(f"worker failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def cancel(
+    job: str,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Cancel a queued job immediately, or a running job at its next safe checkpoint."""
+    try:
+        settings, root = load_config(config)
+        result = cancel_job(work or resolve(root, settings.paths.work), job)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"cancel failed: {exc}")
+        raise typer.Exit(1)
 
 
 def review_command(book, chapter, config, work, operation):

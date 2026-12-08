@@ -1,10 +1,12 @@
-# LN-Audiobook — A1
+# LN-Audiobook — A2
 
-Local English novel → Vietnamese reading text → optional audiobook. **M0
-diagnostics and A1 English import** are implemented: text-layer PDF/EPUB →
-clean chapters → hand-editable English Markdown. Vietnamese chapter translation,
-review/approval, audio export, persistent worker and UI are not implemented yet.
-M0 smoke tests remain available. The approved scope is in `docs/DECISIONS.md`.
+Local English novel → reviewed Vietnamese reading text → optional audiobook.
+**M0/A1 and A2 are implemented:** text-layer PDF/EPUB import, chunk-checkpointed
+translation, revision-aware review/approval, speech prep, cached cloned narrator
+TTS, chapter MP3, and a durable queue/worker. OCR production stages, series
+relationship extraction, advanced exports and Streamlit remain deferred.
+Real-book audio acceptance is pending the user's review; the real draft is
+deliberately unapproved. See `docs/DECISIONS.md` and [A2 usage/contracts](docs/A2.md).
 
 ## Run
 
@@ -16,24 +18,53 @@ lnab ingest "/server/books" --file "your-book.epub" --book novel-v01 --series no
 lnab status
 lnab status novel-v01
 lnab status novel-v01 --json
+lnab translate novel-v01 --chapters 1
+lnab review show novel-v01 1
+# Review/edit text/ch001.vi.md (keep the HTML-comment segment markers).
+lnab review import novel-v01 1
+lnab approve novel-v01 1
+lnab tts novel-v01 --chapters 1
+lnab export novel-v01 --chapters 1
 pytest -q
+ruff check src tests
 ```
 
 Pass a file directly instead of a folder if convenient. A folder with exactly one
 PDF/EPUB needs no `--file`; ambiguous folders require it. Imports **copy**, never
 move/delete originals. IDs are safe ASCII identifiers, not filesystem paths.
-Use `--work /private/library` on both commands to override storage.
+Use `--work /private/library` consistently on commands to override storage.
 
 English chapters live in `work/books/<id>/text/chNNN.en.md`, structured records in
 `segments/chNNN.json`, and front matter in `metadata/front_matter.json`.
 HTML comments such as `<!-- c001-s0001 -->` retain segment identities without
 cluttering rendered Markdown. Afterwords are normal reading chapters.
 
-Re-running `ingest` on the same source resumes failed/interrupted stages and
-reuses valid completed output. **Edited artifacts cause a conflict, not an
-overwrite**; revision-aware Markdown import is deferred to A2. Generated versions
-replaced by configuration changes are archived under `revisions/generated/`.
-Do not edit SQLite checkpoints to force a rerun. See [A1 contracts and checks](docs/A1.md).
+Re-running `ingest` resumes A1 work; after A2 revisions exist, original structure
+is frozen rather than overwriting reviewed text. Marked English/Vietnamese edits
+are imported as revisions, not overwritten. Invalid/missing/duplicate markers or
+competing JSON changes cause explicit conflicts. Generated originals are retained.
+Do not edit SQLite checkpoints to force a rerun. A1 historical behavior/contracts
+are in [docs/A1.md](docs/A1.md); A2 amendments are in [docs/A2.md](docs/A2.md).
+
+Vietnamese reading files are available before approval at
+`text/chNNN.vi.md` and `.vi.txt`. Audio requires approval of the exact current
+revision. An approved earlier edit marks later translations/summaries **STALE**.
+`resume` never regenerates STALE work; use an explicit `translate`/`tts` request
+or `run --regenerate` after reviewing the reason.
+
+### Background jobs
+
+```bash
+lnab run novel-v01 --chapters 1 --queue --request-id reading-pass-1
+lnab worker                       # Separate terminal/process; Ctrl-C to stop
+# Or: lnab worker --once / lnab worker --drain
+lnab status novel-v01
+lnab cancel <queue-job-id>
+```
+
+The worker persists independently of browser/UI lifetime. `run` stops at the
+approval gate instead of approving text. Stage-major batches keep one service
+resident; doctor/CLI/worker share a GPU lock independent of library paths.
 
 Image-only reading pages are flagged as incomplete/awaiting OCR (Phase B).
 Their original images remain in the immutable PDF/EPUB; A1 does not render them,
@@ -91,7 +122,8 @@ It loads pinned local assets offline; it is not a public production service.
 
 The initial M0 download budget was approved at **14 GB aggregate**. That budget
 does not authorize future downloads. Ask before downloads over 2 GB aggregate,
-sudo, system packages or deletion. A1 adds no dependencies.
+sudo, system packages or deletion. A2 adds only pinned dev lint tooling:
+`ruff==0.14.2`; no new runtime dependency or model download.
 
 `bash environment/setup.sh` creates missing `lnab`, `lnab-llm`, `lnab-tts` conda
 environments; add `--install` to replay their pinned pip dependencies. Exact conda

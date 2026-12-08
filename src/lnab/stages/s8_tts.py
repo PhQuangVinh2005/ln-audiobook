@@ -72,7 +72,9 @@ def synthesize_chapter(ctx, number, *, explicit=False):
     cached = ctx.state.cached(unit, "tts", identity.key, identity.key)
     if cached:
         return cached.model_dump() | {"calls_this_run": 0}
+    ctx.state.require_explicit_repair(unit, "tts", explicit=explicit)
     ctx.state.start(unit, "tts", identity.key, identity.key)
+    ctx.state.progress(unit, "tts", {"chunks_done": 0, "chunks_total": len(manifest["chunks"])})
     writer = ctx.writer("tts", unit)
     started = perf_counter()
     failure_path = ctx.paths.path(f"reports/tts.{unit}.failures.json")
@@ -84,6 +86,7 @@ def synthesize_chapter(ctx, number, *, explicit=False):
             ctx.cancel_check()
             if not chunk["text"]:
                 audio.append(chunk | {"path": None, "seconds": 0, "inference_seconds": 0})
+                ctx.state.progress(unit, "tts", {"chunks_done": len(audio), "chunks_total": len(manifest["chunks"])})
                 continue
             chunk_key = identities[chunk["id"]].key
             base = f"tts/{unit}/{chunk['id']}/{chunk_key}"
@@ -98,7 +101,9 @@ def synthesize_chapter(ctx, number, *, explicit=False):
                     ctx.cancel_check()
                     try:
                         calls += 1
-                        data, stats = synthesize(ctx.services.ensure("tts"), chunk["text"],
+                        url = ctx.services.ensure("tts")
+                        ctx.cancel_check()
+                        data, stats = synthesize(url, chunk["text"],
                                                  seed=ctx.settings.tts.seed + attempt,
                                                  temperature=ctx.settings.tts.temperature)
                         cps = len(chunk["text"]) / stats["duration_seconds"]
@@ -117,6 +122,7 @@ def synthesize_chapter(ctx, number, *, explicit=False):
             audio.append(chunk | {"path": wav_path, "hash": file_hash(ctx.paths.path(wav_path)),
                                   "seconds": stats["duration_seconds"],
                                   "inference_seconds": stats["inference_seconds"]})
+            ctx.state.progress(unit, "tts", {"chunks_done": len(audio), "chunks_total": len(manifest["chunks"])})
         duration = sum(a["seconds"] for a in audio)
         inference = sum(a["inference_seconds"] for a in audio)
         report = {"chapter": number, "revision": revision, "audio": audio,

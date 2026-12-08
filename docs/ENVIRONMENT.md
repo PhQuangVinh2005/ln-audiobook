@@ -140,3 +140,12 @@ No Q6_K download, model load or co-residency experiment was performed.
 Ruff **0.14.2** is now pinned in the `dev` extra and installed in `lnab`
 (13.3 MB wheel, plus small package metadata). Orchestrator pip freeze/lock records
 include it. No conda/system/model changes were made for this dependency.
+
+A2 otherwise reuses the M0 runtime/model versions and environment locks. Existing
+VieNeu 3.8.5 factory/infer source was inspected (Vieneu is a factory function, not
+a class), and the local adapter was exercised with an authored synthetic fixture.
+Installed ffmpeg 9.1.0 loudnorm help and a measured two-pass MP3 export verified
+the filter/encoder behavior. llama.cpp b13069 server documentation and actual
+`/apply-template`, `/tokenize`, chat and reasoning-off behavior were exercised.
+Editable project metadata was refreshed locally without installing dependencies.
+No model weights, projector, codec, narrator or GPU driver were changed.

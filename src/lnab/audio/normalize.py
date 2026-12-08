@@ -4,11 +4,34 @@ import re
 import subprocess
 
 
-def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Chapter"):
-    first = subprocess.run([
+def run_command(args, cancel_check):
+    process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=.25)
+                break
+            except subprocess.TimeoutExpired:
+                cancel_check()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args, stdout, stderr)
+        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+    except BaseException:
+        process.terminate()
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+        raise
+
+
+def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Chapter",
+                  cancel_check=lambda: None):
+    first = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(source),
         "-af", f"loudnorm=I={lufs}:TP=-1.5:LRA=11:print_format=json",
-        "-f", "null", "-"], capture_output=True, text=True, timeout=7200, check=True)
+        "-f", "null", "-"], cancel_check)
     matches = re.findall(r'\{\s*"input_i".*?\}', first.stderr, re.S)
     if not matches:
         raise ValueError("ffmpeg did not return loudnorm measurements")
@@ -19,11 +42,11 @@ def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Ch
                f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
                f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
                f"offset={measured['target_offset']}:linear=true:print_format=json")
-    second = subprocess.run([
+    cancel_check()
+    second = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-n", "-i", str(source), "-af", filter_,
         "-ar", "48000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", bitrate,
-        "-metadata", f"title={title}", str(target)],
-        capture_output=True, text=True, timeout=7200, check=True)
+        "-metadata", f"title={title}", str(target)], cancel_check)
     output = re.findall(r'\{\s*"input_i".*?\}', second.stderr, re.S)
     return {"first_pass": measured, "second_pass": json.loads(output[-1]) if output else {},
             "requested_lufs": lufs, "true_peak_limit_db": -1.5}

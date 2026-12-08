@@ -1,5 +1,6 @@
 """Revision snapshots and strict marked-text import, independent of UI and models."""
 import json
+import hashlib
 import re
 
 from lnab.catalog import connect
@@ -120,13 +121,14 @@ def import_edits(ctx: StageContext, number: int) -> dict:
             if language == "vi":
                 raise ArtifactConflict("Vietnamese Markdown is missing")
             continue
-        values = parse_markdown(path.read_text(), chapter)
+        raw = path.read_bytes()
+        values = parse_markdown(raw.decode("utf-8"), chapter)
         for segment in candidate.segments:
             value = values[segment.id]
             if language == "en" and segment.kind == "heading" and value.startswith("## "):
                 value = value[3:]
             setattr(segment, f"text_{language}", value)
-        accepted[relative] = file_hash(path)
+        accepted[relative] = hashlib.sha256(raw).hexdigest()
     # Canonical JSON is not an independent editable stream: reject divergence.
     tracked = ctx.state.artifact(f"segments/ch{number:03d}.json")
     if tracked and file_hash(ctx.paths.path(f"segments/ch{number:03d}.json")) != tracked["hash"]:
@@ -136,8 +138,13 @@ def import_edits(ctx: StageContext, number: int) -> dict:
         head = ctx.state.head(number)
         return {"changed": False, "revision": head["revision"] if head else chapter_hash(chapter),
                 "stale_chapters": []}
+    if any(file_hash(ctx.paths.path(relative)) != digest for relative, digest in accepted.items()):
+        raise ArtifactConflict("Markdown changed while importing; no revision was written")
+    from lnab.stages.s6_translate import policies, quality_flags
+    _, glossary, _ = policies(ctx)
     for segment in candidate.segments:
         segment.tts_text = ""
+        segment.flags = quality_flags(segment.text_en, segment.text_vi, glossary)
     revision = save_revision(ctx, candidate, "human_markdown_import", accepted)
     unit = f"ch{number:03d}"
     # Human-corrected source/translation is now authoritative. Rebaseline only

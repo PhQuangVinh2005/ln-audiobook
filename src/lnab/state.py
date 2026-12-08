@@ -6,7 +6,7 @@ from lnab.catalog import connect
 from lnab.models import StageResult
 from lnab.storage import ArtifactConflict, BookPaths, file_hash
 
-Status = Literal["PENDING", "RUNNING", "DONE", "FAILED", "STALE", "BLOCKED"]
+Status = Literal["PENDING", "RUNNING", "DONE", "FAILED", "STALE", "BLOCKED", "CANCELLED"]
 
 
 class StateStore:
@@ -14,6 +14,8 @@ class StateStore:
         self.paths = paths
         self.path = paths.path("state.db")
         with connect(self.path) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] > 2:
+                raise RuntimeError("Book schema is newer than this application")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS jobs (
                     unit TEXT NOT NULL, stage TEXT NOT NULL, book TEXT NOT NULL,
@@ -35,6 +37,11 @@ class StateStore:
                     unit TEXT NOT NULL, stage TEXT NOT NULL, payload TEXT NOT NULL,
                     PRIMARY KEY(unit,stage)
                 );
+                CREATE TABLE IF NOT EXISTS unit_progress (
+                    unit TEXT NOT NULL, stage TEXT NOT NULL, counts TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(unit,stage)
+                );
                 CREATE TABLE IF NOT EXISTS chapter_revisions (
                     chapter INTEGER NOT NULL, revision TEXT NOT NULL,
                     snapshot TEXT NOT NULL, reason TEXT NOT NULL,
@@ -45,12 +52,15 @@ class StateStore:
                     chapter INTEGER PRIMARY KEY, revision TEXT NOT NULL,
                     approved TEXT, pending INTEGER NOT NULL DEFAULT 0
                 );
-                PRAGMA user_version=1;
+                PRAGMA user_version=2;
             """)
 
     def jobs(self) -> list[dict]:
         with connect(self.path) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY stage,unit")]
+            return [dict(row) for row in db.execute("""
+                SELECT jobs.*, unit_progress.counts AS progress_json FROM jobs
+                LEFT JOIN unit_progress USING(unit,stage) ORDER BY jobs.stage,jobs.unit
+            """)]
 
     def verify_artifacts(self, unit: str | None = None) -> None:
         # A crash between atomic replacement and checkpointing is distinguishable
@@ -105,6 +115,13 @@ class StateStore:
             if unit.startswith("ch") and unit[2:].isdigit():
                 db.execute("UPDATE jobs SET chapter=? WHERE unit=? AND stage=?",
                            (int(unit[2:]), unit, stage))
+        self.progress(unit, stage, {})
+
+    def progress(self, unit: str, stage: str, counts: dict) -> None:
+        with connect(self.path) as db:
+            db.execute("""INSERT INTO unit_progress(unit,stage,counts) VALUES (?,?,?)
+                          ON CONFLICT(unit,stage) DO UPDATE SET counts=excluded.counts,
+                          updated_at=CURRENT_TIMESTAMP""", (unit, stage, json.dumps(counts)))
 
     def finish(self, unit: str, stage: str, result: StageResult) -> None:
         with connect(self.path) as db:
@@ -114,9 +131,10 @@ class StateStore:
 
     def fail(self, unit: str, stage: str, error: str) -> None:
         with connect(self.path) as db:
-            db.execute("""UPDATE jobs SET status='FAILED',error=?,
+            status = "CANCELLED" if error.startswith("CancelledWork:") else "FAILED"
+            db.execute("""UPDATE jobs SET status=?,error=?,
                           updated_at=CURRENT_TIMESTAMP WHERE unit=? AND stage=?""",
-                       (error, unit, stage))
+                       (status, error, unit, stage))
 
     def artifact(self, relative: str) -> dict | None:
         with connect(self.path) as db:
@@ -178,6 +196,15 @@ class StateStore:
             db.execute("""INSERT INTO identities VALUES (?,?,?)
                           ON CONFLICT(unit,stage) DO UPDATE SET payload=excluded.payload""",
                        (unit, stage, json.dumps(identity.payload(), sort_keys=True)))
+
+    def require_explicit_repair(self, unit: str, stage: str, *, explicit: bool) -> None:
+        from lnab.cache import StaleWork
+        job = self.job(unit, stage)
+        if job and job["status"] == "DONE":
+            reason = "Completed inference cache is incomplete; explicit regeneration required"
+            self.set_status(unit, stage, "STALE", reason)
+            if not explicit:
+                raise StaleWork(reason)
 
     def adopt_chapter(self, chapter: int) -> None:
         """Transfer mutable chapter views out of the A1 book-level stage."""
