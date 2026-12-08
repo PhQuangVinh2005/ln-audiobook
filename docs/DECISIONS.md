@@ -295,3 +295,33 @@ Approval binds the exact revision and is idempotent. Synthetic tests verify that
 an approved chapter-1 edit marks existing chapter-2 translation/summary STALE and
 prints range 2–2; unapproved edits and stale translations cannot pass the audio
 gate. No human review/approval of the real chapter is claimed by these tests.
+
+## A2(d) speech, TTS and export checkpoint
+
+Speech prep preserves reading text and emits a separate chunk/pause manifest.
+Existing normalizers were checked before choosing a small explicit rule set:
+vinorm 2.0.7 documents dictionary/case rewriting and has a 40 MB wheel/unclear
+`AILAB` license metadata; vietnam-number 1.0.6 declares GPL-3.0-or-later and covers
+number conversion rather than the whole speech-prep contract. Neither was
+installed. Local rules cover integers, decimal/grouped numbers, DMY dates, clock
+times, common units, markup and manually supplied pronunciation hints. This is
+not a general Vietnamese linguistic normalizer; ambiguous notation needs review.
+
+TTS uses the existing PyTorch VieNeu service and narrator, with semantic
+text/reference/model/settings cache identities, bounded seed-varied retries and
+silence/clipping/duration gates. MP3 export streams PCM/pauses and uses measured
+two-pass ffmpeg loudnorm. Tests cover changed-segment-only synthesis and stale
+audio refusal; reading text never acquires speech-only normalizations.
+
+The user explicitly chose **Keep it unapproved** for the real chapter. Its
+approval remains null and no real-book MP3 was created. Human edit/import,
+approval, full real-chapter audio timing/RTF and listening acceptance are pending.
+
+A separate **authored original synthetic fixture**, not a real-book substitute,
+passed live GPU TTS and ffmpeg export through the worker: 3 speech chunks,
+**13.120 s** speech, **14.920 s** stitched duration including pauses, aggregate
+inference RTF **0.14618**, **zero gate failures**, 239,682-byte chapter MP3.
+This RTF includes first-generation overhead and excludes model service startup;
+it is not a warm whole-chapter performance claim. Source/translation were
+explicitly authored test data, not misreported as model-generated prose.
+Synthetic export/audio artifacts remain private under work/.

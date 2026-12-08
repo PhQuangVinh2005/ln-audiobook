@@ -1,4 +1,4 @@
-"""M0-only loopback speech service, deliberately without a web framework.
+"""Loopback single-narrator speech service, deliberately without a web framework.
 
 Runs inside lnab-tts. One fixed, consented reference, no uploads, no streaming,
 no UI. The orchestrator uses OpenAI's /v1/audio/speech request shape.
@@ -85,15 +85,19 @@ def main():
                     raise ValueError("Only the consented narrator is enrolled")
                 if req.get("model", "vieneu-v3-turbo") != "vieneu-v3-turbo":
                     raise ValueError("Unknown model")
+                seed = int(req.get("seed", 42))
+                temperature = float(req.get("temperature", .8))
+                if not 0 < temperature <= 2:
+                    raise ValueError("temperature must be in (0,2]")
             except (ValueError, TypeError, AttributeError) as e:
                 self.reply(400, json.dumps({"error": str(e)}).encode())
                 return
             try:
-                torch.manual_seed(42)
+                torch.manual_seed(seed)
                 torch.cuda.synchronize()
                 torch.cuda.reset_peak_memory_stats()
                 start = time.perf_counter()
-                audio = tts.infer(text, voice="narrator", temperature=0.8, apply_watermark=False)
+                audio = tts.infer(text, voice="narrator", temperature=temperature, apply_watermark=False)
                 torch.cuda.synchronize()
                 seconds = time.perf_counter() - start
                 audio = np.asarray(audio, dtype=np.float32).reshape(-1)

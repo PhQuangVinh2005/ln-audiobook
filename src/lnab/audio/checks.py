@@ -6,7 +6,7 @@ import sys
 import wave
 
 
-def check_wav(data: bytes) -> dict:
+def check_wav(data: bytes, *, min_seconds: float = .5, max_seconds: float = 30) -> dict:
     with wave.open(io.BytesIO(data), "rb") as wav:
         if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
             raise ValueError("Expected mono PCM16 WAV")
@@ -21,7 +21,7 @@ def check_wav(data: bytes) -> dict:
     rms = math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768
     peak = max(abs(s) for s in samples) / 32768
     clipping = sum(abs(s) >= 32767 for s in samples)
-    if not (0.5 <= duration <= 30):
+    if not (min_seconds <= duration <= max_seconds):
         raise ValueError(f"Implausible smoke sentence duration: {duration:.2f}s")
     if rms < 0.001:
         raise ValueError("Silent/near-silent output")

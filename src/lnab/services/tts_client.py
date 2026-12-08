@@ -5,17 +5,18 @@ import httpx
 from lnab.audio.checks import check_wav
 
 
-def synthesize(url: str, text: str) -> tuple[bytes, dict]:
+def synthesize(url: str, text: str, *, seed: int = 42, temperature: float = .8) -> tuple[bytes, dict]:
     with httpx.Client(base_url=url, timeout=180, trust_env=False) as client:
         start = time.perf_counter()
         response = client.post("/v1/audio/speech", json={
             "model": "vieneu-v3-turbo", "voice": "narrator",
             "input": text, "response_format": "wav",
+            "seed": seed, "temperature": temperature,
         })
         elapsed = time.perf_counter() - start
         response.raise_for_status()
         data = response.content
-    info = check_wav(data)
+    info = check_wav(data, min_seconds=.2, max_seconds=90)
     infer = float(response.headers["X-Inference-Seconds"])
     return data, {**info, "http_seconds": elapsed, "inference_seconds": infer,
                   "rtf_inference": infer / info["duration_seconds"],
