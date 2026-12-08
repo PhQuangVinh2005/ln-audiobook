@@ -1,0 +1,126 @@
+# M0 environment — verified 2026-12-08
+
+## Machine
+
+| Component | Observed |
+|---|---|
+| OS | Ubuntu 26.04.1 LTS, x86_64 |
+| Kernel | 7.0.0-44-generic |
+| CPU | AMD Ryzen 7 5700X, 8 cores / 16 threads |
+| Memory | 30 GiB reported usable RAM (32 GB installed), 8 GiB swap |
+| GPU | NVIDIA RTX 5060 Ti, 16,311 MiB |
+| Driver | 595.99.02; nvidia-smi reports maximum CUDA compatibility 13.2 |
+| Actual inference CUDA runtime | 12.8 (bundled binaries / PyTorch wheel) |
+| CUDA toolkit / nvcc | Not on PATH; not needed for these precompiled runtimes |
+| Desktop VRAM baseline | 417 MiB |
+| Free workspace disk | Initially 74 GiB; 64 GiB at acceptance run |
+| Conda | 26.3.2 (Miniforge) |
+| Git | 2.53.0 |
+
+No sudo, system packages, driver changes, GPU clock changes, or unrelated process
+termination. The pre-install probe was shown to the user before installation.
+
+## Three isolated conda environments
+
+All three use **Python 3.12.16** from conda-forge.
+
+| Environment | Installed role / key exact versions |
+|---|---|
+| `lnab` | Editable ln-audiobook 0.1.0; PyMuPDF 1.28.2; httpx 0.28.1; pydantic 2.14.4; PyYAML 6.0.4; typer 0.29.3; rich 14.3.4; pytest 9.2.0; conda ffmpeg 9.1.0 (`gpl_h6aad29e_901`) |
+| `lnab-llm` | Python/pip base; native llama.cpp 1.1.1-dev, build **b13069**, commit **aace1f594**, GNU 13.3.0 build. Binary + shared libraries live in ignored `runtime/llama/`, launched with this environment's PATH and explicit local CUDA library path. No Python LLM binding or second PyTorch stack. |
+| `lnab-tts` | vieneu **3.8.5** from PyPI; torch **2.8.0+cu128**; torchaudio **2.8.0+cu128**; transformers **4.57.6**; numpy **2.3.4**; onnxruntime **1.24.4**; sea-g2p **0.9.1**; soundfile **0.13.1**; safetensors **0.7.0**; triton **3.4.0**; nvidia-nccl-cu12 **2.27.3** |
+
+The existing VieNeu checkout / virtualenv was inspected but not modified.
+Its known-working versions constrained the new installation. The checkout's uv
+override selected NCCL 2.30.4, conflicting with torch 2.8's declared 2.27.3:
+the new environment follows **torch's declared dependency**. `pip check` passes.
+
+The SDK transitively installs Gradio/FastAPI; M0 does not use them or start a UI.
+The M0 speech adapter uses `http.server`, one process, one consented narrator,
+loopback only. The orchestrator communicates through HTTP.
+
+### Blackwell evidence
+
+`torch.cuda.get_device_capability(0)` → **(12, 0)**.
+`torch.cuda.get_arch_list()` includes **sm_120** (also sm_70/75/80/86/90/100).
+A CUDA bf16 matrix multiplication returned finite output. The actual cloned-voice
+smoke test then passed on CUDA; this is stronger evidence than the driver banner.
+Qwen inference used 6,684 MiB service-process VRAM and completed text/vision tests.
+
+## Assets, revisions and licenses
+
+| Asset | Exact source / revision | License |
+|---|---|---|
+| Qwen3.5-9B | Original: `Qwen/Qwen3.5-9B`; used quantization: `unsloth/Qwen3.5-9B-GGUF` revision `3885219b6810b007914f3a7950a8d1b469d598a5`; `Qwen3.5-9B-Q4_K_M.gguf` + `mmproj-F16.gguf` from the same revision | **Apache-2.0** model weights |
+| VieNeu-TTS v3 Turbo | `pnnbao-ump/VieNeu-TTS-v3-Turbo` revision `61b85e3d937fbbacb387714180e8182823512523`; `update/model.safetensors`, matching tokenizer/config, speaker encoder and denoiser | **Apache-2.0** model package, per the card at this revision |
+| MOSS codec | `OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano` revision `6aa02b01e445cc585582cf0ba480bc3ea6c8dd68` | **Apache-2.0**, per linked model documentation |
+| llama.cpp | Official b13069 Ubuntu x64 CUDA 12.8 binary release and matching cudart archive | MIT code; bundled NVIDIA runtime has its own terms |
+| VieNeu SDK | PyPI `vieneu==3.8.5` | Apache-2.0 code |
+
+The VieNeu license covers the released model assets, **not rights to arbitrary
+reference voices**. User permission for the supplied narrator was explicitly
+confirmed before cloning. Reference clips, embeddings, generated audio and book
+content remain ignored. No book content or voice data was sent to an external
+inference service.
+
+TTS and codec files were hardlinked from existing cached snapshots into `models/`.
+Do not modify these files in place: a hardlink shares the underlying bytes.
+MOSS custom Python model code is also revision-pinned and inventoried.
+
+### Download / disk accounting
+
+| Newly fetched binary/model payload | Bytes |
+|---|---:|
+| Qwen Q4_K_M | 5,680,522,464 |
+| F16 multimodal projector | 918,166,080 |
+| llama.cpp CUDA binary archive | 230,505,343 |
+| cudart archive | 594,373,584 |
+| **Model/runtime total (exact)** | **7,423,567,471** |
+
+Additional known downloads: conda package plan approximately **192.4 MiB**;
+PyPI approximately **0.51 GB** including NCCL, Triton, vieneu and orchestrator
+wheels. Most PyTorch dependencies came from the existing uv cache.
+Total payload is approximately **8.2 GB**, comfortably below the approved
+**14 GB**. This is package-payload accounting, not a packet-level network meter;
+metadata and retries add some traffic. Interrupted model downloads resumed rather
+than starting over. No additional model family or fallback model was downloaded.
+
+## Locks / recreate
+
+- `environment/{lnab,lnab-llm,lnab-tts}.yml`: conda `--from-history` exports.
+- `environment/*.conda.lock.txt`: exact conda URLs/builds.
+- `environment/*.pip.freeze.txt`: raw `pip freeze --all`.
+- `environment/*.pip.lock.txt`: same versions, normalized to portable `==`
+  requirements instead of conda feedstock build paths; project editable path `-e .`.
+- `environment/assets.lock.json`: download URLs, sizes and SHA256; checked against
+  Hugging Face LFS OIDs and GitHub release digests.
+- `environment/tts-assets.lock.json`: all reused TTS/codec file hashes/revisions.
+- `environment/tts-known-good.constraints.txt`: original working dependency
+  versions, with the explicit NCCL correction described above.
+
+From repository root, after reviewing download sizes/consent:
+
+```bash
+bash environment/setup.sh --install
+python environment/fetch_assets.py
+python environment/verify_assets.py
+conda activate lnab
+lnab doctor --pdf "/path/to/your/book.pdf" --page 11 --voice-consent
+```
+
+The setup script replays exact conda locks when creating a missing environment.
+For a new machine, acquire the TTS/codec snapshots at the revisions above into the
+local paths in `config/default.yaml`; their hashes are inventoried, but private
+assets are never bundled. Supply a consented `voices/narrator.wav`.
+Existing environments are not silently recreated.
+
+## Sources verified before use
+
+- [llama.cpp b13069 README](https://github.com/ggml-org/llama.cpp/blob/b13069/README.md)
+  and installed `llama-server --help` / `--version`.
+- [llama.cpp server API](https://github.com/ggml-org/llama.cpp/blob/b13069/tools/server/README.md).
+- [Qwen3.5-9B card](https://huggingface.co/Qwen/Qwen3.5-9B).
+- [Pinned quantized model](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5).
+- [VieNeu current README](https://github.com/pnnbao97/VieNeu-TTS/blob/main/README.md),
+  existing checkout source and installed 3.8.5 API.
+- [Pinned VieNeu model card/license](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/blob/61b85e3d937fbbacb387714180e8182823512523/README.md).

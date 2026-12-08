@@ -1,0 +1,7 @@
+priority: readable_vietnamese_then_audio
+names: preserve
+skills_and_titles: keep_english
+viewpoint: preserve_source
+tone: follow_novel
+honorifics: deferred_to_human_reviewed_glossary
+character_relationships_and_address_matrix: deferred

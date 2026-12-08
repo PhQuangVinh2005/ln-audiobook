@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ln-audiobook"
+version = "0.1.0"
+description = "Local English-to-Vietnamese novel pipeline: M0 diagnostics"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.28,<0.29",
+  "pydantic>=2.11,<3",
+  "PyYAML>=6,<7",
+  "typer>=0.16,<1",
+  "rich>=14,<15",
+  "PyMuPDF>=1.25,<2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+lnab = "lnab.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

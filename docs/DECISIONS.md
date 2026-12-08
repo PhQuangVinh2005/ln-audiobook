@@ -1,0 +1,139 @@
+# M0 decisions and acceptance — 2026-12-08
+
+**Result: all three automated smoke tests passed. No M1 work started.**
+
+Acceptance run: `20261208T080623167678Z`.
+Private evidence: `work/m0/20261208T080623167678Z/report.json`, logs, rendered page,
+reference text, OCR/translation JSON and cloned WAVs. None is committed.
+
+## 1. Runtime: llama.cpp first, not vLLM or ONNX conversion
+
+Use official **b13069 CUDA 12.8** binaries with **Qwen3.5-9B Q4_K_M**, matching
+F16 projector, **8,192 context**, one slot, GPU layers 99, loopback HTTP.
+This avoids installing nvcc/build tools and a separate PyTorch LLM dependency tree.
+The user preferred the simplest first candidate and deferred vLLM/ONNX wrapping.
+No claim is made that vLLM necessarily consumes less VRAM.
+
+Support was established through the current source/help, actual multimodal model
+load, image transcription and text translation—not inferred from generic “Qwen”
+support. A generic multimodal model list alone was insufficient evidence.
+
+Thinking was disabled with the installed runtime's **`--reasoning off`**, plus
+`enable_thinking=false` template kwargs in the measured run and requests.
+The runtime warns that the latter CLI method is deprecated; it is redundant with
+the current switch. Likewise `--no-webui` is accepted but superseded by `--no-ui`.
+These compatibility aliases are retained in this measured M0 implementation;
+they must not be mistaken for the preferred current interface.
+
+## 2. Measured performance
+
+One first request and **three warm requests** per smoke test. Prompt cache reuse
+was disabled (`cache_prompt=false`; server reports cached_tokens=0).
+Image encoding/HTTP time is included in OCR wall time. Server token rates exclude
+some HTTP/vision overhead; both rate definitions are reported.
+
+| Smoke test | First request | Median warm wall time | Median server decode | Median output / wall time | Peak service PID VRAM |
+|---|---:|---:|---:|---:|---:|
+| OCR: physical PDF page 11, rendered at 200 DPI | 6.296 s | **6.186 s/page** | **71.55 tokens/s** | **57.55 tokens/s** | **6,684 MiB** |
+| EN→VI: one 314-character paragraph | 1.268 s | **1.223 s** | **72.32 tokens/s** | **65.43 tokens/s** | **6,684 MiB** |
+| VieNeu v3 Turbo: cloned reference, original Vietnamese sentence | 0.849 s inference | **0.300 s inference** | N/A (audio codec frames, not text tokens) | N/A; use RTF below | **924 MiB** |
+
+OCR warm prompt processing median: **1,587.92 tokens/s** (includes image-token
+representation in prompt accounting). Translation warm prompt processing median:
+**1,383.64 tokens/s**. OCR output 356 tokens; translation output 80 tokens.
+
+| TTS metric | First request | Warm median |
+|---|---:|---:|
+| Generated audio | 3.60 s | **4.08 s** |
+| Inference time | 0.8488 s | **0.2999 s** |
+| HTTP wall time | 0.8517 s | **0.3019 s** |
+| Inference real-time factor | 0.2358 | **0.07351** (~13.6× real time) |
+| End-to-end HTTP RTF | 0.2366 | **0.07399** |
+| PyTorch peak allocated | 401.66 MiB | **409.78 MiB** |
+| PyTorch peak reserved | 684 MiB | **646 MiB** |
+
+Service startup to health: **Qwen 1.525 s**, **TTS 6.274 s**, the latter including
+reference enrollment (model/enrollment internal time **5.300 s**).
+These are process-start timings with warm filesystem caches, **not a cold-boot
+benchmark**. A separate initial TTS compatibility preflight took 22.32 s to start.
+The first TTS generation includes lazy CUDA-graph initialization; its output differs
+slightly from the three identical warmed outputs despite the fixed seed.
+
+### VRAM measurement
+
+Target 100 ms sampling plus two `nvidia-smi` query latencies; therefore these are
+**sampled peaks**, not guaranteed instantaneous peaks. Per-request sampling has
+overhead. TTS additionally records allocator high-water marks.
+
+| Service lifetime | Baseline total | Peak total | Increase over desktop |
+|---|---:|---:|---:|
+| Qwen text + vision, same process | 417 MiB | **7,106 MiB** | **6,689 MiB** |
+| VieNeu alone | 417 MiB | **1,346 MiB** | **929 MiB** |
+
+Services never overlapped. After **each** service shutdown, total GPU memory
+returned to **417 MiB**. Existing desktop processes were left intact.
+The model manager refuses an occupied port, owns only its child process group,
+holds an exclusive GPU lock, and waits for memory release before the next model.
+
+## 3. Quality / acceptance evidence
+
+- OCR: all four requests returned valid paragraph/page blocks. Proxy CER was
+  **0.0081699 (0.817%)** against the same page's text layer after removing whitespace.
+  The reference is not manually corrected ground truth, and this does not certify
+  other pages, illustrations, mixed PDFs, or the later ten-page OCR acceptance.
+- Translation: exact segment id, valid JSON, Vietnamese output, name preserved,
+  no reasoning text, plausible length. Manual inspection shows that literary
+  phrasing and pronoun consistency **still need work**: passing this test proves
+  execution and basic contract compliance, not reading-ready translation quality.
+  The reading-first priority and deferred relationship glossary are recorded in
+  `config/style.yaml`; no chapter translation was attempted.
+- TTS: the reference was **freshly enrolled** from the consented six-second clip,
+  not merely loaded from an old exported speaker embedding. Output was 48 kHz,
+  mono PCM16, non-silent, finite, with **zero clipped samples**. Warm output RMS
+  **−19.14 dBFS**, raw peak **0.6745**. No normalization masked clipping.
+  Human listening/voice-similarity approval remains the user's task; no ASR,
+  speaker-similarity or whole-book quality claims are made.
+- **12 synthetic unit tests pass**; Ruff and dependency checks pass.
+
+## 4. Deviations, issues and verification findings
+
+1. There was no supplied `AGENTS.md`; its section-0 rules were created in the new
+   repository, with the original spec preserved verbatim as `docs/BUILD_SPEC.md`.
+2. Neither nvcc nor ffmpeg was initially on PATH. Precompiled llama.cpp/PyTorch
+   required no toolkit; ffmpeg was installed **inside lnab**, never system-wide.
+3. VieNeu 3.8.5 now defaults to v3 Turbo. Plain `pip install vieneu` is a
+   torch-free CPU installation, not proof of GPU support. Explicit cu128 torch /
+   torchaudio and transformers 4.57.6 were installed and tested on **sm_120**.
+4. The existing uv environment overrides NCCL to 2.30.4. Copying this constraint
+   caused a resolver conflict; following torch 2.8's exact NCCL 2.27.3 dependency
+   resolved it. Exact working versions are locked.
+5. The public model card documents SDK 3.7.1/23 preset voices, while README/installed
+   SDK are 3.8.5/25 voices. Use actual installed behavior; no preset was substituted
+   for the user's reference. v4 is proprietary and was **not used**.
+6. Current v3 Turbo cloning does **not** require the clip transcript. Its `style`
+   parameter is deprecated/ignored. Reference speech determines reading character.
+7. Rather than start the upstream Gradio/streaming application, M0 uses a minimal
+   standard-library local HTTP speech adapter. This satisfies model-service
+   isolation without a UI/web framework; streaming, uploads, batching and serving
+   multiple users are deliberately not implemented.
+8. TTS/codec snapshots were already cached. Hardlinks put them under local
+   `models/` without redownloading or modifying the original checkout/cache.
+   Model revisions and every reused asset's checksum are recorded.
+9. Harness background jobs initially hit their 120-second timeout. Model fetching
+   resumed from the preserved partial file with a longer timeout; no partial was
+   deleted or full model re-downloaded. A `conda run` stdin wrapper also swallowed
+   an initial preflight script; executing the environment interpreter directly
+   fixed that, with no false-positive test result retained.
+10. The generic VLM warns about a default image-token cap (2,116, versus model
+    maximum 4,096) and grounding minimums. Defaults passed this page; larger-page
+    accuracy, context/VRAM scaling and alternative OCR models remain unverified.
+11. The CPU lacks VNNI; do **not** assume the VieNeu ONNX int8 path is safe.
+    It was not installed/evaluated as a fallback; no ONNX conversion was attempted.
+12. No automated length/back-translation rule can prove “nothing added or omitted.”
+    Single-page/paragraph/sentence measurements must not be extrapolated into
+    whole-book quality or throughput guarantees.
+
+Model licenses: **Qwen3.5-9B Apache-2.0; VieNeu-TTS v3 Turbo weights Apache-2.0**.
+See `ENVIRONMENT.md` for revision-specific card links, software details and budget.
+
+**Stop here. M1 and later milestones require a new user instruction.**

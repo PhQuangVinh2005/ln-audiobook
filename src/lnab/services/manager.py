@@ -1,0 +1,148 @@
+"""Own only the subprocesses we launch; never stop unrelated GPU processes."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import threading
+import time
+
+import httpx
+
+from lnab.probe import gpu_memory
+
+
+class MemorySampler:
+    """100 ms target sampling interval; actual cadence also includes nvidia-smi."""
+
+    def __init__(self):
+        self.baseline = gpu_memory()
+        self.samples: list[dict] = [self.baseline]
+        self.errors: list[str] = []
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self.done.wait(0.1):
+            try:
+                self.samples.append(gpu_memory())
+            except Exception as e:
+                self.errors.append(str(e))
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.done.set()
+        self.thread.join(timeout=10)
+        self.samples.append(gpu_memory())
+
+    def report(self, pid: int | None = None) -> dict:
+        peak = max(s["gpus"][0]["used_mib"] for s in self.samples)
+        process_peak = None
+        if pid:
+            values = []
+            for sample in self.samples:
+                for line in sample["compute_processes"].splitlines():
+                    fields = line.split(",")
+                    if len(fields) == 2 and fields[0].strip() == str(pid):
+                        try:
+                            values.append(int(fields[1].strip()))
+                        except ValueError:
+                            pass
+            process_peak = max(values) if values else None
+        return {"baseline_mib": self.baseline["gpus"][0]["used_mib"],
+                "peak_total_mib": peak,
+                "peak_delta_mib": peak - self.baseline["gpus"][0]["used_mib"],
+                "peak_service_process_mib": process_peak,
+                "samples": len(self.samples), "errors": self.errors,
+                "note": "Sampled peak, not allocator high-water mark; includes desktop in total."}
+
+
+@contextmanager
+def gpu_lock(work: Path):
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / "gpu.lock").open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise RuntimeError("Another lnab doctor owns the GPU lock") from e
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+class Service:
+    def __init__(self, args: list[str], port: int, cwd: Path, log: Path, env: dict | None = None):
+        self.args, self.port, self.cwd, self.log = args, port, cwd, log
+        self.env = {**os.environ, **(env or {})}
+        self.process: subprocess.Popen | None = None
+        self.load_seconds = 0.0
+        self.before: dict | None = None
+        self.after: dict | None = None
+        self.output = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", self.port)) == 0:
+                raise RuntimeError(f"Port {self.port} already in use; refusing to reuse another service")
+        self.before = gpu_memory()
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.output = self.log.open("w")
+        start = time.perf_counter()
+        try:
+            self.process = subprocess.Popen(self.args, cwd=self.cwd, env=self.env,
+                                            stdout=self.output, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+            with httpx.Client(trust_env=False, timeout=2) as client:
+                deadline = time.monotonic() + 240
+                while time.monotonic() < deadline:
+                    if self.process.poll() is not None:
+                        raise RuntimeError(f"Service exited ({self.process.returncode}); see {self.log}")
+                    try:
+                        response = client.get(self.url + "/health")
+                        if response.status_code == 200 and response.json().get("status") == "ok":
+                            self.load_seconds = time.perf_counter() - start
+                            return self
+                    except (httpx.HTTPError, ValueError):
+                        pass
+                    time.sleep(0.25)
+            raise RuntimeError(f"Service health timeout; see {self.log}")
+        except BaseException:
+            self.stop()
+            raise
+
+    def stop(self):
+        try:
+            if self.process is not None and self.process.poll() is None:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                try:
+                    self.process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                    self.process.wait(timeout=10)
+        finally:
+            if self.output is not None:
+                self.output.close()
+        if self.before is not None:
+            deadline = time.monotonic() + 20
+            while True:
+                self.after = gpu_memory()
+                if self.after["gpus"][0]["used_mib"] <= self.before["gpus"][0]["used_mib"] + 256:
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("GPU memory did not return near baseline; refusing next service")
+                time.sleep(0.25)
+
+    def __exit__(self, *_):
+        self.stop()

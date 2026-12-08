@@ -1,0 +1,27 @@
+paths:
+  models: ./models
+  work: ./work
+  voices: ./voices
+llm:
+  runtime: llama.cpp
+  model_id: qwen3.5-9b
+  model: models/qwen3.5-9b/Qwen3.5-9B-Q4_K_M.gguf
+  projector: models/qwen3.5-9b/mmproj-F16.gguf
+  executable: runtime/llama/llama-b13069/llama-server
+  cuda_libraries: runtime/llama/cudart-llama-b13069-bin-ubuntu-cuda-12.8-x64
+  context: 8192
+  port: 18081
+  temperature: 0.25
+tts:
+  model: models/vieneu-v3-turbo
+  codec: models/moss-codec
+  reference: voices/narrator.wav
+  python_env: lnab-tts
+  backend: pytorch
+  port: 18082
+doctor:
+  pdf: null  # Set locally with --pdf; never put book content in source control.
+  page: 11   # Physical, 1-based PDF page (not printed chapter/page number).
+  dpi: 200
+  repeats: 3
+  consent: false  # Explicit --voice-consent or private local config is required.

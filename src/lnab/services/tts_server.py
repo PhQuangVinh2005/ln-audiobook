@@ -1,0 +1,127 @@
+"""M0-only loopback speech service, deliberately without a web framework.
+
+Runs inside lnab-tts. One fixed, consented reference, no uploads, no streaming,
+no UI. The orchestrator uses OpenAI's /v1/audio/speech request shape.
+"""
+from __future__ import annotations
+
+import argparse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import time
+import wave
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--codec", required=True)
+    parser.add_argument("--reference", required=True)
+    parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--voice-consent", action="store_true", required=True)
+    args = parser.parse_args()
+    # Offline is enforced before importing model loaders; all assets are local.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    import numpy as np
+    import torch
+    from vieneu import Vieneu
+
+    torch.set_num_threads(4)
+    if not torch.cuda.is_available():
+        raise RuntimeError("GPU TTS requested but CUDA unavailable; refusing silent CPU fallback")
+    for path in (args.model, args.codec, args.reference):
+        if not Path(path).exists():
+            raise FileNotFoundError(path)
+    start = time.perf_counter()
+    tts = Vieneu(mode="v3turbo", backbone_repo=args.model,
+                 moss_tokenizer=args.codec, model_subfolder="update",
+                 backend="pytorch", device="cuda", dtype="bfloat16",
+                 max_batch_size=1, max_streams=1)
+    tts.add_voice("narrator", args.reference, denoise=True)
+    torch.cuda.synchronize()
+    enrollment_seconds = time.perf_counter() - start
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, status, body, content_type="application/json", headers=None):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, str(value))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/health":
+                self.reply(200, json.dumps({"status": "ok", "backend": tts.backend,
+                           "device": str(tts.engine.device), "enrollment_seconds": enrollment_seconds,
+                           "sample_rate": tts.sample_rate}).encode())
+            elif self.path == "/v1/models":
+                self.reply(200, json.dumps({"object": "list", "data": [
+                    {"id": "vieneu-v3-turbo", "object": "model", "owned_by": "vieneu"}]}).encode())
+            else:
+                self.reply(404, b'{"error":"not found"}')
+
+        def do_POST(self):
+            if self.path != "/v1/audio/speech":
+                self.reply(404, b'{"error":"not found"}')
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= size <= 16384:
+                    raise ValueError("Request body must be 1..16384 bytes")
+                req = json.loads(self.rfile.read(size))
+                text = req.get("input")
+                if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                    raise ValueError("input must be a nonempty string <=500 characters")
+                if req.get("response_format", "wav") != "wav":
+                    raise ValueError("M0 service supports wav only")
+                if req.get("voice", "narrator") != "narrator":
+                    raise ValueError("Only the consented narrator is enrolled")
+                if req.get("model", "vieneu-v3-turbo") != "vieneu-v3-turbo":
+                    raise ValueError("Unknown model")
+            except (ValueError, TypeError, AttributeError) as e:
+                self.reply(400, json.dumps({"error": str(e)}).encode())
+                return
+            try:
+                torch.manual_seed(42)
+                torch.cuda.synchronize()
+                torch.cuda.reset_peak_memory_stats()
+                start = time.perf_counter()
+                audio = tts.infer(text, voice="narrator", temperature=0.8, apply_watermark=False)
+                torch.cuda.synchronize()
+                seconds = time.perf_counter() - start
+                audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+                if not np.isfinite(audio).all():
+                    raise ValueError("Non-finite audio")
+                peak_raw = float(np.max(np.abs(audio))) if len(audio) else 0
+                # Do not normalize/hide clipping before the smoke-test quality gate.
+                if peak_raw >= 1:
+                    raise ValueError(f"Raw audio clips: peak={peak_raw}")
+                pcm = (audio * 32767).astype("<i2").tobytes()
+                out = io.BytesIO()
+                with wave.open(out, "wb") as wav:
+                    wav.setnchannels(1)
+                    wav.setsampwidth(2)
+                    wav.setframerate(tts.sample_rate)
+                    wav.writeframes(pcm)
+                self.reply(200, out.getvalue(), "audio/wav", {
+                    "X-Inference-Seconds": seconds,
+                    "X-Torch-Peak-Allocated-MiB": torch.cuda.max_memory_allocated() / 1048576,
+                    "X-Torch-Peak-Reserved-MiB": torch.cuda.max_memory_reserved() / 1048576,
+                    "X-Raw-Peak": peak_raw,
+                })
+            except Exception as e:
+                self.reply(500, json.dumps({"error": str(e)}).encode())
+
+    print(f"Ready: http://127.0.0.1:{args.port}, backend={tts.backend}", flush=True)
+    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

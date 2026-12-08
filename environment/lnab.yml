@@ -1,0 +1,7 @@
+name: lnab
+channels:
+  - conda-forge
+dependencies:
+  - ffmpeg
+  - pip
+  - python=3.12

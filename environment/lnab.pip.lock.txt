@@ -1,0 +1,30 @@
+# Portable normalized pip freeze; raw output is in .pip.freeze.txt.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.21
+iniconfig==2.3.1
+# Editable Git install with no remote (ln-audiobook==0.1.0)
+-e .
+markdown-it-py==4.3.0
+mdurl==0.1.2
+packaging==26.4
+pip==26.3
+pluggy==1.7.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+pymupdf==1.28.2
+pytest==9.2.0
+PyYAML==6.0.4
+rich==14.3.4
+setuptools==84.2.1
+shellingham==1.5.4
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+wheel==0.48.0

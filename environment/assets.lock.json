@@ -1,0 +1,26 @@
+[
+  {
+    "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+    "path": "models/qwen3.5-9b/Qwen3.5-9B-Q4_K_M.gguf",
+    "bytes": 5680522464,
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+  },
+  {
+    "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/mmproj-F16.gguf",
+    "path": "models/qwen3.5-9b/mmproj-F16.gguf",
+    "bytes": 918166080,
+    "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+  },
+  {
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13069/llama-b13069-bin-ubuntu-cuda-12.8-x64.tar.gz",
+    "path": "runtime/llama-b13069-cuda.tar.gz",
+    "bytes": 230505343,
+    "sha256": "8a98cba391c73238719ec2a54ba9d559dd43bacd562ec64cba76b6bfe8cf994a"
+  },
+  {
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13069/cudart-llama-b13069-bin-ubuntu-cuda-12.8-x64.tar.gz",
+    "path": "runtime/cudart-b13069.tar.gz",
+    "bytes": 594373584,
+    "sha256": "9d905a398776d94cde76f7e482c2ba7e6696dbe8b8c95c9e6e61555ff9481355"
+  }
+]
