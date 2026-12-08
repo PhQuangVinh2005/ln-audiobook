@@ -104,13 +104,19 @@ def list_books(work: Path) -> list[dict]:
     return Catalog(work).list_books() if (work / "library.db").is_file() else []
 
 
-def get_status(work: Path, book_id: str) -> dict:
+def get_status(work: Path, book_id: str, *, settings=None, root=None) -> dict:
     validate_id(book_id)
     if not (work / "library.db").is_file():
         raise ValueError("Library is empty; import a book first")
     book = Catalog(work).get(book_id)
     paths = BookPaths(work, book_id)
     state = StateStore(paths)
+    if settings is not None and root is not None:
+        from lnab.stages.s6_translate import refresh_translation_identity
+        ctx = book_context(book_id, settings, root, work)
+        for job in state.jobs():
+            if job["stage"] == "translate" and job["chapter"]:
+                refresh_translation_identity(ctx, job["chapter"])
     integrity = []
     try:
         state.verify_artifacts()
@@ -126,9 +132,14 @@ def get_status(work: Path, book_id: str) -> dict:
     warnings = []
     if structure_path.is_file():
         structure = StructureResult.model_validate_json(structure_path.read_text())
-        chapters = [{"chapter": c.chapter, "title": c.title_en, "segments": len(c.segments),
-                     "flags": c.flags, "markdown": f"text/ch{c.chapter:03d}.en.md"}
-                    for c in structure.chapters]
+        for chapter in structure.chapters:
+            head = state.head(chapter.chapter)
+            chapters.append({"chapter": chapter.chapter, "title": chapter.title_en,
+                             "segments": len(chapter.segments), "flags": chapter.flags,
+                             "markdown": f"text/ch{chapter.chapter:03d}.en.md",
+                             "vietnamese": f"text/ch{chapter.chapter:03d}.vi.md" if head else None,
+                             "revision": head["revision"] if head else None,
+                             "approved": bool(head and head["revision"] == head["approved"])})
         warnings = structure.flags
     jobs = state.jobs()
     for job in jobs:
@@ -173,7 +184,7 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
     """Shared synchronous dispatch; the queue worker will call this same function."""
     from contextlib import nullcontext
     from lnab.services.factory import ServicePool
-    from lnab.stages.s6_translate import translate_chapter
+    from lnab.stages.s6_translate import refresh_translation_identity, translate_chapter
     from lnab.cache import BlockedWork
 
     numbers = chapter_numbers(chapters)
@@ -187,9 +198,27 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
             for index, number in enumerate(numbers):
                 ctx.cancel_check()
                 try:
-                    if action not in ("translate", "run", "resume"):
-                        raise ValueError("Only translation is available at this checkpoint")
-                    results[number] = translate_chapter(ctx, number, explicit=explicit)
+                    refresh_translation_identity(ctx, number)
+                    result = {}
+                    if action in ("translate", "run", "resume"):
+                        result = translate_chapter(ctx, number, explicit=explicit)
+                    if action in ("tts", "export", "run", "resume"):
+                        head = ctx.state.head(number)
+                        if action in ("run", "resume") and (
+                                not head or head["approved"] != head["revision"]):
+                            results[number] = result | {"awaiting_approval": True}
+                            continue
+                        if action != "export":
+                            from lnab.stages.s7_speech_prep import prepare_chapter
+                            from lnab.stages.s8_tts import synthesize_chapter
+                            result["speech"] = prepare_chapter(ctx, number, explicit=explicit).model_dump()
+                            result["tts"] = synthesize_chapter(ctx, number, explicit=explicit)
+                        if action != "tts":
+                            from lnab.stages.s9_export import export_chapter
+                            result["export"] = export_chapter(ctx, number, explicit=explicit)
+                    if action not in ("translate", "tts", "export", "run", "resume"):
+                        raise ValueError("Unknown processing action")
+                    results[number] = result
                 except Exception as exc:
                     for later in numbers[index + 1:]:
                         ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
@@ -207,6 +236,9 @@ def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work
         raise ValueError("Review operation must be show, import or approve")
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
+        if operation != "import":
+            from lnab.stages.s6_translate import refresh_translation_identity
+            refresh_translation_identity(ctx, chapter)
         return {"book_id": book_id, **{
             "show": review_status, "import": import_edits, "approve": approve
         }[operation](ctx, chapter)}

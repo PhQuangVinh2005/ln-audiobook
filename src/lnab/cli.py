@@ -102,14 +102,14 @@ def status(
     try:
         settings, root = load_config(config)
         work = (work or resolve(root, settings.paths.work)).expanduser().resolve()
-        result = get_status(work, book) if book else {"books": list_books(work)}
+        result = get_status(work, book, settings=settings, root=root) if book else {"books": list_books(work)}
         if json_output:
             typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
         elif book:
             console.print(f"{book}: {result['book']['title']}")
-            table = Table("Stage", "Status", "Attempts", "Counts / error")
+            table = Table("Unit", "Stage", "Status", "Attempts", "Counts / error")
             for job in result["jobs"]:
-                table.add_row(job["stage"], job["status"], str(job["attempt"]),
+                table.add_row(job["unit"], job["stage"], job["status"], str(job["attempt"]),
                               job["error"] or str(job["counts"]))
             console.print(table)
             chapters = Table("Chapter", "Title", "Segments", "English Markdown")

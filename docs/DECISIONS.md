@@ -281,3 +281,17 @@ was restarted with a 20-minute allowance; it is not counted as the hard-kill tes
 
 Reading files and private chunk/budget/provenance reports remain under ignored
 work/books storage. The chapter is **not approved** and no real-book TTS has run.
+
+## A2(c) review and approval checkpoint
+
+Shared application/CLI operations expose review show/import and approve. Both
+marked English and Vietnamese files are validated before a revision is prepared;
+unknown/duplicate/missing/reordered markers and competing JSON changes are
+conflicts, not an arbitrary choice of an authoritative side. A human edit
+rebaselines accepted source text only, never silently accepts changed prompts or
+model settings. Reverting to old wording creates another historical revision.
+
+Approval binds the exact revision and is idempotent. Synthetic tests verify that
+an approved chapter-1 edit marks existing chapter-2 translation/summary STALE and
+prints range 2–2; unapproved edits and stale translations cannot pass the audio
+gate. No human review/approval of the real chapter is claimed by these tests.

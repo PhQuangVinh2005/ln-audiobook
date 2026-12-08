@@ -4,6 +4,7 @@ import math
 import re
 from time import perf_counter
 
+import httpx
 import yaml
 
 from lnab.cache import BlockedWork, CacheIdentity
@@ -90,6 +91,25 @@ def quality_flags(source, target, glossary):
     return flags
 
 
+def refresh_translation_identity(ctx, number):
+    """Discover changed settings without loading a service or rerunning output."""
+    from lnab.cache import StaleWork
+    unit = f"ch{number:03d}"
+    if ctx.state.job(unit, "translate") is None:
+        return
+    chapter = load_chapter(ctx, number)
+    summary_path = ctx.paths.path(f"summaries/ch{number - 1:03d}.md")
+    previous = summary_path.read_text() if number > 1 and summary_path.is_file() else ""
+    _, glossary, style_hash = policies(ctx)
+    identity = translation_identity(ctx, chapter, previous, style_hash, glossary)
+    try:
+        ctx.state.identity(unit, "translate", identity)
+    except StaleWork:
+        for stage in ("summary", "speech", "tts", "export"):
+            if ctx.state.job(unit, stage):
+                ctx.state.set_status(unit, stage, "STALE", "Translation inference inputs changed")
+
+
 def translate_chapter(ctx, number, *, explicit=False):
     started = perf_counter()
     unit = f"ch{number:03d}"
@@ -165,13 +185,12 @@ def translate_chapter(ctx, number, *, explicit=False):
                 if measured + max_output + 64 > ctx.settings.llm.context:
                     raise ValueError("Retry would exceed context budget")
                 try:
+                    calls += 1
                     result = client.chat(prompt, attempt_text, temperature=ctx.settings.llm.temperature,
                                          max_tokens=max_output, seed=options.seed + attempt)
-                    calls += 1
                     values = validate_output(result["output"], ids)
                     break
-                except (ValueError, RuntimeError) as exc:
-                    calls += 1 if result is None else 0
+                except (ValueError, RuntimeError, httpx.HTTPError) as exc:
                     error = str(exc)
                     failures.append(error)
                     writer.write_json(f"{base}/chunk{chunk_index:04d}.attempt{attempt}.json",
@@ -197,9 +216,11 @@ def translate_chapter(ctx, number, *, explicit=False):
         warnings = [f"{s.id}:{flag}" for s in chapter.segments for flag in s.flags]
         total_tokens = sum(s["stats"].get("usage", {}).get("completion_tokens", 0) for s in stats)
         inference_seconds = sum(s["stats"]["seconds"] for s in stats)
+        prediction_seconds = sum(s["stats"].get("timings", {}).get("predicted_ms", 0) for s in stats) / 1000
         report = {"revision": revision, "chunks": len(stats), "calls_this_run": calls,
                   "completion_tokens": total_tokens, "inference_seconds": inference_seconds,
                   "output_tokens_per_wall_second": total_tokens / max(.001, inference_seconds),
+                  "decode_tokens_per_second": total_tokens / prediction_seconds if prediction_seconds else None,
                   "seconds_this_run": perf_counter() - started, "warnings": warnings,
                   "budgets": [s["budget"] for s in stats]}
         writer.write_json(f"reports/translate.{unit}.json", report)

@@ -133,11 +133,27 @@ def import_edits(ctx: StageContext, number: int) -> dict:
         raise ArtifactConflict("Segments JSON also changed; resolve it before Markdown import")
     changed = chapter_hash(candidate) != chapter_hash(chapter)
     if not changed:
-        return {"changed": False, "revision": chapter_hash(chapter), "stale_chapters": []}
+        head = ctx.state.head(number)
+        return {"changed": False, "revision": head["revision"] if head else chapter_hash(chapter),
+                "stale_chapters": []}
     for segment in candidate.segments:
         segment.tts_text = ""
     revision = save_revision(ctx, candidate, "human_markdown_import", accepted)
     unit = f"ch{number:03d}"
+    # Human-corrected source/translation is now authoritative. Rebaseline only
+    # the accepted source text, NOT model/prompt/settings changes.
+    from lnab.cache import CacheIdentity
+    with connect(ctx.state.path) as db:
+        row = db.execute("SELECT payload FROM identities WHERE unit=? AND stage='translate'",
+                         (unit,)).fetchone()
+        if row:
+            payload = json.loads(row["payload"])
+            payload["inputs"] = [{"id": s.id, "text": s.text_en} for s in candidate.segments]
+            identity = CacheIdentity(**payload)
+            db.execute("UPDATE identities SET payload=? WHERE unit=? AND stage='translate'",
+                       (json.dumps(payload, sort_keys=True), unit))
+            db.execute("UPDATE jobs SET input_hash=?,config_hash=? WHERE unit=? AND stage='translate'",
+                       (identity.key, identity.key, unit))
     for stage in ("speech", "tts", "export"):
         if ctx.state.job(unit, stage):
             ctx.state.set_status(unit, stage, "STALE", f"Chapter {number} edited: {revision}")
@@ -173,8 +189,14 @@ def approve(ctx: StageContext, number: int) -> dict:
         if not receipt.exists():
             atomic_write(receipt, json_text({"chapter": number, "revision": head["revision"],
                                             "stale_chapters": affected, "action": "explicit_approval"}))
-    ctx.state.start(unit, "approval", head["revision"], "approval-v1")
-    ctx.state.finish(unit, "approval", ctx.result(counts={"approved": 1}))
+    job = ctx.state.job(unit, "approval")
+    if not job or job["input_hash"] != head["revision"]:
+        from lnab.models import StageResult
+        ctx.state.start(unit, "approval", head["revision"], "approval-v1")
+        relative = f"revisions/{unit}/approvals/{head['revision']}.json"
+        ctx.state.record_artifact(relative, unit, "approval", file_hash(ctx.paths.path(relative)))
+        ctx.state.finish(unit, "approval", StageResult(outputs={
+            relative: file_hash(ctx.paths.path(relative))}, counts={"approved": 1}))
     return {"chapter": number, "revision": head["revision"], "approved": True,
             "stale_chapters": affected,
             "stale_range": f"{min(affected)}-{max(affected)}" if affected else None}
