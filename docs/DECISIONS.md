@@ -625,3 +625,32 @@ and diff review pass. Full synthetic reasoning/overflow/resume/caching tests are
 included. Synthetic benchmark success does not certify literary faithfulness.
 
 **V5 complete. STOP. Await the user's "continue" before V2.**
+
+# V2 authorization and fixed-model decisions — 2026-12-09
+
+The user explicitly authorized V2 only: P1 scenes (chapters 1-3 plus an auxiliary
+whole-volume index), E1 over the entire extracted English volume, then P2 scene
+analysis for chapters 1-3. Stop after validation, commits and report; do not begin
+V3. No translation, audio or approval is authorized in V2.
+
+**Model is fixed: Qwen3.5-9B Q4_K_M.** Drop any model-comparison phase and all
+fine-tuning/DPO/CPO/training tracks, superseding older deferred-track wording.
+V4 edit learning remains in-context retrieval of user edit examples from currently
+approved parent chapters, not training. All v2 inference (E1, P2, later P4/P5/P7)
+uses the accepted **32k text-only profile with thinking off**. A2 legacy retains
+its frozen 8k configuration; do not change A2 defaults.
+
+E1 uses bounded windows with small overlap, evidence-preserving merge, stable
+character IDs and per-fact evidence/valid_from with within-chapter cutoffs.
+Emphasis is evidence, never proof of thought/message kind. Generic Vietnamese
+address guidance is committed in config/prompts/address_rubric.md, obeying
+config/style.yaml; proposed narration/address choices are not source facts.
+Private characters/address/relations are proposed, and reruns preserve user edits
+and approvals. Review list is work/series/accel-world/review/characters.md.
+P2 validates IDs/evidence and preserves unknown/low-confidence attribution.
+
+At the phase stop report whole-volume E1 extract/merge time, window count,
+failures/retries, character/address proposal counts and review path; P2 chapter
+timings, unknown speaker/addressee rates, low-confidence counts and a short
+sampled-label audit. Unchanged reruns must make zero model calls; changed
+dependencies become STALE with reason/range, never automatic regeneration.

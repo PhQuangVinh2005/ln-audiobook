@@ -58,8 +58,7 @@ audit; implementation and acceptance/report commits; results in DECISIONS.md.
   https://arxiv.org/abs/2608.02359 Addressee identification matters as much as the
   speaker: https://arxiv.org/abs/2408.09452
    → Takeaway: check speaker labels from the 9B model. Qwen-only is authorized.
-   ModernBookNLP is deferred unless the user reports frequent attribution errors;
-   its footprint, Torch/Blackwell compatibility and lack of addressee support matter.
+   Model is fixed to Qwen3.5-9B Q4_K_M; no attribution-model comparison phase.
 - **Vietnamese address terms** carry emotional meaning that shows only in
   combination and in situational context, and speakers switch terms mid-scene
   (Ton Nu Linh Thoai, UNE thesis). Address must be modeled per scene and per
@@ -126,8 +125,8 @@ Rules:
 - The analysis must not invent facts that aren't in the text. Mark uncertain
   attributions `confidence: low`.
 - Qwen-only; retain confidence, evidence and unknown/mixed-speaker cases.
-- Test whether Qwen3.5 thinking mode helps this pass only. Keep thinking off
-  for the translation passes. Measure both.
+- Use the accepted 32k text-only profile, thinking off, for all v2 passes.
+  V5's synthetic probe does not authorize enabling thinking for P2.
 
 ### P3 Context assembly (token-budgeted)
 For each translation chunk, assemble in priority order and drop lower items to fit:
@@ -195,8 +194,8 @@ For each translation chunk, assemble in priority order and drop lower items to f
   `work/series/<id>/style/examples.jsonl` (private, never committed).
 - An LLM pass proposes generalized style rules from repeated edits. Rules go
   into `style_rules.yaml` as `proposed` until the user approves them.
-- These pairs are also the future dataset for preference training (CPO/DPO) in
-  a separate, currently unauthorized fine-tuning track.
+- Edit learning is in-context example retrieval only. Fine-tuning, DPO/CPO,
+  training tracks and model comparisons are dropped.
 - Record every imported pair. Retrieve only pairs from currently approved parent
   chapters; chapter approval is the only review gate. Reevaluate eligibility when
   approval changes, and apply temporal visibility. No approved chapters means
@@ -261,7 +260,9 @@ to one book).
 - Verify installed llama.cpp help/docs, context and reasoning behavior. Select a
   reliable profile with at least 3 GiB free VRAM headroom and acceptable speed;
   loading alone is insufficient. V2/V3 budgets use the selected profile.
-- Keep Q4_K_M for now. The Q6_K comparison stays deferred until v2 is measured.
+- Model is fixed to Qwen3.5-9B Q4_K_M; there is no model-comparison phase.
+- V5 selected 32k text-only, thinking off for E1/P2 and later P4/P5/P7.
+  A2 legacy remains on its frozen 8k settings; do not change A2 defaults.
 - Expect about 3 model calls per chunk (analysis is per scene, then draft and
   refine). Report minutes per chapter for each pass. Overnight batch runs are fine.
 

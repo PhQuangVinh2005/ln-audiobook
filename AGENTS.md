@@ -2,11 +2,15 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **Translation v2 V5 only**, after the user's "continue".
-V1 implementation and real migration acceptance are complete. Implement/measure
-V5, commit its acceptance/report, then STOP. V2 needs another "continue".
-V5 measurements/selection are now complete: 32k text-only, thinking off, with
-validated profile/budgets under work/v5/context/selection.json. Do not start V2.
+Current authorization: **Translation v2 V2 only**, after the user's "continue".
+V1/V5 are complete. Implement P1 scenes, whole-volume English E1 enrichment,
+then P2 scene analysis for chapters 1-3. Validate, commit/report, then STOP.
+V3 requires another "continue". Never translate or generate audio in V2.
+All v2 inference (E1/P2, later P4/P5/P7) uses the accepted 32k text-only profile,
+thinking OFF, from work/v5/context/selection.json. A2 keeps frozen 8k settings.
+Model is FIXED: Qwen3.5-9B Q4_K_M. No model-comparison phase or other model.
+Drop fine-tuning, DPO/CPO and all training tracks. V4 edit learning is approved-
+chapter in-context example retrieval only, not training.
 Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->
 V2 scenes/E1/P2 -> V3 context/draft/refine/checks/memory -> V4 learning/evaluation.
 After EACH phase run full tests, pinned Ruff 0.14.2, dependency/privacy checks,
@@ -15,7 +19,7 @@ Do not start the next phase until the user says "continue".
 Migration/translation scope: current volume chapters 1-3 only. E1 later reads
 the whole extracted English volume, without translation/OCR. No real-book audio.
 V2 replaces remaining Phase C; Phase B OCR is postponed. No UI, multi-voice,
-fine-tuning, Q6_K, ModernBookNLP or co-residency experiments.
+training, model comparisons, Q6_K, ModernBookNLP or co-residency experiments.
 Implementation is complete through A2. Real chapter 1 is deliberately unapproved
 by user choice; its edit/import/audio/listening acceptance remains pending.
 Never approve that real chapter or generate its audio without the user's review.
@@ -52,4 +56,4 @@ honorifics pending reviewed glossary policy. Audio requires chapter approval.
 An approved edit to chapter N marks later dependent translations/summaries STALE
 and displays their range; NEVER re-translate automatically. Series relationships
 will use SQLite graph tables + editable JSON behind RelationshipStore, not a
-dedicated graph DB. vLLM, ONNX, multi-voice and fine-tuning remain deferred.
+dedicated graph DB. vLLM, ONNX and multi-voice remain deferred; training is dropped.
