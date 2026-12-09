@@ -390,3 +390,17 @@ def migrate_book(book_id: str, settings: Settings, root: Path, work: Path, *,
             result = {"apply": migration.apply, "rollback": migration.rollback,
                       "show": migration.summary}[operation](ctx, migration_id)
         return {"book_id": book_id, **result}
+
+
+def inspect_context_runtime(settings, root, work):
+    from lnab.services.manager import gpu_lock
+    from lnab.services.profiles import inspect_runtime
+    with gpu_lock():
+        return inspect_runtime(settings, root, work / "v5/runtime")
+
+
+def benchmark_context(settings, root, work, *, repeats=2, fresh=False, thinking=True):
+    from lnab.context_benchmark import run_benchmark
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        return run_benchmark(settings, root, work, repeats=repeats, fresh=fresh, thinking=thinking)

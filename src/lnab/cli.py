@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from lnab.application import (cancel_job, diagnose, get_status, import_book, list_books,
+from lnab.application import (benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
                               list_jobs, migrate_book, process_book, review_book, submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
@@ -111,6 +111,30 @@ def migrate(
         raise
     except Exception as exc:
         typer.echo(f"migrate failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def benchmark_context_window(
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+    repeats: Annotated[int, typer.Option(min=1, max=5, help="Warm repetitions after first request")] = 2,
+    fresh: Annotated[bool, typer.Option(help="Explicit new measurement; default resumes/reuses identity")] = False,
+    thinking: Annotated[bool, typer.Option(help="Separate bounded analysis-only thinking probe")] = True,
+):
+    """Measure text-only 8k/16k/32k profiles sequentially; never change book revisions."""
+    try:
+        settings, root = load_config(config)
+        result = benchmark_context(settings, root, work or resolve(root, settings.paths.work),
+                                   repeats=repeats, fresh=fresh, thinking=thinking)
+        typer.echo(json.dumps({"status": result["status"], "cached": result["cached"],
+                               "artifacts": result["artifacts"], "selected": result["selected"]}, indent=2))
+        if result["status"] != "pass":
+            raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        typer.echo(f"context benchmark failed: {exc}")
         raise typer.Exit(1)
 
 

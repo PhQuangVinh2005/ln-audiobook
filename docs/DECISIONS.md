@@ -467,3 +467,21 @@ audit and diff/whitespace review pass. No installs, downloads, deletion, GPU
 inference, OCR, E1, UI or V5 benchmark was run.
 
 **V1 complete. STOP. Await the user's "continue" before V5.**
+
+# V5 authorization and implementation checkpoint — 2026-12-09
+
+The user said "Continue", authorizing V5 only. V1 stays complete and V2 remains
+blocked until the next "continue". Installed llama.cpp help/version were inspected:
+build 13069, aace1f594; all required context/reasoning/batch/KV/overflow controls
+are available. No runtime/library/model change or download is required.
+
+V5 adds explicit text-only service profiles, profile-aware pool residency,
+separated analysis reasoning, actual-free-VRAM/RAM telemetry and a resumable
+synthetic fixed/near-capacity benchmark behind application.py/CLI. The harness
+keeps production book state and legacy 8192-context defaults untouched.
+See V5.md for workloads, exact controls, cache identity and measurement caveats.
+
+Pre-measurement implementation checks: **109 synthetic tests pass**, Ruff
+**0.14.2** passes, pip checks pass in lnab/lnab-llm/lnab-tts, and the staged
+97-file privacy audit (including private phrase matching) and whitespace review
+pass. Measurements and selected budgets follow in the acceptance checkpoint.

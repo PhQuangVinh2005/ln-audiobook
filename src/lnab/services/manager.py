@@ -30,17 +30,32 @@ def _parent_death_signal(parent_pid: int):
 class MemorySampler:
     """100 ms target sampling interval; actual cadence also includes nvidia-smi."""
 
-    def __init__(self):
-        self.baseline = gpu_memory()
+    def __init__(self, pid_provider=None):
+        self.pid_provider = pid_provider
+        self.baseline = self._sample()
         self.samples: list[dict] = [self.baseline]
         self.errors: list[str] = []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
+    def _sample(self):
+        sample = gpu_memory()
+        info = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        sample["available_ram_mib"] = int(info["MemAvailable"].split()[0]) / 1024
+        pid = self.pid_provider() if self.pid_provider else None
+        if pid:
+            try:
+                status = Path(f"/proc/{pid}/status").read_text()
+                rss = next(line for line in status.splitlines() if line.startswith("VmRSS:"))
+                sample["process_rss_mib"] = int(rss.split()[1]) / 1024
+            except (OSError, StopIteration):
+                pass
+        return sample
+
     def _run(self):
         while not self.done.wait(0.1):
             try:
-                self.samples.append(gpu_memory())
+                self.samples.append(self._sample())
             except Exception as e:
                 self.errors.append(str(e))
 
@@ -51,14 +66,15 @@ class MemorySampler:
     def __exit__(self, *_):
         self.done.set()
         self.thread.join(timeout=10)
-        self.samples.append(gpu_memory())
+        self.samples.append(self._sample())
 
-    def report(self, pid: int | None = None) -> dict:
-        peak = max(s["gpus"][0]["used_mib"] for s in self.samples)
+    def report(self, pid: int | None = None, *, since: int = 0) -> dict:
+        samples = self.samples[since:] or self.samples[-1:]
+        peak = max(s["gpus"][0]["used_mib"] for s in samples)
         process_peak = None
         if pid:
             values = []
-            for sample in self.samples:
+            for sample in samples:
                 for line in sample["compute_processes"].splitlines():
                     fields = line.split(",")
                     if len(fields) == 2 and fields[0].strip() == str(pid):
@@ -70,8 +86,11 @@ class MemorySampler:
         return {"baseline_mib": self.baseline["gpus"][0]["used_mib"],
                 "peak_total_mib": peak,
                 "peak_delta_mib": peak - self.baseline["gpus"][0]["used_mib"],
-                "peak_service_process_mib": process_peak,
-                "samples": len(self.samples), "errors": self.errors,
+                 "peak_service_process_mib": process_peak,
+                 "min_free_mib": min(s["gpus"][0]["free_mib"] for s in samples),
+                 "peak_process_rss_mib": max((s.get("process_rss_mib", 0) for s in samples), default=0),
+                 "min_available_ram_mib": min(s["available_ram_mib"] for s in samples),
+                 "samples": len(samples), "errors": self.errors,
                 "note": "Sampled peak, not allocator high-water mark; includes desktop in total."}
 
 

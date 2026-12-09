@@ -34,7 +34,7 @@ def hardware_probe(root: Path) -> dict:
 
 
 def gpu_memory() -> dict:
-    total = command(["nvidia-smi", "--query-gpu=index,memory.used,memory.total",
+    total = command(["nvidia-smi", "--query-gpu=index,memory.used,memory.total,memory.free",
                      "--format=csv,noheader,nounits"])
     processes = command(["nvidia-smi", "--query-compute-apps=pid,used_gpu_memory",
                          "--format=csv,noheader,nounits"])
@@ -42,6 +42,6 @@ def gpu_memory() -> dict:
         raise RuntimeError(f"Cannot measure GPU memory: {total['output']}")
     rows = []
     for line in total["output"].splitlines():
-        idx, used, capacity = [int(x.strip()) for x in line.split(",")]
-        rows.append({"index": idx, "used_mib": used, "total_mib": capacity})
+        idx, used, capacity, free = [int(x.strip()) for x in line.split(",")]
+        rows.append({"index": idx, "used_mib": used, "total_mib": capacity, "free_mib": free})
     return {"gpus": rows, "compute_processes": processes["output"]}

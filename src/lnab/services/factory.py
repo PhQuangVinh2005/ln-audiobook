@@ -6,6 +6,7 @@ from lnab.config import resolve
 from lnab.doctor import env_python
 from lnab.services.llm_client import LLMClient
 from lnab.services.manager import Service, gpu_lock
+from lnab.services.profiles import runtime_environment, text_server_args
 
 
 class ServicePool:
@@ -16,6 +17,7 @@ class ServicePool:
         self.client = None
         self.service = None
         self.loads = 0
+        self.profile_key = None
 
     def __enter__(self):
         return self
@@ -26,12 +28,16 @@ class ServicePool:
             self.client = None
         self.stack.close()
         self.kind, self.service = None, None
+        self.profile_key = None
 
     def __exit__(self, *_):
         self.close()
 
-    def ensure(self, kind):
-        if kind == self.kind:
+    def ensure(self, kind, *, profile=None):
+        if profile is not None and kind != "llm":
+            raise ValueError("Text profiles apply only to LLM services")
+        key = profile.key if profile is not None else None
+        if kind == self.kind and key == self.profile_key:
             return self.client if kind == "llm" else self.service.url
         self.close()
         self.stack = ExitStack()
@@ -40,18 +46,11 @@ class ServicePool:
         log = self.work / "services" / f"{kind}.log"
         try:
             if kind == "llm":
-                executable = resolve(root, settings.llm.executable)
-                python = env_python("lnab-llm")
-                args = [str(executable), "--model", str(resolve(root, settings.llm.model)),
-                        "--alias", settings.llm.model_id, "--host", "127.0.0.1",
-                        "--port", str(settings.llm.port), "--ctx-size", str(settings.llm.context),
-                        "--n-gpu-layers", "99", "--parallel", "1", "--jinja",
-                        "--reasoning", "off", "--perf", "--no-ui", "--offline"]
-                env = {"PATH": f"{python.parent}:{os.environ['PATH']}",
-                       "LD_LIBRARY_PATH": f"{executable.parent}:{resolve(root, settings.llm.cuda_libraries)}",
-                       "CUDA_VISIBLE_DEVICES": "0"}
+                args = text_server_args(settings, root, profile)
+                env = runtime_environment(settings, root)
                 self.service = self.stack.enter_context(Service(args, settings.llm.port, root, log, env))
-                self.client = LLMClient(self.service.url, settings.llm.model_id)
+                self.client = LLMClient(self.service.url, settings.llm.model_id,
+                                        thinking=bool(profile and profile.thinking))
             elif kind == "tts":
                 if not settings.tts.consent:
                     raise ValueError("Narrator consent is required")
@@ -68,6 +67,7 @@ class ServicePool:
             else:
                 raise ValueError(f"Unknown service kind: {kind}")
             self.kind = kind
+            self.profile_key = key
             self.loads += 1
         except BaseException:
             self.close()

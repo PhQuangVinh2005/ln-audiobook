@@ -15,9 +15,10 @@ def read_json_object(text: str) -> dict:
 
 
 class LLMClient:
-    def __init__(self, url: str, model: str):
+    def __init__(self, url: str, model: str, *, thinking=False):
         self.model = model
-        self.client = httpx.Client(base_url=url, timeout=180, trust_env=False)
+        self.thinking = thinking
+        self.client = httpx.Client(base_url=url, timeout=600, trust_env=False)
 
     def close(self):
         self.client.close()
@@ -30,12 +31,26 @@ class LLMClient:
     def prompt_tokens(self, prompt: str, text: str) -> int:
         response = self.client.post("/apply-template", json={
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
-            "chat_template_kwargs": {"enable_thinking": False}})
+            "chat_template_kwargs": {"enable_thinking": self.thinking}})
         response.raise_for_status()
         return self.token_count(response.json()["prompt"])
 
     def chat(self, prompt: str, text: str, *, image: Path | None = None,
-             temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42) -> dict:
+              temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42) -> dict:
+        result = self.request(prompt, text, image=image, temperature=temperature,
+                              max_tokens=max_tokens, seed=seed)
+        if result["finish_reason"] != "stop":
+            raise ValueError(f"Incomplete output: {result['finish_reason']}")
+        if result["reasoning"] and not self.thinking:
+            raise ValueError("Thinking was requested off but reasoning was generated")
+        if "<think>" in result["content"] or "</think>" in result["content"]:
+            raise ValueError("Reasoning tags leaked into content")
+        output = read_json_object(result["content"])
+        return {k: v for k, v in result.items() if k not in ("content", "finish_reason")} | {"output": output}
+
+    def request(self, prompt: str, text: str, *, image: Path | None = None,
+                temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42) -> dict:
+        """Raw completion plus timings, so diagnostics retain truncated/malformed results."""
         content: str | list = text
         if image:
             encoded = base64.b64encode(image.read_bytes()).decode("ascii")
@@ -47,7 +62,7 @@ class LLMClient:
                          {"role": "user", "content": content}],
             "temperature": temperature, "max_tokens": max_tokens, "seed": seed,
             "response_format": {"type": "json_object"},
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": {"enable_thinking": self.thinking},
             "cache_prompt": False,
         }
         start = time.perf_counter()
@@ -56,16 +71,12 @@ class LLMClient:
         response.raise_for_status()
         data = response.json()
         choice = data["choices"][0]
-        if choice["finish_reason"] != "stop":
-            raise ValueError(f"Incomplete output: {choice['finish_reason']}")
         message = choice["message"]
-        if message.get("reasoning_content"):
-            raise ValueError("Thinking was requested off but reasoning was generated")
-        output = read_json_object(message["content"])
         usage = data.get("usage", {})
         timings = data.get("timings", {})
         tokens = usage.get("completion_tokens")
-        return {"output": output, "seconds": elapsed, "usage": usage, "timings": timings,
+        return {"content": message.get("content") or "", "reasoning": message.get("reasoning_content") or "",
+                 "finish_reason": choice["finish_reason"], "seconds": elapsed, "usage": usage, "timings": timings,
                 "output_tokens_per_wall_second": tokens / elapsed if tokens else None,
                 "decode_tokens_per_second": timings.get("predicted_per_second"),
                 "prompt_tokens_per_second": timings.get("prompt_per_second")}
