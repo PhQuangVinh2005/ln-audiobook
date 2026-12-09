@@ -1,4 +1,4 @@
-# LN-Audiobook — A2
+# LN-Audiobook — A2 and Translation v2 foundations
 
 Local English novel → reviewed Vietnamese reading text → optional audiobook.
 **M0/A1 and A2 are implemented:** text-layer PDF/EPUB import, chunk-checkpointed
@@ -7,6 +7,12 @@ TTS, chapter MP3, and a durable queue/worker. OCR production stages, series
 relationship extraction, advanced exports and Streamlit remain deferred.
 Real-book audio acceptance is pending the user's review; the real draft is
 deliberately unapproved. See `docs/DECISIONS.md` and [A2 usage/contracts](docs/A2.md).
+
+Translation v2 **V1 and V5 are complete**: [rich ingest/scoped migration](docs/V1.md)
+and [text-only context measurements](docs/V5.md). The measured v2 profile is 32k,
+thinking off; legacy A2 defaults remain 8k. Scenes/E1 and the new translation
+candidates are not implemented yet. Migrated chapters cannot be passed back into
+the legacy translator; wait for V3. OCR remains postponed.
 
 ## Run
 
@@ -28,6 +34,10 @@ lnab export novel-v01 --chapters 1
 pytest -q
 ruff check src tests
 ```
+
+V5's isolated synthetic benchmark is `lnab benchmark-context-window`; unchanged
+reruns reuse checkpoints without model calls. Use `--fresh` explicitly for a new
+measurement. No book revision or approval is changed by benchmarking.
 
 Pass a file directly instead of a folder if convenient. A folder with exactly one
 PDF/EPUB needs no `--file`; ambiguous folders require it. Imports **copy**, never

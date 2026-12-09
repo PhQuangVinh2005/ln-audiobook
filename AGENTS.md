@@ -5,6 +5,8 @@ in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **Translation v2 V5 only**, after the user's "continue".
 V1 implementation and real migration acceptance are complete. Implement/measure
 V5, commit its acceptance/report, then STOP. V2 needs another "continue".
+V5 measurements/selection are now complete: 32k text-only, thinking off, with
+validated profile/budgets under work/v5/context/selection.json. Do not start V2.
 Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->
 V2 scenes/E1/P2 -> V3 context/draft/refine/checks/memory -> V4 learning/evaluation.
 After EACH phase run full tests, pinned Ruff 0.14.2, dependency/privacy checks,

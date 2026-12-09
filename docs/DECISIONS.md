@@ -491,7 +491,8 @@ pass. Measurements and selected budgets follow in the acceptance checkpoint.
 Live admission identified the desktop's remote-display, terminal and browser as
 NVIDIA C+G contexts. Their exact executables are now verified and preserved,
 including Chromium's flattened process title; unknown compute processes still
-block the benchmark. Nothing was terminated or deleted.
+block the benchmark. No desktop/unrelated process was terminated and no file
+was deleted.
 
 An initial plain-JSON trial exposed ambiguous map/marker formatting. Its private
 checkpoints/logs remain diagnostic evidence; a short harness deadline interrupted
@@ -511,3 +512,116 @@ Full integration validation: **114 synthetic tests pass**, Ruff 0.14.2 passes,
 and dependency checks pass in all three environments. The accepted live comparison,
 selection and sanitized measurement tables are recorded in the acceptance report
 below; private outputs remain ignored.
+
+## V5 acceptance — selected 32k text-only; STOP before V2
+
+Implementation checkpoints: **7f26123**, **47c3a5a**. Authoritative run:
+`d25705cfa6bd4f02200c5c1bd7490d81ff67b4ad82055a63eb80b9c27bf17bae`.
+All numbers below are from the corrected version-2 synthetic workload, not
+the diagnostic trial or private book inference.
+
+| Context | Peak service / total VRAM (MiB) | Minimum free (MiB) | Startup (s) | Failed requests |
+|---|---:|---:|---:|---:|
+| 8,192 | 5,442 / 6,142 | 9,706 | 1.344 | 0/18 |
+| 16,384 | 5,706 / 6,406 | 9,442 | 1.351 | 0/18 |
+| 32,768 | 6,234 / 6,934 | 8,914 | 1.352 | 0/18 |
+
+| Context | Fixed prompt / decode (tokens/s) | Near-capacity prompt / decode (tokens/s) | Near input tokens |
+|---|---:|---:|---:|
+| 8,192 | 2,481 / 66.57 | 3,141 / 64.23 | 7,132–7,162 |
+| 16,384 | 2,450 / 66.38 | 3,077 / 61.29 | 15,332–15,352 |
+| 32,768 | 2,437 / 66.58 | 2,889 / 56.45 | 31,709–31,728 |
+
+Speeds are medians of warm requests across analysis/draft/refine; first requests
+are retained separately. Fixed inputs/output settings are identical across sizes,
+verified by workload hashes. Near inputs deliberately grow, so their increased
+latency is not a fixed-workload regression. Memory includes the active desktop;
+reported free memory accounts for driver reservation. Sampled peaks are not
+allocator high-water marks.
+
+All **54/54** comparison requests passed structural/retrieval smoke gates with
+zero prompt-cache use and no unexpected reasoning. Actual slot contexts matched
+requested sizes. Each over-context probe returned HTTP **400**, with no silent
+context shift. Process RSS peaks were about 1.34–1.36 GiB and available host RAM
+stayed above 24 GiB. Startup included native warmup; these are not cold-disk tests.
+
+Select **32k**: it comfortably exceeds the 3 GiB free-VRAM margin and fixed
+workload speed is essentially unchanged. Do not fill the window unnecessarily.
+Future v2 uses the validated private selection; legacy production config remains
+8192 and no existing translation identity, source or revision was changed.
+
+### Selected pass ceilings (tokens)
+
+| Pass | Input ceiling | Output ceiling | Safety reserve |
+|---|---:|---:|---:|
+| E1 | 23,552 | 7,168 | 2,048 |
+| P2 | 23,552 | 7,168 | 2,048 |
+| P4 draft | 22,528 | 8,192 | 2,048 |
+| P5 refine/repair | 22,528 | 8,192 | 2,048 |
+| P7 memory | 26,624 | 4,096 | 2,048 |
+| P8 proposals | 26,624 | 4,096 | 2,048 |
+
+Input includes all template/context/source material. Start around **2,400 source
+tokens per draft chunk**, shrinking to fit both draft and refine; ceilings are
+not targets. Structured outputs/windows also remain bounded. Thinking, if later
+enabled for analysis, consumes output allowance rather than extra space.
+
+### Updated chapter cost projection
+
+For the already measured chapter-1 scale (130 segments, 8,508 source-JSON tokens,
+10,095 Vietnamese completion tokens), modeled from measured throughput:
+
+| Future pass | Projected minutes |
+|---|---:|
+| P2 analysis | 1.49–1.86 |
+| P4 draft | 2.70–3.24 |
+| P5 refine | 2.75–3.08 |
+| P7 memory | 0.69–0.90 |
+| Combined modeled work | 7.64–9.08 |
+| Working chapter allowance | **8–13** |
+
+These are **projections, not actual timings of unimplemented V2/V3 passes**.
+Assumptions: five analysis/memory windows, four draft/refine chunks, bounded
+knowledge/prompt overhead, 40 analysis tokens per segment and 384 memory output
+tokens per window; P7 uses structured-analysis throughput as a proxy. The
+allowance adds 30% plus one minute to the upper model. Longer chapters scale
+with source/output length, number of scenes and repairs.
+
+**Whole-volume E1 is additional**, not folded into chapter minutes: an illustrative
+18k-input / 2k–4k-output extraction window models about 0.65–1.4 minutes, plus
+bounded merge calls. Window count/output density are not yet measured; V2 must
+report actual whole-volume E1 time. Imported-edit P8, newly generated legacy
+baselines, ablations and human review are also excluded.
+
+### Reasoning probe, provenance and safety
+
+The separate sequential 32k thinking-on analysis profile passed **3/3** requests.
+Its warm wall time was **5.607 s**, versus **2.171 s** off, with **377 versus 119**
+completion tokens. All three final synthetic answers were identical; reasoning
+was separated from JSON. This is not evidence of a real-book quality benefit.
+Keep thinking off by default; no per-request toggle under an off-only server is
+assumed. Startup deprecation/disabled-cache notices are documented in ENVIRONMENT.
+
+Private evidence, never committed:
+
+- `work/v5/context/<authoritative-run>/report.json` and its immutable ledger,
+  request/workload checkpoints, per-service startup/memory records and logs.
+- `work/v5/context/selection.json`: accepted translation profile, semantic key,
+  measured-report checksum, pass budgets and chapter projection assumptions.
+- `work/v5/acceptance-measurement.json`, `acceptance-final.json` and
+  `acceptance.before.json`.
+- The earlier contract-diagnostic run remains under `work/v5/context/`; its
+  failed/incomplete outputs are not included in the accepted tables.
+
+All **138 protected book files** (including state, source, revisions, chapter
+views, frozen A2 files and reports) are byte-identical. An unchanged benchmark
+rerun was guarded against both service loading and inference: **zero calls**.
+No approval, real-book translation/audio, E1/OCR, new model, install, package
+change, UI or co-residency experiment occurred.
+
+Final validation: **114 tests pass**, pinned **Ruff 0.14.2** passes, all three
+environment dependency checks pass, staged 97-file privacy/phrase-overlap audit
+and diff review pass. Full synthetic reasoning/overflow/resume/caching tests are
+included. Synthetic benchmark success does not certify literary faithfulness.
+
+**V5 complete. STOP. Await the user's "continue" before V2.**

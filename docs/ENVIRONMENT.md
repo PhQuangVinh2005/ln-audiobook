@@ -149,3 +149,30 @@ the filter/encoder behavior. llama.cpp b13069 server documentation and actual
 `/apply-template`, `/tokenize`, chat and reasoning-off behavior were exercised.
 Editable project metadata was refreshed locally without installing dependencies.
 No model weights, projector, codec, narrator or GPU driver were changed.
+
+## Translation v2 V5 — 2026-12-09
+
+No installation, download, dependency/lock change, system package or driver
+change. Existing llama.cpp b13069 (`aace1f594`) help/API behavior was reverified.
+Measured text-only Q4_K_M at 8k/16k/32k, one slot, GPU layers 99, batch 2048,
+physical batch 512, eight generation/prefill threads, F16 K/V, flash attention on,
+automatic fitting/context shifting/prompt caching disabled. No projector loaded.
+
+Selected **32,768 context**, thinking off. Peak service/total GPU memory was
+6,234/6,934 MiB, with minimum actual free memory **8,914 MiB**. The driver reserves
+memory, so actual free memory—not total minus used—is the headroom measure.
+The service released memory back to desktop baseline (658 MiB used at final check).
+All observed desktop C+G processes were preserved; unknown compute workloads are
+refused. Doctor, worker and benchmark use the existing shared GPU lock.
+
+A separate sequential analysis-only `--reasoning on --reasoning-budget 256`
+profile returned reasoning separately from final JSON. Default translation and
+analysis selection remains thinking off. The runtime warns that setting
+enable_thinking through CLI template kwargs is deprecated; canonical --reasoning
+flags are present and actual off/on behavior was verified. Disabling cache RAM
+also disables idle-slot caching; all measured requests reported zero cached tokens.
+
+Full numeric tables, budget ceilings, projection assumptions and limitations are
+in `docs/V5.md` and `docs/DECISIONS.md`. Private logs, outputs and selection live
+under ignored `work/v5/`. Production 8k defaults and frozen A2 baselines were not
+changed; future v2 stages must load the validated separate context selection.
