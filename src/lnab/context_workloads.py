@@ -2,7 +2,7 @@
 import json
 import random
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 
 SCENE = {
     "s01": "Mira stopped beside the workshop door. Rain dripped from her blue coat, "
@@ -57,6 +57,12 @@ INSTRUCTIONS = {
               'IDs mapped to Vietnamese strings) and "needles" copied exactly from archive '
               'markers. Do not translate or reproduce the archive.',
 }
+for _kind in INSTRUCTIONS:
+    INSTRUCTIONS[_kind] += (
+        ' All maps must be JSON OBJECTS, never arrays. Include every source ID. '
+        '"needles" must be an object with exactly the keys "begin", "middle", "end"; '
+        'each value is ONLY the hyphenated code after the corresponding MARKER label, '
+        'not the full marker line. Do not copy placeholder text.')
 NEEDLES = {"begin": "copper-finch", "middle": "violet-compass", "end": "amber-lantern"}
 
 
@@ -86,11 +92,26 @@ def payload(kind, lines, *, near=False):
     return json.dumps(data, ensure_ascii=False)
 
 
+def output_schema(kind, text):
+    source = json.loads(text)["source"]
+    key = "speakers" if kind == "analysis" else "segments"
+    value = {"type": "string", "enum": ["narrator", "mira", "clockmaker", "unknown"]} \
+        if kind == "analysis" else {"type": "string", "minLength": 1}
+    return {"type": "object", "additionalProperties": False, "required": [key, "needles"],
+            "properties": {
+                key: {"type": "object", "properties": {sid: value for sid in source},
+                      "required": list(source), "additionalProperties": False},
+                "needles": {"type": "object", "properties": {
+                    name: {"type": "string"} for name in ("begin", "middle", "end")},
+                    "required": ["begin", "middle", "end"], "additionalProperties": False}}}
+
+
 def build(client, kind, context, *, near=False):
     prompt = INSTRUCTIONS[kind]
     if not near:
         text = payload(kind, archive_lines(12))
         return {"kind": kind, "near": False, "prompt": prompt, "text": text,
+                "schema": output_schema(kind, text),
                 "prompt_tokens": client.prompt_tokens(prompt, text),
                 "max_tokens": 2048 if kind != "analysis" else 1536, "reserve": 512}
     # Use actual chat-template tokenization. Never truncate source or required IDs.
@@ -109,6 +130,7 @@ def build(client, kind, context, *, near=False):
     if best is None or best[1] < context * .85:
         raise ValueError("Unable to construct a near-capacity request")
     return {"kind": kind, "near": True, "prompt": prompt, "text": best[0],
+            "schema": output_schema(kind, best[0]),
             "prompt_tokens": best[1], "max_tokens": 512, "reserve": 512}
 
 
@@ -142,6 +164,10 @@ def validate(workload, result, *, thinking=False):
     used = result["usage"].get("prompt_tokens")
     if used is None or used > workload["prompt_tokens"] + 8 or used < workload["prompt_tokens"] - 8:
         failures.append("prompt_token_measurement_mismatch")
-    if result["timings"].get("cache_n", 0) > 0:
+    if result["timings"].get("cache_n", 0) > 0 or result["usage"].get(
+            "prompt_tokens_details", {}).get("cached_tokens", 0) > 0:
         failures.append("unexpected_prompt_cache")
+    if any(not result.get(key) or result[key] <= 0 for key in (
+            "prompt_tokens_per_second", "decode_tokens_per_second")):
+        failures.append("missing_runtime_throughput")
     return failures

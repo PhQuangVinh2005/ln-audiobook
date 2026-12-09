@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
+from pathlib import Path
 import statistics
 import subprocess
 
@@ -9,11 +11,11 @@ from lnab import context_workloads as workloads
 from lnab.probe import gpu_memory
 from lnab.services.factory import ServicePool
 from lnab.services.manager import MemorySampler, gpu_lock
-from lnab.services.profiles import LLMProfile, inspect_runtime
-from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
+from lnab.services.profiles import LLMProfile, STAGE_VERSION as PROFILE_VERSION, inspect_runtime
+from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text, validate_id
 from lnab.config import resolve
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 MIN_FREE_MIB = 3072
 CONTEXTS = (8192, 16384, 32768)
 
@@ -130,8 +132,13 @@ def measure_profile(store, settings, root, profile, repeats):
     complete = store.read(f"profiles/{label}.json")
     if complete:
         return complete
-    previous_attempts = sum(name.startswith(f"attempts/{label}-") for name in store.ledger["files"])
-    attempt = previous_attempts + 1
+    previous_attempts = [int(name.rsplit("-", 1)[-1].removesuffix(".json"))
+                         for name in store.ledger["files"]
+                         if name.startswith((f"attempt-starts/{label}-", f"startup/{label}-",
+                                             f"attempts/{label}-"))]
+    attempt = max(previous_attempts, default=0) + 1
+    store.save(f"attempt-starts/{label}-{attempt}.json",
+               {"profile_key": profile.key, "started_at": datetime.now(timezone.utc).isoformat()})
     pool = ServicePool(settings, root, store.root / f"attempts/{label}-{attempt}")
     pid, error, rows, overflow, runtime = None, None, [], None, None
     try:
@@ -170,7 +177,7 @@ def measure_profile(store, settings, root, profile, repeats):
                                     start = len(memory.samples)
                                     result = client.request(task["prompt"], task["text"],
                                                             max_tokens=task["max_tokens"],
-                                                            temperature=0, seed=42)
+                                                            temperature=0, seed=42, schema=task["schema"])
                                     failures = workloads.validate(task, result, thinking=profile.thinking)
                                     row = {"kind": kind, "near": near, "repeat": repeat,
                                            "workload_hash": data_hash(task), "result": result,
@@ -198,6 +205,11 @@ def measure_profile(store, settings, root, profile, repeats):
     attempt_data = {"memory": resources, "error": error}
     store.save(f"attempts/{label}-{attempt}.json", attempt_data)
     attempts.append(attempt_data)
+    # A resumed service must retain the load/request peaks observed before interruption.
+    resource_history = [a["memory"] for a in attempts]
+    resource_history += [store.read(name)["memory"] for name in store.ledger["files"]
+                         if name.startswith(f"startup/{label}-")]
+    resource_history += [r["memory"] for r in rows]
     startup = store.read(f"startup/{label}-{attempt}.json")
     result = {"profile": profile.model_dump(), "profile_key": profile.key, "runtime_slots": runtime,
               "startup_seconds": startup["seconds"] if startup else None, "startup": startup,
@@ -205,12 +217,13 @@ def measure_profile(store, settings, root, profile, repeats):
               "error": error, "failure_count": sum(bool(r["failures"]) for r in rows) + bool(error),
               "requests": rows, "fixed": aggregate(rows), "near": aggregate(rows, near=True),
               "overflow_probe": overflow,
-              "memory": {"peak_total_mib": max(a["memory"]["peak_total_mib"] for a in attempts),
-                         "min_free_mib": min(a["memory"]["min_free_mib"] for a in attempts),
-                         "peak_service_process_mib": max((a["memory"]["peak_service_process_mib"] or 0) for a in attempts),
-                         "peak_process_rss_mib": max(a["memory"]["peak_process_rss_mib"] for a in attempts),
-                         "min_available_ram_mib": min(a["memory"]["min_available_ram_mib"] for a in attempts)},
-              "attempts": len(attempts)}
+              "memory": {"peak_total_mib": max(m["peak_total_mib"] for m in resource_history),
+                         "min_free_mib": min(m["min_free_mib"] for m in resource_history),
+                         "peak_service_process_mib": max((m["peak_service_process_mib"] or 0) for m in resource_history),
+                         "peak_process_rss_mib": max(m["peak_process_rss_mib"] for m in resource_history),
+                         "min_available_ram_mib": min(m["min_available_ram_mib"] for m in resource_history)},
+              "attempts": attempt}
+    result["cleanup_failed"] = bool(error and "GPU memory did not return" in error)
     store.save(f"profiles/{label}.json", result)
     return result
 
@@ -227,6 +240,28 @@ def recommendation(profiles):
             "thinking_for_translation": False, "thinking_for_analysis": False}
 
 
+def admit_gpu(baseline):
+    """Known desktop C+G contexts are not a second model; never terminate them."""
+    desktop = {"/usr/libexec/gnome-remote-desktop-daemon", "/usr/bin/ptyxis"}
+    allowed = []
+    for line in baseline["compute_processes"].splitlines():
+        parts = line.split(",")
+        if not parts or not parts[0].strip().isdigit():
+            raise RuntimeError("Cannot identify GPU process; refusing measurement")
+        pid = int(parts[0].strip())
+        try:
+            executable = str(Path(f"/proc/{pid}/exe").resolve(strict=True))
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError as exc:
+            raise RuntimeError(f"Cannot inspect GPU PID {pid}; retry admission") from exc
+        if executable not in desktop and not (
+                executable == "/opt/google/chrome/chrome" and
+                b"--type=gpu-process" in b" ".join(args).split()):
+            raise RuntimeError(f"Unknown compute PID {pid} uses GPU; no co-residency or termination allowed")
+        allowed.append({"pid": pid, "executable": executable})
+    return allowed
+
+
 def run_benchmark(settings, root, work, *, repeats=2, fresh=False, thinking=True):
     if not 1 <= repeats <= 5:
         raise ValueError("Use 1-5 warm repetitions")
@@ -239,7 +274,7 @@ def run_benchmark(settings, root, work, *, repeats=2, fresh=False, thinking=True
         ["nvidia-smi", "--query-gpu=uuid,name,driver_version,memory.total",
          "--format=csv,noheader,nounits"], text=True).strip()
     identity = {"stage_version": STAGE_VERSION, "workload_version": workloads.STAGE_VERSION,
-                "profile_version": 1, "model_sha256": file_hash(resolve(root, settings.llm.model)),
+                "profile_version": PROFILE_VERSION, "model_sha256": file_hash(resolve(root, settings.llm.model)),
                 "model_revision": settings.llm.revision, "quant": settings.llm.quant,
                 "runtime": runtime, "binary_sha256": file_hash(resolve(root, settings.llm.executable)),
                 "profiles": [LLMProfile(context=c, purpose="benchmark").model_dump() for c in CONTEXTS],
@@ -259,10 +294,13 @@ def run_benchmark(settings, root, work, *, repeats=2, fresh=False, thinking=True
     if complete:
         return complete | {"cached": True, "model_calls_this_run": 0}
     baseline = gpu_memory()
-    if baseline["compute_processes"].strip():
-        raise RuntimeError("An existing compute process uses the GPU; do not co-reside or terminate it")
-    profiles = [measure_profile(store, settings, root, LLMProfile(context=c, purpose="benchmark"), repeats)
-                for c in CONTEXTS]
+    desktop = admit_gpu(baseline)
+    profiles = []
+    for context in CONTEXTS:
+        measured = measure_profile(store, settings, root, LLMProfile(context=context, purpose="benchmark"), repeats)
+        profiles.append(measured)
+        if measured.get("cleanup_failed"):
+            raise RuntimeError("GPU release check failed; refusing all further service loads")
     selected = recommendation(profiles)
     analysis = None
     if thinking and selected:
@@ -271,8 +309,96 @@ def run_benchmark(settings, root, work, *, repeats=2, fresh=False, thinking=True
     # The selection is a benchmark artifact, not an automatic production-config edit.
     report = {"stage_version": STAGE_VERSION, "run_id": identifier, "identity_key": key,
               "artifacts": str(store.root), "cached": False, "baseline": baseline,
+              "preserved_desktop_processes": desktop,
               "profiles": profiles, "selected": selected, "analysis_thinking_probe": analysis,
               "quality_note": "Synthetic structural/retrieval smoke tests, not literary-quality evaluation.",
               "status": "pass" if selected else "fail"}
     store.save("report.json", report)
     return report
+
+
+def project_chapter(profile, *, source_tokens=8508, output_tokens=10095, segments=130):
+    """Modeled ch1-sized costs; no future-pass runtime or literary-quality claim."""
+    context = profile["profile"]["context"]
+    chunk_target = {8192: 1000, 16384: 2000, 32768: 2400}[context]
+    chunks = math.ceil(source_tokens / chunk_target)
+    scenes = max(math.ceil(segments / 32),
+                 math.ceil(source_tokens / (budgets(context)["P2"]["input"] - 2000)))
+    shapes = {
+        "P2": ("analysis", source_tokens + scenes * 2000, segments * 40, scenes),
+        "P4": ("draft", source_tokens + chunks * 2500, output_tokens, chunks),
+        "P5": ("refine", source_tokens + output_tokens + chunks * 2500, output_tokens, chunks),
+        "P7": ("analysis", source_tokens + output_tokens + scenes * 800, scenes * 384, scenes),
+    }
+    costs = {}
+    for name, (kind, inputs, outputs, calls) in shapes.items():
+        measured = [r["result"] for r in profile["requests"]
+                    if r["kind"] == kind and r["repeat"] > 0 and not r["failures"]]
+        prompts = [r["prompt_tokens_per_second"] for r in measured if r.get("prompt_tokens_per_second")]
+        decodes = [r["decode_tokens_per_second"] for r in measured if r.get("decode_tokens_per_second")]
+        if not prompts or not decodes:
+            raise ValueError("Missing measured throughput for projection")
+        costs[name] = {
+            "input_tokens_assumed": inputs, "output_tokens_assumed": outputs, "calls_assumed": calls,
+            "minutes_low": (inputs / max(prompts) + outputs / max(decodes) + calls) / 60,
+            "minutes_high": (inputs / min(prompts) + outputs / min(decodes) + calls * 2) / 60,
+        }
+    low = sum(c["minutes_low"] for c in costs.values())
+    high = sum(c["minutes_high"] for c in costs.values())
+    return {"source_chunk_target": chunk_target, "segments_assumed": segments,
+            "source_tokens_assumed": source_tokens, "translation_output_tokens_assumed": output_tokens,
+            "passes": costs, "model_minutes": [low, high],
+            "working_allowance_minutes": [math.ceil(low), math.ceil(high * 1.3 + 1)],
+            "excluded": ["whole-volume E1 extraction/merge", "P8 imported-edit learning",
+                         "legacy baseline inference", "ablations", "human review"],
+            "note": "Projection from measured synthetic throughput and explicit token/call assumptions, "
+                    "not timings of unimplemented V2/V3 passes."}
+
+
+def select_profile(work, run_id, context):
+    """Explicit acceptance selection; does not edit legacy config or any book state."""
+    validate_id(run_id)
+    base = work / "v5/context"
+    store = BenchStore(base / run_id)
+    report = store.read("report.json")
+    if not report:
+        raise ValueError("Benchmark report is not complete")
+    measured = next((p for p in report["profiles"] if p["profile"]["context"] == context), None)
+    if not measured or measured["status"] != "pass" or measured["memory"]["min_free_mib"] < MIN_FREE_MIB:
+        raise ValueError("Cannot select a failed or unsafe context")
+    profile = LLMProfile(**(measured["profile"] | {"purpose": "translation", "thinking": False}))
+    selection = {"stage_version": STAGE_VERSION, "run_id": run_id,
+                 "report_sha256": file_hash(store.root / "report.json"),
+                 "profile": profile.model_dump(), "profile_key": profile.key,
+                 "budgets": budgets(context), "analysis_thinking": False,
+                 "projection": project_chapter(measured)}
+    result = {"key": data_hash(selection), "selection": selection}
+    path = base / "selection.json"
+    if path.exists():
+        old = json.loads(path.read_text())
+        if old.get("key") != data_hash(old.get("selection")):
+            raise ArtifactConflict("Edited context selection")
+        if old == result:
+            return result
+        archive = base / "selections" / f"{old['key']}.json"
+        if archive.exists() and json.loads(archive.read_text()) != old:
+            raise ArtifactConflict("Edited historical context selection")
+        if not archive.exists():
+            atomic_write(archive, json_text(old))
+    atomic_write(path, json_text(result))
+    return result
+
+
+def load_selection(work):
+    result = json.loads((work / "v5/context/selection.json").read_text())
+    selection = result["selection"]
+    if result["key"] != data_hash(selection):
+        raise ArtifactConflict("Edited context selection")
+    profile = LLMProfile.model_validate(selection["profile"])
+    if profile.key != selection["profile_key"]:
+        raise ArtifactConflict("Context profile identity differs")
+    validate_id(selection["run_id"])
+    report = work / "v5/context" / selection["run_id"] / "report.json"
+    if file_hash(report) != selection["report_sha256"]:
+        raise ArtifactConflict("Selected measurement report changed")
+    return result

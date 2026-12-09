@@ -49,7 +49,8 @@ class LLMClient:
         return {k: v for k, v in result.items() if k not in ("content", "finish_reason")} | {"output": output}
 
     def request(self, prompt: str, text: str, *, image: Path | None = None,
-                temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42) -> dict:
+                temperature: float = 0.25, max_tokens: int = 4096, seed: int = 42,
+                schema: dict | None = None) -> dict:
         """Raw completion plus timings, so diagnostics retain truncated/malformed results."""
         content: str | list = text
         if image:
@@ -65,6 +66,8 @@ class LLMClient:
             "chat_template_kwargs": {"enable_thinking": self.thinking},
             "cache_prompt": False,
         }
+        if schema is not None:
+            payload["response_format"]["schema"] = schema
         start = time.perf_counter()
         response = self.client.post("/v1/chat/completions", json=payload)
         elapsed = time.perf_counter() - start

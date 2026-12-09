@@ -485,3 +485,29 @@ Pre-measurement implementation checks: **109 synthetic tests pass**, Ruff
 **0.14.2** passes, pip checks pass in lnab/lnab-llm/lnab-tts, and the staged
 97-file privacy audit (including private phrase matching) and whitespace review
 pass. Measurements and selected budgets follow in the acceptance checkpoint.
+
+## V5 runtime integration and recovery checkpoint
+
+Live admission identified the desktop's remote-display, terminal and browser as
+NVIDIA C+G contexts. Their exact executables are now verified and preserved,
+including Chromium's flattened process title; unknown compute processes still
+block the benchmark. Nothing was terminated or deleted.
+
+An initial plain-JSON trial exposed ambiguous map/marker formatting. Its private
+checkpoints/logs remain diagnostic evidence; a short harness deadline interrupted
+that trial. No failed trial measurements are pooled into the accepted comparison.
+The corrected workload explicitly specifies keyed maps and uses the runtime's
+documented JSON-schema response format. The schema constrains shape, not marker
+values or meaning. Workload/benchmark semantic versions advanced to 2.
+
+Interrupted service attempts now reserve distinct startup records and retain
+pre-interruption memory peaks; synthetic interruption tests confirm that finished
+requests are not repeated. Explicit profile selection stores measured provenance,
+validated pass budgets and modeled chapter costs without changing legacy defaults
+or any book revision. Completed unchanged real benchmark rerun was guarded:
+zero service loads and zero inference calls.
+
+Full integration validation: **114 synthetic tests pass**, Ruff 0.14.2 passes,
+and dependency checks pass in all three environments. The accepted live comparison,
+selection and sanitized measurement tables are recorded in the acceptance report
+below; private outputs remain ignored.

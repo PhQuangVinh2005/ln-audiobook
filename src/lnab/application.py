@@ -404,3 +404,14 @@ def benchmark_context(settings, root, work, *, repeats=2, fresh=False, thinking=
     work = work.expanduser().resolve()
     with library_lock(work):
         return run_benchmark(settings, root, work, repeats=repeats, fresh=fresh, thinking=thinking)
+
+
+def select_context_profile(work, run_id, context):
+    from lnab.context_benchmark import select_profile
+    with library_lock(work):
+        return select_profile(work, run_id, context)
+
+
+def selected_context_profile(work):
+    from lnab.context_benchmark import load_selection
+    return load_selection(work)

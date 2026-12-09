@@ -239,6 +239,30 @@ def test_profile_measurements_resume_without_service_load(tmp_path, monkeypatch)
     assert bench.measure_profile(store, settings(), ROOT, profile, 2) == result
     assert len(clients) == 1
     assert result["fixed"]["warm_requests"] == 6
+    # Interrupt a different profile after three durable requests. Restart must not
+    # overwrite its immutable first startup record or re-run those saved requests.
+    second_profile = LLMProfile(context=16384, purpose="benchmark")
+    original = Client.request
+    count = 0
+
+    def crash(self, *args, **kwargs):
+        nonlocal count
+        result = original(self, *args, **kwargs)
+        count += 1
+        if count == 4:
+            raise KeyboardInterrupt("synthetic interruption")
+        return result
+
+    with monkeypatch.context() as m:
+        m.setattr(Client, "request", crash)
+        with pytest.raises(KeyboardInterrupt):
+            bench.measure_profile(store, settings(), ROOT, second_profile, 2)
+    saved = {name: (store.root / name).stat().st_mtime_ns for name in store.ledger["files"]
+             if name.startswith("requests/16384-")}
+    recovered = bench.measure_profile(store, settings(), ROOT, second_profile, 2)
+    assert recovered["status"] == "pass" and recovered["attempts"] == 2
+    assert clients[-1].calls == 15
+    assert all((store.root / name).stat().st_mtime_ns == mtime for name, mtime in saved.items())
 
 
 def test_recommendation_rejects_failed_or_low_headroom():
@@ -253,3 +277,113 @@ def test_recommendation_rejects_failed_or_low_headroom():
 def test_context_cli_help_no_model_access():
     result = CliRunner().invoke(app, ["benchmark-context-window", "--help"])
     assert result.exit_code == 0 and "--fresh" in result.output
+
+
+def test_admission_preserves_verified_desktop_and_refuses_unknown(monkeypatch):
+    original = Path.resolve
+
+    def resolve(self, *args, **kwargs):
+        if str(self) == "/proc/42/exe":
+            return Path("/usr/libexec/gnome-remote-desktop-daemon")
+        if str(self) == "/proc/43/exe":
+            return Path("/usr/bin/python3")
+        if str(self) == "/proc/44/exe":
+            return Path("/opt/google/chrome/chrome")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(Path, "read_bytes", lambda self:
+                        b"/opt/google/chrome/chrome --type=gpu-process --synthetic\0")
+    assert bench.admit_gpu({"compute_processes": "42, 206"})[0]["pid"] == 42
+    assert bench.admit_gpu({"compute_processes": "44, 36"})[0]["pid"] == 44
+    with pytest.raises(RuntimeError, match="Unknown compute"):
+        bench.admit_gpu({"compute_processes": "43, 8000"})
+    assert bench.admit_gpu({"compute_processes": ""}) == []
+
+
+def test_whole_benchmark_cached_and_selection_isolated(tmp_path, monkeypatch):
+    calls = []
+    config = settings()
+    model, binary = tmp_path / "synthetic.gguf", tmp_path / "server"
+    model.write_bytes(b"synthetic weights")
+    binary.write_bytes(b"synthetic binary")
+    config.llm.model, config.llm.executable = str(model), str(binary)
+    monkeypatch.setattr(bench, "gpu_lock", lambda: nullcontext())
+    monkeypatch.setattr(bench, "inspect_runtime", lambda *a: {"version": "synthetic", "help_hash": "help"})
+    monkeypatch.setattr(bench.subprocess, "check_output", lambda *a, **k: "synthetic GPU")
+    monkeypatch.setattr(bench, "gpu_memory", lambda: {"compute_processes": "", "gpus": []})
+
+    def measure(store, settings, root, profile, repeats):
+        calls.append(profile.context)
+        client = Client()
+        rows = []
+        for kind in workloads.INSTRUCTIONS:
+            for near in (False, True):
+                task = workloads.build(client, kind, profile.context, near=near)
+                rows.append({"kind": kind, "near": near, "repeat": 1, "failures": [],
+                             "result": client.request(task["prompt"], task["text"])})
+        return {"profile": profile.model_dump(), "profile_key": profile.key, "status": "pass",
+                "memory": {"min_free_mib": 4000}, "requests": rows}
+
+    monkeypatch.setattr(bench, "measure_profile", measure)
+    work = tmp_path / "work"
+    first = bench.run_benchmark(config, ROOT, work, thinking=False)
+    assert len(calls) == 3
+    second = bench.run_benchmark(config, ROOT, work, thinking=False)
+    assert second["cached"] and second["model_calls_this_run"] == 0 and len(calls) == 3
+    selected = bench.select_profile(work, first["run_id"], 32768)
+    assert selected["selection"]["profile"]["purpose"] == "translation"
+    assert not selected["selection"]["analysis_thinking"]
+    assert selected == bench.load_selection(work)
+    assert not (work / "books").exists() and config.llm.context == 8192
+    assert selected["selection"]["projection"]["model_minutes"][0] > 0
+    selection_path = work / "v5/context/selection.json"
+    mtime = selection_path.stat().st_mtime_ns
+    assert bench.select_profile(work, first["run_id"], 32768) == selected
+    assert selection_path.stat().st_mtime_ns == mtime
+    selection_path.write_text('{"key": "edited", "selection": {}}')
+    with pytest.raises(ArtifactConflict, match="Edited context"):
+        bench.load_selection(work)
+
+
+def test_memory_report_uses_actual_free_not_subtraction(monkeypatch):
+    from lnab.services import manager
+    sample = {"gpus": [{"used_mib": 9000, "total_mib": 16311, "free_mib": 2500}],
+              "compute_processes": ""}
+    monkeypatch.setattr(manager, "gpu_memory", lambda: sample.copy())
+    sampler = manager.MemorySampler()
+    assert sampler.report()["min_free_mib"] == 2500
+    assert 16311 - 9000 > bench.MIN_FREE_MIB
+
+
+def test_schema_constrains_shape_but_not_retrieval_answers():
+    task = workloads.build(Client(), "analysis", 8192)
+    encoded = json.dumps(task["schema"])
+    assert not any(value in encoded for value in workloads.NEEDLES.values())
+    assert task["schema"]["properties"]["speakers"]["required"] == list(workloads.SCENE)
+
+    formats = []
+
+    def handle(request):
+        payload = json.loads(request.content)
+        formats.append(payload["response_format"])
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                  "message": {"content": "{}", "reasoning_content": "unexpected reasoning"}}]})
+    client = LLMClient("http://127.0.0.1:12345", "synthetic")
+    client.client.close()
+    client.client = httpx.Client(base_url="http://127.0.0.1:12345", transport=httpx.MockTransport(handle))
+    assert client.request("system", "data", schema=task["schema"])["reasoning"]
+    assert formats[-1]["schema"] == task["schema"]
+    with pytest.raises(ValueError, match="Thinking was requested off"):
+        client.chat("system", "data")
+    client.close()
+
+
+def test_validator_reports_missing_metrics_and_cached_tokens():
+    client = Client()
+    task = workloads.build(client, "analysis", 8192)
+    result = client.request(task["prompt"], task["text"])
+    result["decode_tokens_per_second"] = None
+    result["usage"]["prompt_tokens_details"] = {"cached_tokens": 5}
+    failures = workloads.validate(task, result)
+    assert "unexpected_prompt_cache" in failures and "missing_runtime_throughput" in failures
