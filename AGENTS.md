@@ -3,6 +3,8 @@
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **Translation v2 V1 only**, following completed A2.
+V1 implementation and real migration acceptance are complete; STOP after its
+acceptance/report commit. V5 requires the user's "continue".
 Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->
 V2 scenes/E1/P2 -> V3 context/draft/refine/checks/memory -> V4 learning/evaluation.
 After EACH phase run full tests, pinned Ruff 0.14.2, dependency/privacy checks,

@@ -412,3 +412,58 @@ Real dry-run aligned all
 and 33/104/78 style ranges. Real migration apply and page-sample acceptance
 follow the implementation commit. No source or Vietnamese chapter file was
 changed by the dry-run, and no model service was loaded.
+
+## V1 real acceptance and phase stop
+
+Implementation commit: **4bfe7c0**. The explicit application migration applied
+only chapters 1-3. All **592/592 segment IDs** and all plain English/Vietnamese
+segment values were preserved; chapter source schemas now carry rich ranges.
+
+| Chapter | IDs preserved | Styled segments | Style ranges |
+|---|---:|---:|---:|
+| 1 | 130/130 | 17 | 33 |
+| 2 | 272/272 | 56 | 104 |
+| 3 | 190/190 | 37 | 78 |
+
+The dry-run had no alignment conflicts. Source range **1-3** is recorded in
+STALE reasons with the dependent range (1 onward). Actual existing invalidated
+jobs are chapter **1-1**, stages **translate and summary**. No translation jobs
+were manufactured for chapters 2/3 and no later chapter was migrated.
+
+All **33 protected-file hashes** were unchanged: original PDF, original
+extraction/clean/structure, chapters 4-10 source views, chapter-1 Vietnamese
+Markdown/TXT, original A2 revision snapshot, draft chunks and summaries.
+The original chapter-1 A2 revision remains archived exactly; its current source
+head is a new, unapproved migration revision. Chapters 2/3 still have no
+Vietnamese output. Baseline generation is deferred to the later comparison work.
+
+Private evidence (not committed):
+
+- `work/books/accel-world-v01/reports/v1-acceptance.json`
+- `work/books/accel-world-v01/reports/v1-acceptance.before.json`
+- `work/books/accel-world-v01/metadata/rich-migration.json` identifies snapshot
+  `e9fef78f3b7c383a7ab5efd515b47943ed745758d10315aa0d98c6a263c79e00`.
+- Under that book's `migrations/<snapshot>/`: `plan.json`, `before/`,
+  `journal.json`, and `samples/index.json` with nine page PNGs.
+- Visual sample inspection covered physical pages 12, 30 and 66, one per chapter,
+  including partial-inline italics. Font/style evidence and Markdown are retained
+  privately; no book quotations or images are included in this report.
+- `legacy-a2/manifest.json` indexes frozen A2 code/config/effective settings.
+
+The real acceptance harness guarded both service loading and model chat:
+**zero model calls and zero service loads**. Repeated apply was cached and
+preserved all sampled file mtimes. Both resume and explicit legacy translation
+were refused for rich-source chapters. Chapter status reports no integrity
+conflicts. No approval was issued and no real-book audio was produced.
+
+Rollback was verified with synthetic fixtures, not by inventing real user edits:
+it restores source/style snapshots, retains later imported Vietnamese edits and
+history, stops on later conflicting English edits or unimported file changes,
+and resumes after publication/pointer interruptions. No generic undo was added.
+
+Final phase validation: **96 tests pass**, pinned **Ruff 0.14.2** passes;
+dependency checks pass in all three environments; staged privacy/phrase-overlap
+audit and diff/whitespace review pass. No installs, downloads, deletion, GPU
+inference, OCR, E1, UI or V5 benchmark was run.
+
+**V1 complete. STOP. Await the user's "continue" before V5.**
