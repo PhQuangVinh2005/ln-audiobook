@@ -1,0 +1,89 @@
+"""Bounded structured calls with immutable attempts/checkpoints, no hidden retries."""
+import json
+from time import perf_counter
+
+import httpx
+
+
+class OutputOverflow(ValueError):
+    pass
+
+
+def validate_schema(value, schema):
+    kind = schema["type"]
+    valid = {"object": isinstance(value, dict), "array": isinstance(value, list),
+             "string": isinstance(value, str)}[kind]
+    if not valid:
+        raise ValueError(f"Expected {kind} output")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError("Value outside declared ID/label vocabulary")
+    if kind == "object":
+        if not set(schema["required"]).issubset(value) or set(value) - set(schema["properties"]):
+            raise ValueError("Unexpected/missing output fields")
+        for key, item in value.items():
+            validate_schema(item, schema["properties"][key])
+    elif kind == "array":
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
+            raise ValueError("Output array exceeds declared bounds")
+        for item in value:
+            validate_schema(item, schema["items"])
+    elif len(value) < schema.get("minLength", 0):
+        raise ValueError("Output string is too short")
+
+
+def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23552, output_ceiling=7168):
+    old = pass_state.read(f"calls/{name}.json")
+    if old:
+        return old
+    ctx = pass_state.ctx
+    client = ctx.services.ensure("llm", profile=profile)
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    measured = client.prompt_tokens(prompt, text)
+    if measured > input_ceiling or measured + output_ceiling + 2048 > profile.context:
+        raise OutputOverflow("Input window exceeds accepted pass ceiling")
+    for attempt in range(3):
+        ctx.cancel_check()
+        checkpoint = f"attempts/{name}-{attempt}.json"
+        response = pass_state.read(checkpoint)
+        if response is None:
+            start = perf_counter()
+            ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
+            try:
+                response = client.request(prompt, text, schema=schema, max_tokens=output_ceiling,
+                                          temperature=0, seed=42 + attempt)
+            except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+                response = {"transport_error": f"{type(exc).__name__}: {exc}",
+                            "seconds": perf_counter() - start}
+            pass_state.save(checkpoint, response)
+        outcome = {"seconds": response.get("seconds", 0), "retry": attempt > 0}
+        if response.get("finish_reason") == "length":
+            pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": False, "reason": "length"})
+            raise OutputOverflow("Structured output exhausted its allowance; split source window")
+        try:
+            if response.get("transport_error"):
+                raise ValueError(response["transport_error"])
+            if response.get("finish_reason") != "stop" or response.get("reasoning"):
+                raise ValueError("Incomplete output or unexpected reasoning")
+            data = json.loads(response["content"])
+            validate_schema(data, schema)
+        except (ValueError, KeyError, TypeError) as exc:
+            pass_state.save(f"outcomes/{name}-{attempt}.json",
+                            {**outcome, "passed": False, "reason": str(exc)})
+            if attempt == 2:
+                raise ValueError(f"{name}: failed after 3 attempts ({exc})") from exc
+            continue
+        pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": True, "reason": ""})
+        result = {"data": data, "stats": {k: v for k, v in response.items() if k not in ("content", "reasoning")},
+                  "attempts": attempt + 1, "failures": attempt, "retries": attempt,
+                  "prompt_tokens": measured, "input_ceiling": input_ceiling,
+                  "output_ceiling": output_ceiling}
+        pass_state.save(f"calls/{name}.json", result)
+        return result
+    raise AssertionError("Unreachable")
+
+
+def metrics(pass_state):
+    folder = pass_state.ctx.paths.path(pass_state.path("outcomes"))
+    rows = [pass_state.read(f"outcomes/{path.name}") for path in sorted(folder.glob("*.json"))]
+    return {"calls": len(rows), "inference_seconds": sum(r["seconds"] for r in rows),
+            "failures": sum(not r["passed"] for r in rows), "retries": sum(r["retry"] for r in rows)}

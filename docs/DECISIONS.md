@@ -654,3 +654,26 @@ failures/retries, character/address proposal counts and review path; P2 chapter
 timings, unknown speaker/addressee rates, low-confidence counts and a short
 sampled-label audit. Unchanged reruns must make zero model calls; changed
 dependencies become STALE with reason/range, never automatic regeneration.
+
+## V2 implementation checkpoint
+
+P1 adds source-anchor-aligned rich auxiliary data and evidence/confidence scene
+sidecars without rewriting canonical chapter views. E1 uses chapter-bounded
+opening/overlap windows, native token ceilings, grounded claim rejection,
+conservative within-chapter visibility and a deterministic evidence-preserving
+merge (no LLM rewriting or retroactive identity union). New private YAML/JSON
+entries are proposed; append-only publication preserves existing entries/comments
+and approvals, with changed proposals separated for review. RelationshipStore
+keeps editable JSON authoritative behind a derived SQLite graph.
+
+P2 uses the same accepted 32k/off service sequentially, exact IDs/evidence,
+time-filtered provisional/approved knowledge and explicit unknown/low-confidence
+labels. Window summaries are not story memory. Chapter-scoped result sidecars
+and a 20-segment private audit never replace translations or approve chapters.
+
+Implementation checks before real-book inference: **131 synthetic tests pass**,
+Ruff **0.14.2** passes, and dependency checks pass in all three environments.
+Tests include zero-call unchanged reruns, interrupted call/publication recovery,
+output splitting, malformed-output retries, future-fact exclusion, preserved
+human edits/approvals and approved-pair precedence. No model weights, package,
+system dependency or A2 default changed. Real acceptance follows this checkpoint.

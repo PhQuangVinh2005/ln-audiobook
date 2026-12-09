@@ -1,0 +1,80 @@
+"""Per-pass semantic identities/checkpoints; STALE is never an implicit model request."""
+import json
+
+from lnab.cache import StaleWork
+from lnab.catalog import connect
+from lnab.models import StageResult
+from lnab.storage import data_hash
+
+
+class PassState:
+    def __init__(self, ctx, stage, unit, identity, *, explicit=False, affected=None):
+        self.ctx, self.stage, self.unit = ctx, stage, unit
+        self.key = identity.key
+        self.base = f"analysis/v2/{stage}/{unit}/{identity.key}"
+        self.writer = ctx.writer(stage, unit)
+        with connect(ctx.state.path) as db:
+            old = db.execute("SELECT payload FROM identities WHERE unit=? AND stage=?",
+                             (unit, stage)).fetchone()
+        changes = identity.changes(json.loads(old["payload"])) if old else []
+        if changes:
+            numbers = affected or [1, 2, 3]
+            reason = f"{stage} changed ({', '.join(changes)}); affected chapters {min(numbers)}-{max(numbers)}"
+            ctx.state.set_status(unit, stage, "STALE", reason)
+            for job in ctx.state.jobs():
+                if stage in {"v2_source", "p1_scenes"} and job["stage"] in {"e1_extract", "e1_merge"}:
+                    ctx.state.set_status(job["unit"], job["stage"], "STALE", reason)
+                if job["chapter"] in numbers and job["stage"] in {
+                        "p2_analysis", "p4_draft", "p5_refine", "p6_checks", "p7_memory"} and (
+                            job["stage"] != stage or job["unit"] != unit):
+                    ctx.state.set_status(job["unit"], job["stage"], "STALE", reason)
+            if not explicit:
+                raise StaleWork(reason)
+        try:
+            ctx.state.identity(unit, stage, identity, explicit=explicit)
+        except StaleWork as exc:
+            raise StaleWork(str(exc) + f"; range {affected or [1, 2, 3]}") from exc
+        self.cached = ctx.state.cached(unit, stage, identity.key, identity.key)
+        if self.cached:
+            return
+        ctx.state.require_explicit_repair(unit, stage, explicit=explicit)
+        ctx.state.verify_artifacts(unit)
+        ctx.state.start(unit, stage, identity.key, identity.key)
+        ctx.v2_active = (unit, stage)
+
+    def path(self, name):
+        return f"{self.base}/{name}"
+
+    def read(self, name):
+        relative = self.path(name)
+        path = self.ctx.paths.path(relative)
+        if not path.exists():
+            return None
+        self.ctx.state.verify_file(relative)
+        self.writer.outputs[relative] = self.ctx.state.artifact(relative)["hash"]
+        return json.loads(path.read_text())
+
+    def save(self, name, data):
+        self.writer.write_json(self.path(name), data)
+
+    def finish(self, result, *, counts=None, seconds=0):
+        self.save("result.json", result)
+        self.ctx.state.finish(self.unit, self.stage, StageResult(
+            outputs=dict(self.writer.outputs), counts=counts or {}, seconds=seconds))
+        self.ctx.v2_active = None
+        return result
+
+    def result(self):
+        return self.read("result.json")
+
+
+def identity(ctx, version, *, prompts, inputs, profile=None, context=None, options=None):
+    from lnab.cache import CacheIdentity
+    return CacheIdentity(stage_version=version, model=getattr(ctx, "v2_model", {}) if profile else {},
+                         prompts=prompts, settings={"profile": profile.model_dump() if profile else None,
+                                                   **(options or {})}, glossary="",
+                         context=context or {}, inputs=inputs)
+
+
+def hash_inputs(value):
+    return data_hash(value)

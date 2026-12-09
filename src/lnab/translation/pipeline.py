@@ -1,0 +1,164 @@
+"""Shared V2 application backend. P1 -> whole-volume E1 -> chapter-scoped P2 only."""
+from pathlib import Path
+from time import perf_counter
+
+from lnab.catalog import connect
+from lnab.glossary.store import KnowledgeStore
+from lnab.storage import data_hash, file_hash, validate_id
+from lnab.services.profiles import LLMProfile
+from lnab.translation import analysis, enrichment, scenes
+from lnab.translation.contracts import Address, Character, Relation
+from lnab.translation.pass_state import PassState, identity
+
+
+def accepted_model(ctx, selection, work):
+    """Fail closed on a different model/profile; no comparison/training path."""
+    import json
+    from lnab.config import resolve
+    raw = selection["selection"]
+    profile = LLMProfile.model_validate(raw["profile"])
+    if profile.context != 32768 or profile.thinking or raw["analysis_thinking"]:
+        raise ValueError("V2 requires accepted 32k text-only, thinking OFF")
+    if ctx.settings.llm.model_id != "qwen3.5-9b" or ctx.settings.llm.quant != "Q4_K_M":
+        raise ValueError("V2 model is fixed to Qwen3.5-9B Q4_K_M")
+    manifest = work / "v5/context" / raw["run_id"] / "identity.json"
+    measured = json.loads(manifest.read_text())
+    model = file_hash(resolve(ctx.root, ctx.settings.llm.model))
+    runtime = file_hash(resolve(ctx.root, ctx.settings.llm.executable))
+    if model != measured["model_sha256"] or runtime != measured["binary_sha256"]:
+        raise ValueError("Model/runtime differs from accepted V5 measurement; no automatic comparison")
+    ctx.v2_model = {"id": ctx.settings.llm.model_id, "quant": ctx.settings.llm.quant,
+                    "model_sha256": model, "runtime_sha256": runtime,
+                    "revision": ctx.settings.llm.revision, "profile_key": profile.key}
+    return profile
+
+
+def changed_range(ctx, stage, unit, hashes, requested):
+    import json
+    with connect(ctx.state.path) as db:
+        row = db.execute("SELECT payload FROM identities WHERE unit=? AND stage=?", (unit, stage)).fetchone()
+    if row:
+        old = json.loads(row["payload"]).get("inputs", {}).get("chapters", {})
+        changed = [int(n) for n in set(old) | set(hashes) if old.get(n) != hashes.get(n)]
+        if changed:
+            return [n for n in requested if n >= min(changed)] or changed
+    return requested
+
+
+def _check_source_views(ctx, numbers):
+    for number in numbers:
+        for name in (f"segments/ch{number:03d}.json", f"text/ch{number:03d}.en.md"):
+            ctx.state.verify_file(name)
+
+
+def source_and_scenes(ctx, numbers, *, explicit, verify_all=True):
+    inputs = scenes.source_inputs(ctx)
+    hashes = scenes.source_fingerprint(inputs)
+    _check_source_views(ctx, [c["chapter"] for c in inputs] if verify_all else numbers)
+    source_id = identity(ctx, scenes.SOURCE_VERSION, prompts={},
+                         inputs={"source": ctx.source_hash, "chapters": hashes},
+                         options={"text": ctx.settings.text.model_dump()})
+    source_state = PassState(ctx, "v2_source", "v2-source", source_id, explicit=explicit,
+                             affected=changed_range(ctx, "v2_source", "v2-source", hashes, numbers))
+    source = source_state.result() if source_state.cached else source_state.finish(
+        scenes.rich_index(ctx, inputs), counts={"chapters": len(inputs)})
+    scene_id = identity(ctx, scenes.STAGE_VERSION, prompts={},
+                        inputs={"chapters": hashes, "source_index": data_hash(source)})
+    scene_state = PassState(ctx, "p1_scenes", "v2-scenes", scene_id, explicit=explicit,
+                            affected=changed_range(ctx, "p1_scenes", "v2-scenes", hashes, numbers))
+    if scene_state.cached:
+        manifest = scene_state.result()
+    else:
+        all_scenes = scenes.split_scenes(source["segments"])
+        selected = [n for n in (1, 2, 3) if str(n) in hashes]
+        manifest = {"scenes": all_scenes, "selected_chapters": selected, "processing_windows_are_scenes": False}
+        for number in selected:
+            scene_state.save(f"chapters/ch{number:03d}.json",
+                             {"scenes": [s for s in all_scenes if s["chapter"] == number]})
+        scene_state.finish(manifest, counts={"scenes": len(all_scenes)})
+    membership = {sid: scene["id"] for scene in manifest["scenes"] for sid in scene["segments"]}
+    source = {**source, "segments": [{**row, "scene_id": membership[row["id"]]} for row in source["segments"]]}
+    return source, manifest["scenes"], hashes
+
+
+def run(ctx, numbers, selection, work, *, action="run", explicit=False):
+    if not numbers or any(n not in (1, 2, 3) for n in numbers):
+        raise ValueError("V2 P1/P2 scope is limited to chapters 1-3")
+    if not ctx.series_id or not ctx.volume:
+        raise ValueError("V2 requires imported series ID and volume")
+    validate_id(ctx.series_id)
+    if action not in {"run", "scenes", "enrich", "analyze"}:
+        raise ValueError("V2 action must be run, scenes, enrich or analyze")
+    from lnab.migration import require_ready
+    require_ready(ctx)
+    source, all_scenes, hashes = source_and_scenes(ctx, numbers, explicit=explicit,
+                                                 verify_all=action != "analyze")
+    result = {"book_id": ctx.paths.root.name, "source_segments": len(source["segments"]),
+              "scenes": {str(n): sum(s["chapter"] == n for s in all_scenes) for n in numbers},
+              "auxiliary_scenes": len(all_scenes), "warnings": source["warnings"]}
+    if action == "scenes":
+        return result
+    profile = accepted_model(ctx, selection, work)
+    root = Path(ctx.root)
+    style = (root / "config/style.yaml").read_text()
+    rubric = (root / "config/prompts/address_rubric.md").read_text()
+    extract_prompt = (root / "config/prompts/enrich.md").read_text() + "\n" + style + "\n" + rubric
+    prompts = {name: file_hash(root / path) for name, path in {
+        "extract": "config/prompts/enrich.md", "rubric": "config/prompts/address_rubric.md",
+        "style": "config/style.yaml"}.items()}
+    extract_id = identity(ctx, enrichment.STAGE_VERSION, prompts=prompts, profile=profile,
+                          inputs={"chapters": hashes, "source": data_hash(source)},
+                          options={"max_window_segments": enrichment.MAX_WINDOW_SEGMENTS,
+                                   "overlap": enrichment.OVERLAP, "bootstrap": enrichment.BOOTSTRAP})
+    extract_state = PassState(ctx, "e1_extract", "v2-e1", extract_id, explicit=explicit,
+                              affected=changed_range(ctx, "e1_extract", "v2-e1", hashes, numbers))
+    if action == "analyze" and not extract_state.cached:
+        raise ValueError("E1 must be completed before P2; run enrich first")
+    extracted = enrichment.run(extract_state, source, profile, extract_prompt,
+                               series=ctx.series_id, book=ctx.paths.root.name, volume=ctx.volume)
+    merge_id = identity(ctx, enrichment.MERGE_VERSION, prompts={}, inputs={"extraction": extract_state.key})
+    merge_state = PassState(ctx, "e1_merge", "v2-merge", merge_id, explicit=explicit, affected=numbers)
+    if merge_state.cached:
+        merged = merge_state.result()
+    else:
+        start = perf_counter()
+        candidates = enrichment.merge(extracted["windows"])
+        for kind, model in (("characters", Character), ("address", Address), ("relations", Relation)):
+            candidates[kind] = [model.model_validate(item).model_dump() for item in candidates[kind]]
+        merged = merge_state.finish({"candidates": candidates, "merge_seconds": perf_counter() - start})
+    series = work / "series" / ctx.series_id
+    store = KnowledgeStore(series)
+    published = store.publish(merged["candidates"], run_key=merge_state.key)
+    index = {row["id"]: row for row in source["segments"]}
+    review = store.review(index, book=ctx.paths.root.name, volume=ctx.volume)
+    result["e1"] = {key: value for key, value in extracted.items() if key not in {"windows", "candidates"}}
+    result["e1"].update({"merge_seconds": merged["merge_seconds"], "cached": bool(extract_state.cached),
+                         **review})
+    if action == "enrich":
+        return result
+    p2_prompt = (root / "config/prompts/scene_analysis.md").read_text() + "\n" + style + "\n" + rubric
+    results = {}
+    for number in numbers:
+        _check_source_views(ctx, [number])
+        selected_scenes = [scene for scene in all_scenes if scene["chapter"] == number]
+        windows = analysis.plan_windows(selected_scenes)
+        contexts = [analysis.context_for(store, index, w["scene_ids"], w["targets"],
+                                         book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
+        p2_id = identity(ctx, analysis.STAGE_VERSION, prompts={**prompts, "analysis": file_hash(
+            root / "config/prompts/scene_analysis.md")}, profile=profile,
+            inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
+            context={"knowledge": data_hash(contexts)}, options={"window_segments": analysis.WINDOW_SEGMENTS})
+        p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
+        analyzed = analysis.run(p2, selected_scenes, source, store, profile, p2_prompt,
+                                book=ctx.paths.root.name, volume=ctx.volume)
+        results[number] = analyzed
+    audit, count = analysis.audit(results, source, {c["id"]: c["label"] for c in published["characters"]})
+    audit_key = data_hash({n: data_hash(data) for n, data in results.items()})
+    audit_writer = ctx.writer("p2_audit", "v2-audit")
+    relative = f"analysis/v2/audits/{audit_key}/segments.md"
+    audit_writer.write(relative, audit)
+    result["p2"] = {str(n): {key: value for key, value in data.items() if key not in {"segments", "windows"}}
+                     for n, data in results.items()}
+    result["p2_audit"] = str(ctx.paths.path(relative))
+    result["p2_audit_samples"] = count
+    return result

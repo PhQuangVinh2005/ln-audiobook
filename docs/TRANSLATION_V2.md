@@ -192,9 +192,10 @@ For each translation chunk, assemble in priority order and drop lower items to f
 - When the user imports an edited chapter, diff model output against the user's
   final text per segment and store pairs in
   `work/series/<id>/style/examples.jsonl` (private, never committed).
-- An LLM pass proposes generalized style rules from repeated edits. Rules go
-  into `style_rules.yaml` as `proposed` until the user approves them.
-- Edit learning is in-context example retrieval only. Fine-tuning, DPO/CPO,
+- Edit learning is approval-gated in-context example retrieval only. Existing
+  editable style policy remains human-controlled; no training or preference
+  optimization is performed.
+- Fine-tuning, DPO/CPO,
   training tracks and model comparisons are dropped.
 - Record every imported pair. Retrieve only pairs from currently approved parent
   chapters; chapter approval is the only review gate. Reevaluate eligibility when

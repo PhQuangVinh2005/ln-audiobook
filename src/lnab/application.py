@@ -415,3 +415,29 @@ def select_context_profile(work, run_id, context):
 def selected_context_profile(work):
     from lnab.context_benchmark import load_selection
     return load_selection(work)
+
+
+def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
+                 chapters="1-3", action="run", explicit=False, services=None, cancel_check=None):
+    """V2 only: English P1/E1/P2. No translation, approval or audio."""
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from lnab.cache import StaleWork
+    from lnab.services.factory import ServicePool
+    from lnab.translation.pipeline import run
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        ctx.cancel_check = cancel_check or (lambda: None)
+        ctx.v2_calls, ctx.v2_active = 0, None
+        selection = selected_context_profile(work) if action != "scenes" else None
+        logs = work / "v2-services" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        try:
+            with nullcontext(services) if services is not None else ServicePool(settings, root, logs) as pool:
+                ctx.services = pool
+                result = run(ctx, chapter_numbers(chapters), selection, work, action=action, explicit=explicit)
+                return {**result, "model_calls_this_run": ctx.v2_calls, "service_logs": str(logs)}
+        except BaseException as exc:
+            if ctx.v2_active and not isinstance(exc, StaleWork):
+                ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
+            raise

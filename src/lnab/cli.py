@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from lnab.application import (benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
+from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
                               list_jobs, migrate_book, process_book, review_book, submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
@@ -135,6 +135,26 @@ def benchmark_context_window(
         raise
     except Exception as exc:
         typer.echo(f"context benchmark failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def analyze(
+    book: str,
+    chapters: Annotated[str, typer.Option(help="P2 chapters, V2 limited to 1-3")] = "1-3",
+    action: Annotated[str, typer.Option(help="run, scenes, enrich, analyze")] = "run",
+    regenerate: Annotated[bool, typer.Option(help="Explicitly regenerate STALE v2 analysis only")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """P1 -> whole-volume English E1 -> chapter P2; never translate, approve or generate audio."""
+    try:
+        settings, root = load_config(config)
+        result = analyze_book(book, settings, root, work or resolve(root, settings.paths.work),
+                              chapters=chapters, action=action, explicit=regenerate)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"analysis failed: {exc}")
         raise typer.Exit(1)
 
 
