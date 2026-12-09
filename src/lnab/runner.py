@@ -127,8 +127,6 @@ def run_text_pipeline(ctx: StageContext) -> dict[str, StageResult]:
     from lnab.stages import s1_ingest, s3_clean, s4_structure
 
     unit = WorkUnit(ctx.paths.root.name)
-    common_code = {name: file_hash(Path(__file__).with_name(name))
-                   for name in ("runner.py", "models.py", "config.py")}
     results = {}
     for stage, module, options in (
         ("s1_ingest", s1_ingest, {"min_text_chars": ctx.settings.text.min_text_chars,
@@ -137,13 +135,10 @@ def run_text_pipeline(ctx: StageContext) -> dict[str, StageResult]:
         ("s3_clean", s3_clean, {}),
         ("s4_structure", s4_structure, ctx.settings.text.model_dump()),
     ):
-        # Include helper modules too: S3/S4 share heading/reflow policy with S1.
-        code = {m.__name__: file_hash(Path(m.__file__))
-                for m in (s1_ingest, s3_clean, s4_structure)}
         inputs = {"source": ctx.source_hash,
                   "dependencies": {key: {path: digest for path, digest in value.outputs.items()
                                          if not path.startswith("reports/")}
                                    for key, value in results.items()}}
         results[stage] = run_stage(ctx, unit, stage, module.run, inputs,
-                                   {"options": options, "code": code, "shared": common_code})
+                                   {"options": options, "stage_version": module.STAGE_VERSION})
     return results

@@ -122,7 +122,7 @@ def test_complete_import_and_noop(tmp_path, settings, kind):
     assert "Mira" in markdown
     if kind in ("epub", "ncx"):
         assert "123" in markdown
-        assert "silver key" in markdown
+        assert "*silver* key" in markdown
     assert "Thank you" in paths.path(f"text/ch{len(expected):03d}.en.md").read_text()
     snapshot = {p: p.stat().st_mtime_ns for p in paths.path("text").glob("*.md")}
     second = import_book(source, settings, work, book_id="garden")

@@ -10,7 +10,9 @@ from zipfile import ZipFile
 import pymupdf
 
 from lnab.config import TextPipeline
-from lnab.models import BookManifest, PageRecord, SourceAnchor, StageResult, TextBlock, TocEntry
+from lnab.models import (BookManifest, PageRecord, SourceAnchor, StageResult,
+                         StyleRange, TextBlock, TocEntry)
+from lnab.richtext import normalize, shift_styles, slice_styles
 
 if TYPE_CHECKING:
     from lnab.runner import StageContext, WorkUnit
@@ -20,6 +22,7 @@ FRONT = re.compile(
     r"copyright(?: page)?|contents|table of contents|dedication|"
     r"also by\b.*|publisher\b.*|newsletter\b.*|about the author)\s*$")
 READING = re.compile(r"(?i)^(?:chapter\b|prologue\b|epilogue\b|afterword\b|commentary\b|interlude\b)")
+STAGE_VERSION = 2
 
 
 def is_front(title: str) -> bool:
@@ -48,13 +51,38 @@ def _pdf(source: Path, book_id: str, digest: str, options: TextPipeline) -> Book
             entries = [entry for entry in toc if entry.page_id == page_id]
             if entries:
                 current_role = "front_matter" if is_front(entries[-1].title) else "body"
-            blocks = [
-                TextBlock(text=block[4].strip(),
-                          anchor=SourceAnchor(page_id=page_id, block=block[5]),
-                          bbox=tuple(block[:4]))
-                for block in page.get_text("blocks", sort=True)
-                if block[6] == 0 and block[4].strip()
-            ]
+            blocks = []
+            # Disable embedded image bytes; immutable PDF remains the image source.
+            data = page.get_text("dict", sort=True,
+                                 flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+            for block in data["blocks"]:
+                if block["type"] != 0:
+                    continue
+                anchor = SourceAnchor(page_id=page_id, block=block["number"])
+                raw, styles = "", []
+                for line in block["lines"]:
+                    for span in line["spans"]:
+                        start = len(raw)
+                        raw += span["text"]
+                        font, flags = span["font"], span["flags"]
+                        kinds = []
+                        if flags & pymupdf.TEXT_FONT_ITALIC or re.search(
+                                r"italic|oblique", font, re.I):
+                            kinds.append("italic")
+                        if flags & pymupdf.TEXT_FONT_BOLD or re.search(
+                                r"bold|black|demi", font, re.I):
+                            kinds.append("bold")
+                        if span["text"]:
+                            styles.extend(StyleRange(
+                                start=start, end=len(raw), style=kind, anchor=anchor,
+                                evidence="pdf_font_flags_and_name", font=font, font_flags=flags)
+                                for kind in kinds)
+                    raw += "\n"
+                text = raw.strip()
+                if text:
+                    start = len(raw) - len(raw.lstrip())
+                    blocks.append(TextBlock(text=text, anchor=anchor, bbox=tuple(block["bbox"]),
+                                            styles=slice_styles(styles, start, start + len(text))))
             text = "\n".join(block.text for block in blocks)
             has_image = bool(page.get_images())
             alpha = sum(char.isalpha() for char in text)
@@ -178,18 +206,28 @@ def _epub(source: Path, book_id: str, digest: str) -> BookManifest:
 
             def text_content(element):
                 if _local(element.tag) in ignored:
-                    return ""
-                content = element.text or ""
+                    return "", []
+                content, styles = element.text or "", []
                 for child in element:
-                    content += "\n" if _local(child.tag) == "br" else text_content(child)
+                    child_text, child_styles = ("\n", []) if _local(child.tag) == "br" \
+                        else text_content(child)
+                    styles.extend(shift_styles(child_styles, len(content)))
+                    content += child_text
                     content += child.tail or ""
-                return content
+                tag = _local(element.tag)
+                if content and tag in {"i", "em", "b", "strong"}:
+                    styles.append(StyleRange(
+                        start=0, end=len(content), style="italic" if tag in {"i", "em"} else "bold",
+                        anchor=SourceAnchor(page_id=page_id, href=href), evidence=f"epub_tag:{tag}"))
+                return content, styles
 
-            def add(text, fragment, kind="paragraph"):
-                text = " ".join(text.split())
+            def add(text, fragment, kind="paragraph", styles=None):
+                text, styles = normalize(text, styles or [])
                 if text:
-                    blocks.append(TextBlock(text=text, kind=kind, anchor=SourceAnchor(
-                        page_id=page_id, block=len(blocks), href=href, fragment=fragment)))
+                    anchor = SourceAnchor(page_id=page_id, block=len(blocks),
+                                          href=href, fragment=fragment)
+                    styles = [s.model_copy(update={"anchor": anchor}) for s in styles]
+                    blocks.append(TextBlock(text=text, kind=kind, anchor=anchor, styles=styles))
 
             def collect(element, inherited_id=None):
                 tag = _local(element.tag)
@@ -201,19 +239,25 @@ def _epub(source: Path, book_id: str, digest: str) -> BookManifest:
                     return
                 if not any(_local(child.tag) in block_tags for child in element.iter()
                            if child is not element):
-                    add(text_content(element), fragment,
-                        "heading" if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} else "paragraph")
+                    text, styles = text_content(element)
+                    add(text, fragment,
+                        "heading" if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} else "paragraph",
+                        styles)
                     return
                 pending = element.text or ""
+                pending_styles = []
                 for child in element:
                     if _local(child.tag) in block_tags:
-                        add(pending, fragment)
+                        add(pending, fragment, styles=pending_styles)
                         pending = ""
+                        pending_styles = []
                         collect(child, fragment)
                     else:
-                        pending += text_content(child)
+                        child_text, child_styles = text_content(child)
+                        pending_styles.extend(shift_styles(child_styles, len(pending)))
+                        pending += child_text
                     pending += child.tail or ""
-                add(pending, fragment)
+                add(pending, fragment, styles=pending_styles)
 
             collect(body)
             types = {word for key, value in body.attrib.items()

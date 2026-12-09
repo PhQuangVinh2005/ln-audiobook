@@ -92,7 +92,7 @@ def import_book(source: Path, settings: Settings, work: Path, *,
             return {"book_id": book_id, "root": str(paths.root), "stages": {
                 j["stage"]: json.loads(j["result_json"]) | {"cached": True}
                 for j in state.jobs() if j["unit"] == "book" and j["result_json"]},
-                "note": "Reviewed chapter structure frozen; use another ID for structural re-import"}
+                "note": "Reviewed chapter structure frozen; use explicit migrate for rich-source changes"}
         results = run_text_pipeline(ctx)
         manifest = BookManifest.model_validate_json(paths.path("book.json").read_text())
         catalog.register(book_id, manifest.title, digest, manifest.source_type, series_id, volume)
@@ -145,7 +145,8 @@ def get_status(work: Path, book_id: str, *, settings=None, root=None) -> dict:
             chapters.append({"chapter": chapter.chapter, "title": chapter.title_en,
                              "segments": len(chapter.segments), "flags": chapter.flags,
                              "markdown": f"text/ch{chapter.chapter:03d}.en.md",
-                             "vietnamese": f"text/ch{chapter.chapter:03d}.vi.md" if head else None,
+                             "vietnamese": f"text/ch{chapter.chapter:03d}.vi.md"
+                             if paths.path(f"text/ch{chapter.chapter:03d}.vi.md").is_file() else None,
                              "revision": head["revision"] if head else None,
                              "approved": bool(head and head["revision"] == head["approved"])})
         warnings = structure.flags
@@ -202,6 +203,8 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
+        from lnab.migration import require_ready
+        require_ready(ctx)
         missing = [n for n in numbers if not ctx.paths.path(f"segments/ch{n:03d}.json").is_file()]
         if missing:
             raise ValueError(f"Unknown chapters: {missing}")
@@ -213,6 +216,9 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
                 raise ValueError("Unknown processing action")
             for index, number in enumerate(numbers):
                 ctx.cancel_check()
+                if action in ("translate", "run", "resume"):
+                    from lnab.migration import require_legacy_source
+                    require_legacy_source(ctx, number)
                 refresh_translation_identity(ctx, number)
                 results[number] = {}
                 if action in ("translate", "run", "resume"):
@@ -259,6 +265,8 @@ def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work
         raise ValueError("Review operation must be show, import or approve")
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
+        from lnab.migration import require_ready
+        require_ready(ctx)
         if operation != "import":
             from lnab.stages.s6_translate import refresh_translation_identity
             refresh_translation_identity(ctx, chapter)
@@ -274,6 +282,8 @@ def submit_job(book_id: str, settings: Settings, root: Path, work: Path, *,
     if action not in ("run", "resume", "translate", "tts", "export"):
         raise ValueError("Unsupported queued action")
     ctx = book_context(book_id, settings, root, work)
+    from lnab.migration import require_ready
+    require_ready(ctx)
     inputs, sources, targets = {}, {}, {}
     for number in chapter_numbers(chapters):
         chapter = load_chapter(ctx, number)
@@ -283,7 +293,7 @@ def submit_job(book_id: str, settings: Settings, root: Path, work: Path, *,
             "revision": ctx.state.head(number),
             "previous_summary": file_hash(previous) if previous.is_file() else None}
         from lnab.storage import data_hash
-        sources[str(number)] = data_hash(inputs[number]["source"])
+        sources[str(number)] = data_hash(source_fingerprint(chapter))
         if action in ("tts", "export"):
             from lnab.revisions import require_approval
             targets[str(number)] = require_approval(ctx, number)
@@ -320,7 +330,7 @@ def validate_queued_inputs(book_id, settings, root, work, request):
     for number, expected in request.get("source_inputs", {}).items():
         chapter = ChapterRecord.model_validate_json(
             ctx.paths.path(f"segments/ch{int(number):03d}.json").read_text())
-        actual = data_hash([{"id": s.id, "text": s.text_en} for s in chapter.segments])
+        actual = data_hash(source_fingerprint(chapter))
         if actual != expected:
             raise StaleWork(f"Queued chapter {number} English source changed; submit a new request")
     for number, expected in request.get("target_revisions", {}).items():
@@ -351,3 +361,32 @@ def work_jobs(work: Path, *, once=False, drain=False) -> dict:
 def diagnose(settings, root, *, probe_only=False):
     from lnab.doctor import run_doctor
     return run_doctor(settings, root, probe_only=probe_only)
+
+
+def source_fingerprint(chapter):
+    return {"schema_version": chapter.schema_version, "segments": [
+        {"id": s.id, "text": s.text_en, "styles": [r.model_dump() for r in s.styles]}
+        for s in chapter.segments]}
+
+
+def migrate_book(book_id: str, settings: Settings, root: Path, work: Path, *,
+                 chapters="1-3", operation="dry-run", migration_id=None) -> dict:
+    """Explicit local migration operations. Never load inference services."""
+    from lnab import migration
+    if operation not in {"dry-run", "apply", "rollback", "show"}:
+        raise ValueError("Migration operation must be dry-run, apply, rollback or show")
+    numbers = chapter_numbers(chapters)
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        if operation == "dry-run":
+            result = migration.prepare(ctx, numbers)
+        else:
+            if not migration_id:
+                raise ValueError("--migration-id is required")
+            plan = migration._read(ctx, migration_id)
+            if numbers != plan["chapters"]:
+                raise ArtifactConflict("Requested chapters differ from the migration snapshot")
+            result = {"apply": migration.apply, "rollback": migration.rollback,
+                      "show": migration.summary}[operation](ctx, migration_id)
+        return {"book_id": book_id, **result}

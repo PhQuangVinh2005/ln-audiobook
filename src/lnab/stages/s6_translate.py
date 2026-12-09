@@ -124,7 +124,8 @@ def refresh_translation_identity(ctx, number):
         ctx.state.identity(unit, "translate", identity)
     except StaleWork:
         for stage in ("summary", "speech", "tts", "export"):
-            if ctx.state.job(unit, stage):
+            existing = ctx.state.job(unit, stage)
+            if existing and existing["status"] != "STALE":
                 ctx.state.set_status(unit, stage, "STALE", "Translation inference inputs changed")
 
 

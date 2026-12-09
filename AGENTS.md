@@ -2,12 +2,16 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **A2 only**, following reviewed/approved M0 and A1.
-A2: chapter translation/basic config glossary, revision-aware review/approval,
-speech prep, cached narrator TTS, Vietnamese Markdown/TXT and chapter MP3,
-durable queue/worker/cancel and shared application APIs. Stop and report after A2.
-Commit checkpoints: (a) cache/revision/unit fixes, (b) real chapter translation,
-(c) review/approve, (d) TTS/export, (e) queue/worker. Do not start B/C/D.
+Current authorization: **Translation v2 V1 only**, following completed A2.
+Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->
+V2 scenes/E1/P2 -> V3 context/draft/refine/checks/memory -> V4 learning/evaluation.
+After EACH phase run full tests, pinned Ruff 0.14.2, dependency/privacy checks,
+commit implementation then acceptance/report, append docs/DECISIONS.md, and STOP.
+Do not start the next phase until the user says "continue".
+Migration/translation scope: current volume chapters 1-3 only. E1 later reads
+the whole extracted English volume, without translation/OCR. No real-book audio.
+V2 replaces remaining Phase C; Phase B OCR is postponed. No UI, multi-voice,
+fine-tuning, Q6_K, ModernBookNLP or co-residency experiments.
 Implementation is complete through A2. Real chapter 1 is deliberately unapproved
 by user choice; its edit/import/audio/listening acceptance remains pending.
 Never approve that real chapter or generate its audio without the user's review.
@@ -36,7 +40,7 @@ Never approve that real chapter or generate its audio without the user's review.
 9. Personal use only; clone only owned/consented voices. No impersonation features.
 10. Only one heavy GPU service at a time; preserve existing desktop processes.
     Doctor, CLI and worker share one machine/GPU lock independent of work paths.
-    Use existing Q4_K_M. Q6_K downloads/co-residency tests wait until after C.
+    Use existing Q4_K_M. Q6_K and co-residency remain out of scope.
 
 User priorities: readable Vietnamese first, audio second; preserve names and
 English skills/titles; preserve viewpoint and follow each novel's tone. Preserve

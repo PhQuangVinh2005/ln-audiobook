@@ -365,3 +365,50 @@ null and no real MP3 existed. The original PDF hash still matched. The real
 summary requests totaled **14.005 s**, in addition to 148.052 s translation
 requests; neither figure includes service startup, token-budget HTTP calls or
 time spent interrupted. Private audit evidence is in the book's reports folder.
+
+# Translation v2 authorization — 2026-12-09
+
+The user approved V1 -> V5 -> V2 -> V3 -> V4. This supersedes the old A2-only
+authorization and remaining Phase C scope. Phase B OCR is postponed. Implement
+one phase, run full tests, pinned Ruff 0.14.2, dependency checks and privacy audit,
+commit implementation then acceptance/report, and STOP until "continue".
+
+Migration and v2 translation cover the selected volume's chapters 1-3 only.
+Whole-volume E1 enrichment later reads extracted English only, using bounded
+processing, evidence/temporal visibility and proposed knowledge. Proposed entries
+are explicitly PROVISIONAL prompt context; P6 enforces only approved entries.
+Address overrides are proposals only; repeated names are a soft style preference.
+
+No gold files, dev/held-out splits or numerical promotion gate. The user decides
+components by reading, imported-edit distance, violation counts/coverage, blind
+files with separate key and per-pass timings. All edit pairs are recorded later,
+but only currently approved parent chapters make them retrieval-eligible.
+Before V4 ablations give time estimates; default to chapter 1, with separate
+permission needed for chapters 2/3. No OCR, UI, multi-voice, fine-tuning, Q6_K,
+ModernBookNLP, co-residency, automatic approval or real-book audio.
+
+## V1 implementation checkpoint
+
+Rich source ranges retain plain-text offsets, source anchors and PDF font/tag
+evidence through reflow and segmentation. English reading views render emphasis;
+original extraction/structure remain untouched during scoped migration.
+Explicit dry-run/apply and a narrow source-snapshot rollback preserve IDs,
+Vietnamese edits and history. Conflicting later English edits stop rollback
+without any overwrite. Recovery journals block ordinary processing mid-migration;
+applied rich sources cannot accidentally use the legacy draft dispatcher.
+
+The original design/review notes were preserved privately before replacing the
+public real-book diagnostic examples with synthetic ones. Accepted A2 code/config
+and effective settings are frozen privately for later isolated baselines;
+no chapters 2/3 baseline inference was run in V1.
+
+Implementation validation: **96 synthetic tests passed**, pinned Ruff **0.14.2**
+passed, and pip dependency checks passed in lnab, lnab-llm and lnab-tts.
+The staged privacy audit passed for all 92 public files, including private
+12-word phrase-overlap checks; staged diff/whitespace review passed. No work/,
+book-derived text, voice, audio, model or private knowledge files are staged.
+Real dry-run aligned all
+592 IDs (130/272/190) without conflicts, recovering 17/56/37 styled segments
+and 33/104/78 style ranges. Real migration apply and page-sample acceptance
+follow the implementation commit. No source or Vietnamese chapter file was
+changed by the dry-run, and no model service was loaded.

@@ -5,13 +5,16 @@ from typing import TYPE_CHECKING
 
 from lnab.config import TextPipeline
 from lnab.models import (BookManifest, ChapterRecord, CleanDocument, Segment,
-                         StageResult, StructureResult)
+                          StageResult, StructureResult)
+from lnab.richtext import render, slice_styles
 from lnab.stages.s1_ingest import READING, is_front
 from lnab.stages.s3_clean import reflow
 from lnab.storage import ArtifactConflict
 
 if TYPE_CHECKING:
     from lnab.runner import StageContext, WorkUnit
+
+STAGE_VERSION = 2
 
 
 def split_text(text: str, limit: int) -> list[str]:
@@ -106,7 +109,10 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
         for paragraph in paragraphs:
             if paragraph.kind == "illustration":
                 continue
+            cursor = 0
             for text in split_text(paragraph.text, options.max_segment_chars):
+                start = paragraph.text.index(text, cursor)
+                cursor = start + len(text)
                 matches = [s for s in available[text] if s.id not in used]
                 prior = next((s for s in matches if s.anchors == paragraph.anchors),
                              matches[0] if matches else None)
@@ -129,9 +135,10 @@ def structure(document: CleanDocument, manifest: BookManifest, options: TextPipe
                 elif text.startswith(('"', "“", "‘", "'")):
                     kind = "dialogue"
                 segments.append(Segment(id=segment_id, text_en=text, kind=kind,
-                                        anchors=paragraph.anchors, parent_ids=parents))
+                                        anchors=paragraph.anchors, parent_ids=parents,
+                                        styles=slice_styles(paragraph.styles, start, cursor)))
         flags = [] if segments else ["no_reading_text"]
-        result.chapters.append(ChapterRecord(chapter=number, title_en=title,
+        result.chapters.append(ChapterRecord(schema_version=2, chapter=number, title_en=title,
                                              segments=segments, flags=flags))
     if not result.chapters:
         result.flags.append("no_chapters_found")
@@ -142,7 +149,7 @@ def english_markdown(chapter: ChapterRecord) -> str:
     title = chapter.title_en.replace("\n", " ")
     chunks = [f"# {title}"]
     for segment in chapter.segments:
-        text = segment.text_en
+        text = render(segment.text_en, segment.styles)
         if segment.kind == "heading":
             text = "## " + text
         chunks.append(f"<!-- {segment.id} -->\n\n{text}")

@@ -8,7 +8,7 @@ from rich.table import Table
 import typer
 
 from lnab.application import (cancel_job, diagnose, get_status, import_book, list_books,
-                              list_jobs, process_book, review_book, submit_job, work_jobs)
+                              list_jobs, migrate_book, process_book, review_book, submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
 app = typer.Typer(no_args_is_help=True, help="Local reading-first translation and approved audiobook pipeline.")
@@ -87,6 +87,30 @@ def ingest(
         console.print(f"Private artifacts: {result['root']}")
     except Exception as exc:
         console.print(f"ingest failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def migrate(
+    book: str,
+    operation: Annotated[str, typer.Option(help="dry-run, apply, rollback or show")] = "dry-run",
+    chapters: Annotated[str, typer.Option(help="V1 scope: chapters 1-3 only")] = "1-3",
+    migration_id: Annotated[str | None, typer.Option(help="Exact dry-run ID for apply/rollback")] = None,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Inspect/apply rich-source migration, or restore its scoped source snapshot; no inference."""
+    try:
+        settings, root = load_config(config)
+        result = migrate_book(book, settings, root, work or resolve(root, settings.paths.work),
+                              chapters=chapters, operation=operation, migration_id=migration_id)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        if result["status"] == "conflict":
+            raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        typer.echo(f"migrate failed: {exc}")
         raise typer.Exit(1)
 
 

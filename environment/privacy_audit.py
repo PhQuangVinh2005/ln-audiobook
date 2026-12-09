@@ -1,0 +1,79 @@
+"""Read-only public-tree audit. Emits paths/reasons, never matched private text.
+
+Exact phrase matching supplements, but does not replace, human diff review.
+Run from the repository root; --staged checks exact index bytes.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+def windows(text, size=12):
+    words = re.findall(r"\w+", text.casefold())
+    return {hashlib.sha256(" ".join(words[i:i + size]).encode()).digest()
+            for i in range(len(words) - size + 1)}
+
+
+def private_phrases(book):
+    phrases = set()
+    if book is None:
+        return phrases
+    for path in (book / "segments").glob("ch*.json"):
+        for segment in json.loads(path.read_text())["segments"]:
+            for key in ("text_en", "text_vi"):
+                phrases.update(windows(segment.get(key, "")))
+    return phrases
+
+
+def inspect(name, payload, phrases):
+    path = Path(name)
+    private_dirs = {"work", "voices", "models", "runtime", ".cache", "__pycache__"}
+    forbidden_suffixes = {".pdf", ".epub", ".wav", ".mp3", ".gguf", ".safetensors",
+                          ".sqlite", ".db", ".pyc", ".png", ".jpg"}
+    if private_dirs.intersection(path.parts) or path.suffix.lower() in forbidden_suffixes:
+        return "private path or binary asset"
+    if len(payload) > 1024**2:
+        return "unexpected file over 1 MiB"
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return "unexpected non-UTF8 payload"
+    if phrases.intersection(windows(text)):
+        return "private book phrase overlap (12 normalized words)"
+    return None
+
+
+def audit(root, *, staged=False, book=None):
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached"], cwd=root).decode().split("\0")
+    phrases = private_phrases(book)
+    failures = []
+    for name in filter(None, files):
+        if staged:
+            payload = subprocess.check_output(["git", "show", f":{name}"], cwd=root)
+        elif (root / name).is_file():
+            payload = (root / name).read_bytes()
+        else:
+            continue
+        reason = inspect(name, payload, phrases)
+        if reason:
+            failures.append({"path": name, "reason": reason})
+    return {"status": "fail" if failures else "pass",
+            "scope": "index" if staged else "tracked working tree",
+            "files_checked": len(list(filter(None, files))),
+            "private_phrase_check": book is not None, "failures": failures}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--staged", action="store_true")
+    parser.add_argument("--book", type=Path, help="Private book directory for phrase checks")
+    args = parser.parse_args()
+    if args.book is not None and not (args.book / "segments").is_dir():
+        parser.error("--book must contain an existing segments directory")
+    result = audit(Path.cwd(), staged=args.staged, book=args.book)
+    print(json.dumps(result, indent=2))
+    raise SystemExit(result["status"] != "pass")

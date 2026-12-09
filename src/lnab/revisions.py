@@ -13,7 +13,12 @@ MARKER = re.compile(r"^<!-- (c\d+-s\d+) -->[ \t]*$", re.M)
 
 
 def chapter_hash(chapter: ChapterRecord) -> str:
-    return data_hash(chapter.model_dump())
+    payload = chapter.model_dump()
+    # Preserve hashes of pre-rich snapshots, including interrupted A2 revisions.
+    for segment in payload["segments"]:
+        if not segment["styles"]:
+            segment.pop("styles")
+    return data_hash(payload)
 
 
 def markdown(chapter: ChapterRecord, language: str) -> str:
@@ -59,7 +64,7 @@ def save_revision(ctx: StageContext, chapter: ChapterRecord, reason: str,
     head = ctx.state.head(number)
     if head and not head["pending"]:
         current = json.loads(ctx.paths.path(f"revisions/{unit}/{head['revision']}.json").read_text())
-        if current["chapter"] == chapter.model_dump():
+        if ChapterRecord.model_validate(current["chapter"]) == chapter:
             return head["revision"]
     digest = data_hash({"content": chapter_hash(chapter), "parent": head["revision"] if head else None,
                         "reason": reason})
@@ -127,6 +132,11 @@ def import_edits(ctx: StageContext, number: int) -> dict:
             value = values[segment.id]
             if language == "en" and segment.kind == "heading" and value.startswith("## "):
                 value = value[3:]
+            if language == "en" and candidate.schema_version >= 2:
+                from lnab.richtext import parse_edited, render
+                if value == render(segment.text_en, segment.styles):
+                    continue
+                value, segment.styles = parse_edited(value, segment.anchors[0])
             setattr(segment, f"text_{language}", value)
         accepted[relative] = hashlib.sha256(raw).hexdigest()
     # Canonical JSON is not an independent editable stream: reject divergence.
@@ -182,7 +192,7 @@ def approve(ctx: StageContext, number: int) -> dict:
     if not all(s.text_vi.strip() for s in chapter.segments):
         raise BlockedWork("Empty translations cannot be approved")
     snapshot = json.loads(ctx.paths.path(f"revisions/{unit}/{head['revision']}.json").read_text())
-    if snapshot["chapter"] != chapter.model_dump():
+    if ChapterRecord.model_validate(snapshot["chapter"]) != chapter:
         raise ArtifactConflict("Chapter differs from current revision")
     affected = []
     if head["approved"] != head["revision"]:

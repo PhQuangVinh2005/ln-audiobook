@@ -1,7 +1,7 @@
 """Versioned, transparent contracts shared by stages, CLI and future UI."""
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from lnab.config import StrictModel
 
@@ -13,7 +13,35 @@ class SourceAnchor(StrictModel):
     fragment: str | None = None
 
 
-class TextBlock(StrictModel):
+class StyleRange(StrictModel):
+    """Half-open Unicode offsets into plain text, never into rendered Markdown."""
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    style: Literal["italic", "bold"]
+    anchor: SourceAnchor
+    evidence: str
+    font: str | None = None
+    font_flags: int | None = None
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end <= self.start:
+            raise ValueError("Style range must have positive length")
+        return self
+
+
+class StyledText(StrictModel):
+    styles: list[StyleRange] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def in_bounds(self):
+        text = getattr(self, "text", getattr(self, "text_en", ""))
+        if any(s.end > len(text) for s in self.styles):
+            raise ValueError("Style range exceeds plain text")
+        return self
+
+
+class TextBlock(StyledText):
     text: str
     anchor: SourceAnchor
     kind: Literal["paragraph", "heading", "scene_break", "illustration"] = "paragraph"
@@ -53,7 +81,7 @@ class BookManifest(StrictModel):
     flags: list[str] = Field(default_factory=list)
 
 
-class Paragraph(StrictModel):
+class Paragraph(StyledText):
     text: str
     anchors: list[SourceAnchor]
     kind: Literal["paragraph", "heading", "scene_break", "illustration"] = "paragraph"
@@ -66,7 +94,7 @@ class CleanDocument(StrictModel):
     flags: list[str] = Field(default_factory=list)
 
 
-class Segment(StrictModel):
+class Segment(StyledText):
     id: str
     kind: Literal["narration", "dialogue", "thought", "heading", "scene_break"] = "narration"
     speaker: str = "narrator"

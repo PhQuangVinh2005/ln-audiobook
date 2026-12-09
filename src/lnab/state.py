@@ -141,6 +141,21 @@ class StateStore:
             row = db.execute("SELECT * FROM artifacts WHERE path=?", (relative,)).fetchone()
         return dict(row) if row else None
 
+    def verify_file(self, relative: str) -> None:
+        """Check/recover one tracked file without inspecting unrelated chapters."""
+        with connect(self.path) as db:
+            pending = db.execute("SELECT * FROM pending_writes WHERE path=?", (relative,)).fetchone()
+        path = self.paths.path(relative)
+        if pending and path.is_file():
+            current = file_hash(path)
+            if current == pending["hash"]:
+                self.record_artifact(relative, pending["unit"], pending["stage"], current)
+            elif current != pending["previous_hash"]:
+                raise ArtifactConflict(f"Edited interrupted output: {relative}")
+        record = self.artifact(relative)
+        if not record or not path.is_file() or file_hash(path) != record["hash"]:
+            raise ArtifactConflict(f"Missing/untracked/edited artifact: {relative}")
+
     def record_artifact(self, relative: str, unit: str, stage: str, digest: str) -> None:
         with connect(self.path) as db:
             db.execute("""INSERT INTO artifacts VALUES (?,?,?,?)
@@ -238,3 +253,13 @@ class StateStore:
                 self.set_status(job["unit"], job["stage"], "STALE", reason)
                 affected.add(job["chapter"])
         return sorted(affected)
+
+    def stale_migration(self, chapters: list[int], reason: str) -> list[dict]:
+        """Invalidate only existing dependent work; never manufacture translation jobs."""
+        affected = []
+        stages = {"translate", "summary", "speech", "tts", "export", "approval"}
+        for job in self.jobs():
+            if job["chapter"] and job["chapter"] >= min(chapters) and job["stage"] in stages:
+                self.set_status(job["unit"], job["stage"], "STALE", reason)
+                affected.append({"chapter": job["chapter"], "stage": job["stage"]})
+        return affected

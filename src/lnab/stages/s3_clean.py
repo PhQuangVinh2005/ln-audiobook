@@ -4,12 +4,14 @@ import re
 from typing import TYPE_CHECKING
 
 from lnab.models import BookManifest, CleanDocument, Paragraph, StageResult
+from lnab.richtext import normalize, shift_styles, slice_styles
 from lnab.stages.s1_ingest import READING
 
 if TYPE_CHECKING:
     from lnab.runner import StageContext, WorkUnit
 
 SCENE = re.compile(r"^(?:\*\s*){3,}$|^(?:[-—]\s*){3,}$|^(?:[◆◇]\s*)+$")
+STAGE_VERSION = 2
 
 
 def reflow(text: str) -> str:
@@ -34,7 +36,7 @@ def clean(manifest: BookManifest) -> CleanDocument:
     for page in manifest.pages:
         page_paragraphs = []
         for block in page.blocks:
-            text = reflow(block.text)
+            text, styles = normalize(block.text, block.styles)
             toc_start = any(t.page_id == page.page_id and not t.fragment for t in manifest.toc)
             page_number = bool(re.fullmatch(r"\d+|[ivxlcdm]+", text, re.I))
             margin = block in candidates.get(page.page_id, [])
@@ -46,7 +48,8 @@ def clean(manifest: BookManifest) -> CleanDocument:
             if not text:
                 continue
             kind = "scene_break" if SCENE.fullmatch(text) else block.kind
-            page_paragraphs.append(Paragraph(text=text, anchors=[block.anchor], kind=kind))
+            page_paragraphs.append(Paragraph(text=text, anchors=[block.anchor],
+                                             kind=kind, styles=styles))
         # Merge only clear lower-case continuations across adjacent PDF pages.
         if (manifest.source_type == "pdf" and previous_page is not None
                 and previous_page.number + 1 == page.number
@@ -56,6 +59,9 @@ def clean(manifest: BookManifest) -> CleanDocument:
             if (last.kind == first.kind == "paragraph"
                     and not re.search(r'[.!?…:;”"]$', last.text)
                     and first.text[:1].islower()):
+                offset = len(last.text) - 1 if last.text.endswith("-") else len(last.text) + 1
+                last.styles = slice_styles(last.styles, 0, min(offset, len(last.text))) + \
+                    shift_styles(first.styles, offset)
                 last.text = last.text[:-1] + first.text if last.text.endswith("-") \
                     else last.text + " " + first.text
                 last.anchors.extend(first.anchors)
