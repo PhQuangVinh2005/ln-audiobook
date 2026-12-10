@@ -722,3 +722,89 @@ Each invocation remains bounded to three attempts; valid completed inference
 and deterministic output failures are still reused, not discarded. Regression
 tests verify recovery, retained failed-attempt hashes/mtimes and zero-call
 completed reruns. Full suite **136 passes**, pinned Ruff 0.14.2 passes.
+
+## V2 execution/engineering acceptance — 2026-12-10
+
+P1, whole-extracted-volume E1 and chapters 1-3 P2 are complete. All seven scoped
+jobs are DONE. This accepts execution, preservation and resumability checks,
+**not semantic accuracy or user approval**. V2 stops here; V3 is not authorized.
+
+### Whole-volume E1
+
+- Coverage: **1,934 extracted English segments**, chapters 1-10 including the
+  imported afterword; 15 unavailable image-only pages remain untranscribed.
+- **29 windows / 29 requests**, zero failed requests/retries or output splits.
+- Extraction: **986.310 seconds** cumulative request time (16.44 minutes);
+  **989.381 seconds** extraction wall time. Deterministic final merge:
+  **0.002429 seconds**, with no merge-model request.
+- **13 character cards / 38 directional address proposals**, all still proposed
+  (PROVISIONAL); 90 unsupported/unresolved candidate claims were rejected.
+- Private review: `work/series/accel-world/review/characters.md`. Editable
+  character/address/relationship data remain private and unapproved.
+
+### Chapter P2
+
+Times below are cumulative persisted request seconds, including failed requests
+and output-exhaustion attempts, not elapsed time across shutdown/restart pauses.
+Unknown rates use eligible kinds assigned by the model, so are descriptive
+diagnostics, not accuracy measurements. Speaker eligibility is dialogue, message,
+thought or unknown; addressee eligibility is dialogue/message.
+
+| Chapter | Segments | Request time | Unknown speaker | Unknown addressee | Low confidence |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 130 | 533.534 s / 8.89 min | 6/21 (28.57%) | 7/20 (35.00%) | 5/130 |
+| 2 | 272 | 1,428.934 s / 23.82 min | 10/126 (7.94%) | 9/115 (7.83%) | 13/272 |
+| 3 | 190 | 1,164.216 s / 19.40 min | 5/87 (5.75%) | 5/84 (5.95%) | 24/190 |
+
+Total **592/592** segments; 21/234 eligible unknown speakers, 21/219 eligible
+unknown addressees and 42 low-confidence segments. All-segment unknown
+speaker/addressee counts are respectively 6/7, 10/9 and 5/7; chapter 3 includes two
+unknown addressees outside the addressed-kind denominator. Five chapter-2
+addressed segments use none rather than unknown.
+
+Persisted P2 request counts are 8/21/16 by chapter. Eleven failed attempts comprise
+eight output-exhaustion attempts (handled by eight deterministic window splits)
+and the three retained transport failures from the NVIDIA watchdog/server exit.
+Chapter 2 records three retries; chapters 1/3 record zero. No failed window
+remains unresolved. Successful output windows: 7/15/12 by chapter.
+
+Private 20-segment sampled-label audit:
+`work/books/accel-world-v01/analysis/v2/audits/89966026fd74f865146be96225d8ee8e5bd5415f1f673963965e6285d71345e6/segments.md`.
+Private review findings: `work/v2/review-findings.md`.
+
+### Sampled semantic findings — not a quality pass
+
+The targeted audit is not random, not a gold set and not a basis for an accuracy
+percentage. Inspection found confidently incorrect speaker/addressee labels and
+mixed narration/dialogue kind errors. Some earlier literal identities are
+conservatively withheld because their matching card name becomes visible only
+at a later producing-window cutoff. This increases unknown counts.
+
+The E1 review also exposes full-sentence mention surfaces stored as alias facts:
+literal evidence validation does not establish that a surface is a true alias.
+These can contaminate registry/cast hints and name-frequency rankings. Some
+address proposals contain ambiguous alternatives, third-person forms or English
+terms rather than a resolved Vietnamese directional pair. None were approved,
+silently edited, dropped or retrospectively merged during acceptance. A semantic
+fix would require appropriate stage-version changes and explicit regeneration
+authorization; the completed saved outputs are retained for the user's review.
+
+### Final engineering checks and stop
+
+`work/v2/acceptance-final.json` records protected-file/head preservation, **107
+unchanged protected files**, **208 saved checkpoints preserved by hash and
+mtime**, no real-book audio and a guarded unchanged rerun with **zero model
+calls**. Completed E1 and chapter-1 P2 were reused. The final invocation took
+1,577.276 seconds including service startup and remaining work; this is not a
+fresh whole-pipeline benchmark.
+
+Final full suite: **136 tests pass**. **Ruff 0.14.2** passes; pip checks pass
+in lnab, lnab-llm and lnab-tts. The 112-file public index privacy/phrase audit
+passes. No book-derived prose, knowledge, analyses, weights, voices or work/
+files are committed. No package/model/driver/A2-default changes, translation,
+audio or chapter/knowledge approvals were made. The owned model service is no
+longer resident; unrelated desktop GPU processes remain untouched.
+
+Implementation/recovery commits precede this acceptance/report commit. Stop at
+V2 with the semantic caveats above; await the user's separate instruction before
+any V3 work or regeneration.
