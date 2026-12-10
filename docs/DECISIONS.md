@@ -844,3 +844,15 @@ tokens / native speech-row token counts with conservative headroom. This is an
 implementation checkpoint, not a claim that the eight-minute target is met.
 Final live measurements and user-scored accuracy remain pending. Full synthetic
 suite **151 tests pass**, Ruff **0.14.2** passes. No new package or system change.
+
+### V2.1 post-run review hardening
+
+Review-only duplicate detection also flags conservative short-form/spelling
+variants and direct literal identity statements, with evidence IDs; it never
+creates aliases or joins identities. Explicit same_as views retain the source
+fact's approval label and cannot expose a later-volume target label early.
+Comment protection includes inline comments in unchanged generated YAML blocks.
+These fixes leave the actual run's unlinked knowledge contexts unchanged; a
+guarded fresh-process cached rerun confirms **zero model calls**.
+Full suite after hardening: **154 tests pass**; Ruff 0.14.2 and all three
+environment dependency checks pass.

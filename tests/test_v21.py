@@ -304,3 +304,49 @@ def test_forty_speech_samples_across_three_chapters(tmp_path):
     assert text.count("- [ ] correct") == 40
     assert all(f"## c{n:03d}-" in text for n in (1, 2, 3))
     assert score_attribution(path)["accuracy"] is None
+
+
+def test_review_flags_short_names_and_typos_without_merging(tmp_path):
+    store = manual_store(tmp_path, [
+        {"id": "a", "label": "Mira", "mentions": ["c001-s0001"]},
+        {"id": "b", "label": "Miro", "mentions": ["c001-s0002"]},
+        {"id": "c", "label": "Mirabelle", "mentions": ["c001-s0003"]}])
+    # Mira/Miro are too dissimilar at this conservative cutoff; Mira/Mirabelle
+    # is a possible short form, with evidence but no automatic union.
+    out = store.duplicates()
+    assert any(set(p["ids"]) == {"a", "c"} for p in out)
+    assert all(p["evidence"] for p in out)
+    assert len(store.load()["characters"]) == 3
+
+
+def test_explicit_link_retains_fact_status_and_never_reveals_future_label(tmp_path):
+    source = rows("Mira smiled.")
+    index = {r["id"]: r for r in source}
+    store = manual_store(tmp_path, [
+        {"id": "a", "label": "Mira", "status": "approved", "same_as": "b",
+         "facts": [{"field": "role", "value": "student"}]},
+        {"id": "b", "label": "Night Finch", "valid_from": {"volume": 2}}])
+    early = store.visible(index, source[0]["id"], book="school", volume=1)
+    assert early["characters"][0]["label"] == "Mira" and "Night Finch" not in json.dumps(early)
+    later = store.visible(index, source[0]["id"], book="school-v2", volume=2)
+    card = later["characters"][0]
+    assert card["id"] == "b" and card["context_label"] == "PROVISIONAL"
+    assert next(f for f in card["facts"] if f["field"] == "role")["context_label"] == "APPROVED"
+
+
+def test_inline_comments_block_generated_record_refresh(tmp_path):
+    store = manual_store(tmp_path, [])
+    source = rows("Mira smiled.")
+    claim = bind({"evidence": [source[0]["id"]], "quote": "Mira", "confidence": "high"},
+                 {r["id"]: r for r in source}, book="school", volume=1)
+    first = {"characters": [{"id": "mira", "label": "Mira", "facts": [
+        {"id": "name", "field": "name", "value": "Mira", **claim}]}], "address": [], "relations": []}
+    store.publish(first, run_key="first")
+    path = tmp_path / "characters.yaml"
+    path.write_text(path.read_text().replace("label: Mira", "label: Mira # Human note"))
+    before = path.read_bytes()
+    changed = copy.deepcopy(first)
+    changed["characters"][0]["facts"][0]["value"] = "Mira Vale"
+    store.publish(changed, run_key="second", refresh=True)
+    assert path.read_bytes() == before
+    assert (tmp_path / "review/proposed-updates-second.yaml").exists()

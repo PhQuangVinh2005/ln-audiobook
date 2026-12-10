@@ -5,6 +5,7 @@ import copy
 import json
 import re
 from itertools import combinations
+from difflib import SequenceMatcher
 
 import yaml
 from pydantic import ValidationError
@@ -131,8 +132,7 @@ class KnowledgeStore:
         for row, (start, stop) in reversed(list(zip(rows, spans, strict=True))):
             if row["id"] not in replacements:
                 continue
-            if name.endswith(".yaml") and any(
-                    line.lstrip().startswith("#") for line in raw[start:stop].splitlines()):
+            if name.endswith(".yaml") and "#" in raw[start:stop]:
                 continue  # A commented block may contain human work.
             item = replacements[row["id"]]
             text = (yaml.safe_dump([item], allow_unicode=True, sort_keys=False, width=120)
@@ -249,8 +249,12 @@ class KnowledgeStore:
         knowledge = self.load()
         by_id = {c["id"]: c for c in knowledge["characters"]}
         def canonical(cid):
+            original = cid
             while by_id[cid]["same_as"]:
                 cid = by_id[cid]["same_as"]
+            if not visible(by_id[cid], index, names_until or target,
+                           book=book, volume=volume, trusted=True):
+                return original  # An explicit link must not reveal a later-volume label.
             return cid
         authorized_ids = {r[field] for kind in ("address", "relations") for r in knowledge[kind]
                           if (r["status"] == "approved" or r["origin"] == "manual")
@@ -281,10 +285,12 @@ class KnowledgeStore:
                     compact.append({**{k: fact[k] for k in (
                         "field", "value", "evidence", "known_at", "confidence")},
                         "review_required": review_reasons(fact, index, book=book)})
+                    if canonical(card["id"]) != card["id"]:
+                        compact[-1]["context_label"] = "APPROVED" if trusted else "PROVISIONAL"
                     seen.add(key)
             cid = canonical(card["id"])
             view = cards.setdefault(cid, {"id": cid, "label": by_id[cid]["label"], "status": by_id[cid]["status"],
-                           "context_label": "APPROVED" if card["status"] == "approved" else "PROVISIONAL",
+                           "context_label": "APPROVED" if by_id[cid]["status"] == "approved" else "PROVISIONAL",
                            "names": [], "facts": []})
             view["names"].extend({
                 "value": f["value"], "evidence": f["evidence"],
@@ -311,7 +317,7 @@ class KnowledgeStore:
         return [{"id": r["id"], "reason": "evidence_hash_mismatch"} for r in records
                 if review_reasons(r, index, book=book)]
 
-    def duplicates(self):
+    def duplicates(self, index=None):
         cards = self.load()["characters"]
         result = []
         for first, second in combinations(cards, 2):
@@ -322,13 +328,30 @@ class KnowledgeStore:
             shared = a & b
             tokens = any(set(x.split()) <= set(y.split()) or set(y.split()) <= set(x.split())
                          for x in a for y in b)
-            if not shared and not tokens:
+            # A short form or one-letter typo is only a review candidate, never
+            # an identity assertion or an automatically usable alias.
+            fuzzy = any(min(len(x), len(y)) >= 4 and (
+                x.startswith(y) or y.startswith(x) or SequenceMatcher(None, x, y).ratio() >= .80)
+                for left in a for right in b for x in left.split() for y in right.split())
+            identity_evidence = []
+            if index is not None:
+                for sid, row in index.items():
+                    text = normalized(row["text"])
+                    if any(re.search(r"(?<!\w)" + re.escape(x) + r"\s+(?:is|was|is actually|was actually|"
+                                     r"is really|was really|is called|was called|is known as)\s+" +
+                                     re.escape(y) + r"(?!\w)", text)
+                           for x, y in [*((x, y) for x in a for y in b),
+                                        *((y, x) for x in a for y in b)]):
+                        identity_evidence.append(sid)
+            if not shared and not tokens and not fuzzy and not identity_evidence:
                 continue
             result.append({"ids": [first["id"], second["id"]],
                            "labels": [first["label"], second["label"]],
-                           "reason": "shared name/alias" if shared else "overlapping name tokens",
+                           "reason": ("shared name/alias" if shared else "overlapping name tokens" if tokens
+                                      else "possible short form / spelling variant" if fuzzy
+                                      else "literal identity statement; inspect context"),
                            "evidence": list(dict.fromkeys(
-                               [*first["mentions"][:2], *second["mentions"][:2],
+                               [*identity_evidence[:2], *first["mentions"][:2], *second["mentions"][:2],
                                 *(sid for c in (first, second) for f in c["facts"]
                                   if f["field"] in {"name", "alias"} for sid in f["evidence"][:1])]))[:6]})
         return result
@@ -337,10 +360,11 @@ class KnowledgeStore:
         knowledge = self.load()
         lines = ["# Character review", "",
                  "Whole extracted-volume review; may contain later revelations. "
-                 "Edit characters.yaml / address.yaml directly and set status: approved.",
-                 "Existing entries are never overwritten on rerun. Proposed updates, if any, "
-                  "are separate files in this directory.", ""]
-        duplicates = self.duplicates()
+                  "Edit characters.yaml / address.yaml directly and set status: approved.",
+                  "Human edits and approvals are never overwritten. Explicit regeneration refreshes "
+                  "only unchanged engine proposals, preserving old bytes in versions/files/. "
+                  "Other proposed updates are separate files in this directory.", ""]
+        duplicates = self.duplicates(index)
         mismatches = self.hash_mismatches(index, book=book)
         lines += ["## Possible duplicate IDs — review only",
                   "Set `same_as: target_id` on the duplicate card to explicitly link identities. "
