@@ -3,6 +3,7 @@ from pathlib import Path
 from time import perf_counter
 
 from lnab.catalog import connect
+from lnab.cache import StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.storage import data_hash, file_hash, validate_id
 from lnab.services.profiles import LLMProfile
@@ -140,17 +141,26 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     results = {}
     for number in numbers:
         _check_source_views(ctx, [number])
+        chapter_store = store.snapshot()
         selected_scenes = [scene for scene in all_scenes if scene["chapter"] == number]
         windows = analysis.plan_windows(selected_scenes)
-        contexts = [analysis.context_for(store, index, w["scene_ids"], w["targets"],
+        contexts = [analysis.context_for(chapter_store, index, w["scene_ids"], w["targets"],
                                          book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
         p2_id = identity(ctx, analysis.STAGE_VERSION, prompts={**prompts, "analysis": file_hash(
             root / "config/prompts/scene_analysis.md")}, profile=profile,
             inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
             context={"knowledge": data_hash(contexts)}, options={"window_segments": analysis.WINDOW_SEGMENTS})
         p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
-        analyzed = analysis.run(p2, selected_scenes, source, store, profile, p2_prompt,
+        analyzed = analysis.run(p2, selected_scenes, source, chapter_store, profile, p2_prompt,
                                 book=ctx.paths.root.name, volume=ctx.volume)
+        latest = store.snapshot()
+        latest_contexts = [analysis.context_for(latest, index, w["scene_ids"], w["targets"],
+                                               book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
+        if data_hash(latest_contexts) != data_hash(contexts):
+            reason = (f"Knowledge edited during P2; affected chapters {number}-{number}; "
+                      "saved outputs retained, explicit regeneration required")
+            ctx.state.set_status(f"ch{number:03d}", "p2_analysis", "STALE", reason)
+            raise StaleWork(reason)
         results[number] = analyzed
     audit, count = analysis.audit(results, source, {c["id"]: c["label"] for c in published["characters"]})
     audit_key = data_hash({n: data_hash(data) for n, data in results.items()})

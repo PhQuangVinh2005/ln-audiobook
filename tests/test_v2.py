@@ -458,3 +458,41 @@ def test_publication_never_clears_unmentioned_user_entries(tmp_path, monkeypatch
                 for name in ("characters.yaml", "address.yaml", "graph/relations.json")}
     store.publish({"characters": [], "address": [], "relations": []}, run_key="empty-run")
     assert existing == {name: (series / name).read_bytes() for name in existing}
+
+
+def test_review_has_named_directions_and_fact_evidence(tmp_path, monkeypatch):
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    result = execute(s, root, work, pool, action="enrich")
+    text = Path(result["e1"]["path"]).read_text()
+    assert "Mira → Ivo" in text
+    assert "gender: female (c001-s0001)" in text
+    assert "proposed" in text and "Open questions" in text
+
+
+def test_edit_during_analysis_never_mixes_knowledge_snapshots(tmp_path, monkeypatch):
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    execute(s, root, work, pool, action="enrich")
+    path = work / "series/school-series/address.yaml"
+    original = pool.client.request
+    edited = False
+
+    def edit_during_call(prompt, text, **kwargs):
+        nonlocal edited
+        result = original(prompt, text, **kwargs)
+        if "target_ids" in json.loads(text) and not edited:
+            data = yaml.safe_load(path.read_text())
+            data[0]["status"] = "approved"
+            data[0]["self_term"] = "tôi"
+            path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+            edited = True
+        return result
+
+    monkeypatch.setattr(pool.client, "request", edit_during_call)
+    with pytest.raises(StaleWork, match="edited during P2"):
+        execute(s, root, work, pool, action="analyze", chapters="1")
+    requests = [r for r in pool.client.calls if "target_ids" in r]
+    assert requests and all(p["self_term"] == "em" for r in requests for p in r["knowledge"]["address"])
+    assert ctx.state.job("ch001", "p2_analysis")["status"] == "STALE"
+    execute(s, root, work, pool, action="analyze", chapters="1", explicit=True)
+    assert ctx.state.job("ch001", "p2_analysis")["status"] == "DONE"
+    assert ctx.state.head(1) is None

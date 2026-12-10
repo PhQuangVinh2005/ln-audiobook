@@ -1,6 +1,7 @@
 """Editable private character/address knowledge, preserving every existing entry."""
 import html
 import hashlib
+import copy
 import json
 import re
 
@@ -20,10 +21,17 @@ def _hash(path):
 
 
 class KnowledgeStore:
-    def __init__(self, series):
+    def __init__(self, series, *, snapshot=None):
         self.root = series
+        self._snapshot = copy.deepcopy(snapshot)
+
+    def snapshot(self):
+        """One immutable read view for a chapter's identity and every model window."""
+        return KnowledgeStore(self.root, snapshot=self.load())
 
     def load(self):
+        if self._snapshot is not None:
+            return copy.deepcopy(self._snapshot)
         result = {}
         for kind, name in FILES.items():
             path = self.root / name
@@ -70,6 +78,8 @@ class KnowledgeStore:
 
     def publish(self, candidates, *, run_key):
         """Append new IDs only. Existing cards, approvals, comments and edits are untouched."""
+        if self._snapshot is not None:
+            raise ArtifactConflict("A frozen knowledge snapshot is read-only")
         self.recover()
         existing = self.load()
         updates, files = {}, {}
@@ -161,9 +171,18 @@ class KnowledgeStore:
         scored = []
         for card in knowledge["characters"]:
             names = {f["value"] for f in card["facts"] if f["field"] in {"name", "alias"}}
-            count = sum(len(re.findall(r"(?<!\w)" + re.escape(name) + r"(?!\w)", row["text"], re.I))
-                        for row in index.values() for name in names)
+            count = 0
+            for row in index.values():
+                spans = sorted({(match.start(), match.end()) for name in names for match in re.finditer(
+                    r"(?<!\w)" + re.escape(name) + r"(?!\w)", row["text"], re.I)},
+                    key=lambda pair: (pair[0], -pair[1]))
+                end = -1
+                for begin, stop in spans:
+                    if begin >= end:
+                        count += 1
+                        end = stop
             scored.append((count, card))
+        labels = {card["id"]: card["label"] for card in knowledge["characters"]}
         def esc(value):
             return html.escape(str(value)).replace("\n", " ")
         for count, card in sorted(scored, key=lambda pair: (-pair[0], pair[1]["id"]))[:25]:
@@ -175,12 +194,19 @@ class KnowledgeStore:
                     ("Gender / age / role / POV", {"gender", "age", "role", "pov"}),
                     ("Narration proposal", {"narration_default", "narration_alternate", "narration_avoid"}),
                     ("Open questions", {"question"})):
-                selected = list(dict.fromkeys(f"{f['field']}: {esc(f['value'])}" for f in facts if f["field"] in fields))
+                selected, seen = [], set()
+                for fact in facts:
+                    key = (fact["field"], fact["value"])
+                    if fact["field"] in fields and key not in seen:
+                        selected.append(f"{fact['field']}: {esc(fact['value'])} "
+                                        f"({', '.join(fact['evidence'][:2])})")
+                        seen.add(key)
                 lines.append(f"- **{label}:** " + ("; ".join(selected[:8]) or "unknown / review needed"))
             pairs = [p for p in knowledge["address"] if card["id"] in (p["from_id"], p["to_id"])]
             lines.append("- **Directional address proposals:**")
             for pair in pairs[:8]:
-                lines.append(f"  - `{pair['id']}` {pair['from_id']} → {pair['to_id']}: "
+                lines.append(f"  - `{pair['id']}` {esc(labels[pair['from_id']])} → "
+                             f"{esc(labels[pair['to_id']])}: "
                              f"**{esc(pair['self_term'])} / {esc(pair['other_term'])}** "
                              f"({esc(pair['condition'])}; {pair['status']}; "
                              f"{', '.join(pair['evidence'][:2])})")

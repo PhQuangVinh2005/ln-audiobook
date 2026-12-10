@@ -690,3 +690,19 @@ Additional safety checks reject incomplete/changed evidence hashes and validate
 merged append payloads before touching editable knowledge. Existing entries remain
 append-only/preserved. **133 synthetic tests pass**, pinned Ruff 0.14.2 passes.
 V2 remains the only authorized phase; no V3, translation, audio or approval.
+
+### V2 review/snapshot hardening during resumed work
+
+Completed E1 has 29 windows covering 1,934 extracted-English segments, 13 proposed
+character cards and 38 proposed directional address pairs. Its completed model
+requests total 986.310 seconds, with zero failed requests/retries. Ninety
+unsupported/unresolved candidate claims were rejected rather than published;
+these are validation exclusions, not transport failures. P2 is still pending.
+
+The generated review now names both parties, shows short fact evidence IDs, and
+counts overlapping aliases once per text span. Chapter analysis uses a frozen
+knowledge snapshot for both its cache identity and every window; intervening
+relevant human edits mark the output STALE and require explicit regeneration,
+rather than mixing policies. Targeted V2 tests: **21 pass**, pinned lint passes.
+No inference prompt/profile/source data changes are required for unchanged saved
+work. Existing completed checkpoints remain eligible for reuse.
