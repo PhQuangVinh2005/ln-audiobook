@@ -808,3 +808,21 @@ longer resident; unrelated desktop GPU processes remain untouched.
 Implementation/recovery commits precede this acceptance/report commit. Stop at
 V2 with the semantic caveats above; await the user's separate instruction before
 any V3 work or regeneration.
+
+## V2.1 authorization — 2026-12-10
+
+The user reviewed V2 and explicitly authorized F1-F6 corrections and fresh
+whole-volume E1 / chapters 1-3 P2 with bumped STAGE_VERSIONs. Preserve old V2
+checkpoints and knowledge/review snapshots for comparison; never delete them.
+Separate short mentions from evidence-backed aliases; use registry ID refs and
+user-only same_as links; broaden time-safe cast; add unlisted and literal cues;
+support manual/approved and cross-volume knowledge; flag hash mismatches;
+compact narration and measure output to choose windows; feed validation failures
+into retries. Generate a 40-item checkbox attribution audit with a scoring
+command. Eight minutes per chapter is a performance target, not permission to
+change model/profile or claim unmeasured success.
+
+Fixed Qwen3.5-9B Q4_K_M / 32k / thinking off and all privacy, preservation,
+single-service and no-translation/audio/approval rules remain unchanged.
+Commit implementation checkpoints and final measured results; STOP after V2.1.
+V3 remains unauthorized.
