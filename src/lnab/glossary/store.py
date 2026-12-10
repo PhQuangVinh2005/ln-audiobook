@@ -97,6 +97,12 @@ class KnowledgeStore:
                     json.dumps(r, ensure_ascii=False, indent=2) for r in new) + "\n]" + raw[end + 1:]
             else:
                 payload = json_text(new)
+            parsed = json.loads(payload) if name.endswith(".json") else yaml.safe_load(payload)
+            # Reject unusual edited YAML layouts before preparing any publication.
+            if not isinstance(parsed, list) or len(parsed) != len(rows) + len(new):
+                raise ArtifactConflict(f"Cannot safely append to edited {name}; existing bytes retained")
+            for item in parsed:
+                MODELS[kind].model_validate(item)
             files[name] = {"before": _hash(path), "after": hashlib.sha256(payload.encode()).hexdigest(),
                            "payload": payload}
         if files:

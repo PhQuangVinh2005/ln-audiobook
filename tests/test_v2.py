@@ -298,6 +298,9 @@ def test_note_support_and_late_evidence_never_silently_backdate():
     assert not visible(record, index, "c001-s0001", book="synthetic", volume=1)
     record["known_at"] = "c001-s0001"
     assert not visible(record, index, "c001-s0001", book="synthetic", volume=1)
+    record["known_at"] = "c001-s0002"
+    record["evidence_hashes"] = {}
+    assert not visible(record, index, "c001-s0002", book="synthetic", volume=1)
     with pytest.raises(ValueError, match="absent"):
         bind({"evidence": ["c001-s0001"], "quote": "captain", "confidence": "high"},
              index, book="synthetic", volume=1)
@@ -432,3 +435,26 @@ def test_wrong_context_or_model_is_rejected_before_loading(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="fixed"):
         real(ctx, {"selection": {"profile": LLMProfile(context=32768).model_dump(),
                                 "analysis_thinking": False}}, work)
+
+
+def test_empty_or_changed_evidence_is_not_eligible_even_if_approved():
+    index = {"c001-s0001": {"id": "c001-s0001", "chapter": 1, "ordinal": 0,
+                           "text": "Mira is a student."}}
+    record = bind({"evidence": ["c001-s0001"], "quote": "student", "confidence": "high"},
+                  index, book="school", volume=1)
+    assert visible(record, index, "c001-s0001", book="school", volume=1)
+    changed = {**index, "c001-s0001": {**index["c001-s0001"], "text": "Mira is a teacher."}}
+    assert not visible(record, changed, "c001-s0001", book="school", volume=1)
+    assert not visible({**record, "evidence_hashes": {}}, index, "c001-s0001",
+                       book="school", volume=1)
+
+
+def test_publication_never_clears_unmentioned_user_entries(tmp_path, monkeypatch):
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    execute(s, root, work, pool, action="enrich")
+    series = work / "series/school-series"
+    store = KnowledgeStore(series)
+    existing = {name: (series / name).read_bytes()
+                for name in ("characters.yaml", "address.yaml", "graph/relations.json")}
+    store.publish({"characters": [], "address": [], "relations": []}, run_key="empty-run")
+    assert existing == {name: (series / name).read_bytes() for name in existing}

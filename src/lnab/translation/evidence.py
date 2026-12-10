@@ -45,8 +45,14 @@ def visible(record, index, target, *, book, volume):
             sid not in index or position(index, sid) > position(index, known)
             for sid in record["evidence"]):
         return False
+    hashes = record["evidence_hashes"]
+    if not hashes or set(hashes) != set(record["evidence"]):
+        return False
+    if not any(normalized(record["quote"]) in normalized(index[sid]["text"])
+               for sid in record["evidence"]):
+        return False
     return all(sid in index and data_hash(index[sid]["text"]) == digest
-               for sid, digest in record["evidence_hashes"].items())
+               for sid, digest in hashes.items())
 
 
 def stable_id(prefix, *parts):

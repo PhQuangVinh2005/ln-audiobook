@@ -677,3 +677,16 @@ Tests include zero-call unchanged reruns, interrupted call/publication recovery,
 output splitting, malformed-output retries, future-fact exclusion, preserved
 human edits/approvals and approved-pair precedence. No model weights, package,
 system dependency or A2 default changed. Real acceptance follows this checkpoint.
+
+## V2 pause/restart checkpoint — 2026-12-10
+
+The user requested a stop before shutting down, then explicitly requested resume.
+The owned V2 orchestrator/model were stopped; no unrelated process was stopped.
+Persisted state: E1 extraction/merge complete (29 window/call checkpoints),
+P2 chapter 1 complete, chapter 2 interrupted after three completed windows;
+chapter 3 has not started. Resume must reuse saved work, not regenerate it.
+
+Additional safety checks reject incomplete/changed evidence hashes and validate
+merged append payloads before touching editable knowledge. Existing entries remain
+append-only/preserved. **133 synthetic tests pass**, pinned Ruff 0.14.2 passes.
+V2 remains the only authorized phase; no V3, translation, audio or approval.
