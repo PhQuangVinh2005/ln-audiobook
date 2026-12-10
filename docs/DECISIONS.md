@@ -856,3 +856,98 @@ These fixes leave the actual run's unlinked knowledge contexts unchanged; a
 guarded fresh-process cached rerun confirms **zero model calls**.
 Full suite after hardening: **154 tests pass**; Ruff 0.14.2 and all three
 environment dependency checks pass.
+
+## V2.1 execution/engineering acceptance — 2026-12-10
+
+Completed the explicitly authorized fresh whole-volume E1 and chapters 1-3 P2
+using **E1 extraction/merge/P2 STAGE_VERSION 2**, fixed Qwen3.5-9B Q4_K_M,
+accepted 32k text-only profile, thinking OFF. No translation/audio or approvals.
+All seven scoped jobs are DONE. Stop here; **V3 remains unauthorized**.
+
+### E1 actual results
+
+- **1,934 extracted English segments** covered across chapters 1-10. Fifteen
+  unavailable image-only pages remain untranscribed; no OCR was attempted.
+- **30 successful windows**, **1 split**, **41 request attempts**. Eleven
+  failed attempts comprise ten registry-ref validation failures and one output
+  exhaustion; ten retries carried validation reasons. No transport/GPU failure.
+- Cumulative request time **1,196.261 s / 19.94 min**; extraction wall time
+  **1,200.037 s / 20.00 min**. Deterministic merge **0.002187 s**, no merge model.
+- **23 rejected surfaces**, within **90 total rejected candidate claims**.
+- Active knowledge: **16 character cards / 21 address proposals**, all
+  PROVISIONAL/proposed. No sentence aliases appear in the regenerated review.
+- **2 possible duplicate pairs**, now covering conservative short-form/spelling
+  variants with evidence. These are candidates only: no identities were joined.
+- **0 entries marked for source-hash review** in this unchanged-source run.
+  Manual/approved and cross-volume/hash-change behavior is covered synthetically.
+
+### P2 actual results
+
+All **592/592** requested segments were covered. The planner calibrated on
+16 segments per chapter and selected subsequent windows from measured output
+tokens and native speech-row token counts. Actual successful windows: **6/10/7**;
+all **23 requests passed**, with **zero retries and zero splits**.
+
+| Chapter | Segments | Request seconds | Chapter wall time | Cast min / mean / max | Unlisted speaker / addressee | Inferred / invalid cues |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| 1 | 130 | 202.625 | 203.035 s / **3.38 min** | 2 / 3.00 / 4 | 0 / 0 | 0 / 8 |
+| 2 | 272 | 488.211 | 489.009 s / **8.15 min** | 3 / 3.60 / 5 | 0 / 0 | 48 / 20 |
+| 3 | 190 | 345.500 | 346.100 s / **5.77 min** | 2 / 3.57 / 5 | 0 / 0 | 19 / 5 |
+
+Chapter 2 is **9.009 seconds over a strict eight-minute wall-time target**;
+do not claim every chapter finished below eight minutes. These chapter wall
+measurements exclude whole-volume E1 and shared service startup. The full fresh
+acceptance invocation took **2,279.486 s / 37.99 min**, with **64 model requests**.
+
+Totals: **0 unlisted speakers/addressees**, **67 inferred cues / 33 invalid
+cues**. All inferred/invalid cue rows are at most medium confidence; temporal
+checks can reduce them to low. `unlisted` is available and tested, but the real
+model chose unknown rather than unlisted in this run.
+
+Eligible unknown speaker rates: **12/21 (57.14%)**, **20/119 (16.81%)**,
+**5/88 (5.68%)**. Eligible unknown addressee rates: **9/16 (56.25%)**,
+**13/103 (12.62%)**, **4/85 (4.71%)**. Low-confidence segment counts: **1/44/5**.
+These are model-kind-dependent diagnostics, not semantic accuracy estimates or
+proof of improvement. Attribution uncertainty and questionable policy proposals
+remain for human review; no boxes were ticked by the agent.
+
+### Review paths and scoring
+
+- Character/duplicate review:
+  `work/series/accel-world/review/characters.md`.
+- User attribution review: **40** full-text speech/thought/message items
+  (**14/13/13** by chapter), speaker/addressee/cue and blank correct checkboxes:
+  `work/v2/attribution-check.md`.
+- Score command, run from the repository with the lnab environment:
+  `lnab attribution-score work/v2/attribution-check.md`.
+  After reviewing every item, add **`--complete`** to treat blanks as incorrect
+  and compute joint speaker/addressee sample accuracy. Before that, accuracy is
+  null. Current state: **0 ticks, not reviewed**, not a zero-accuracy score.
+- Original live acceptance: `work/v2.1/acceptance-final.json`. Final reviewed
+  diagnostics after zero-call review hardening:
+  `work/v2.1/acceptance-reviewed.json`.
+
+### Preservation, final checks and stop
+
+**285 old V2 files** are retained in their original pass directories with
+unchanged hashes AND mtimes. Old editable knowledge/reviews and a consistent
+job-state database snapshot are under **`work/v2.1/before/`** with a manifest.
+Prior regenerated file bytes also remain under series `versions/files/`.
+Unchanged old engine proposals absent from this run are retired from the active
+view, not deleted from YAML/JSON: **2 cards / 38 addresses / 51 relations**.
+Human edits/approvals/manual entries and comments remain protected; same_as is
+user-directed, not an automated merge.
+
+**107 protected source/translation/revision/default files** and all chapter
+heads are unchanged; no chapter or knowledge approvals, audio, training, model
+comparison, new weights/packages or system/driver/A2-default changes. The owned
+model service exited cleanly; unrelated desktop GPU processes were preserved.
+Both the live acceptance's unchanged rerun and a fresh-process guarded final
+rerun made **zero model calls**.
+
+Final suite: **155 synthetic tests pass**; pinned **Ruff 0.14.2** passes;
+dependency checks pass in lnab/lnab-llm/lnab-tts. The **114-file staged
+privacy/phrase-overlap audit passes**; no book data or work/ outputs are committed.
+Implementation/review fixes are committed before this acceptance/report.
+**V2.1 is complete as an engineering run; semantic accuracy awaits the user's
+40-item review. STOP before V3.**
