@@ -8,7 +8,8 @@ from rich.table import Table
 import typer
 
 from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
-                              list_jobs, migrate_book, process_book, review_book, submit_job, work_jobs)
+                              list_jobs, migrate_book, process_book, review_book, score_attribution,
+                              submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
 app = typer.Typer(no_args_is_help=True, help="Local reading-first translation and approved audiobook pipeline.")
@@ -155,6 +156,19 @@ def analyze(
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"analysis failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def attribution_score(
+    path: Annotated[Path, typer.Argument(help="Private attribution-check.md with user ticks")],
+    complete: Annotated[bool, typer.Option(help="Confirm every item reviewed; blank means incorrect")] = False,
+):
+    """Score joint speaker/addressee correctness; never approve a chapter."""
+    try:
+        typer.echo(json.dumps(score_attribution(path, complete=complete), indent=2))
+    except Exception as exc:
+        typer.echo(f"attribution score failed: {exc}")
         raise typer.Exit(1)
 
 

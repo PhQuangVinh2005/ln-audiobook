@@ -4,11 +4,11 @@ from time import perf_counter
 
 from lnab.storage import data_hash
 from lnab.translation.contracts import enrichment_schema
-from lnab.translation.evidence import appears, bind, normalized, stable_id
+from lnab.translation.evidence import appears, bind, identity_alias, name_like, normalized, stable_id
 from lnab.translation.inference import OutputOverflow, call, metrics
 
-STAGE_VERSION = 1
-MERGE_VERSION = 1
+STAGE_VERSION = 2
+MERGE_VERSION = 2
 MAX_WINDOW_SEGMENTS = 128
 OVERLAP = 2
 BOOTSTRAP = 8
@@ -21,39 +21,62 @@ def segment_payload(row):
                                   for s in row["styles"]]}
 
 
-def registry_from(windows):
+def registry_from(windows, initial=()):
     merged = merge(windows)
-    return [{"id": c["id"], "name": c["label"],
-             "aliases": list(dict.fromkeys(f["value"] for f in c["facts"] if f["field"] == "alias"))[:8],
+    registry = {c["id"]: c for c in initial}
+    for c in merged["characters"]:
+        registry[c["id"]] = {"id": c["id"], "name": c["label"],
+             "aliases": list(dict.fromkeys(f["value"] for f in c["facts"] if f["field"] == "alias"
+                                          and f["confidence"] == "high" and name_like(f["value"])))[:8],
              "facts": list(dict.fromkeys(f"{f['field']}: {f['value']}" for f in c["facts"]
-                                        if f["field"] not in {"name", "alias", "question"}))[:8]}
-            for c in merged["characters"]][:80]
+                                         if f["field"] not in {"name", "mention", "alias", "question"}))[:8]}
+    return list(registry.values())
 
 
 def convert(data, rows, registry, *, book, volume, series):
     index = {row["id"]: row for row in rows}
     floor = rows[-1]["id"]
     names = {normalized(c["name"]): c["id"] for c in registry}
+    by_id = {c["id"]: c for c in registry}
+    for card in registry:
+        for alias in card.get("aliases", []):
+            names.setdefault(normalized(alias), card["id"])
     characters, rejected = [], []
     for person in data["characters"]:
         label = person["name"].strip()
-        mentions = [m for m in person["mentions"] if m["segment"] in index
+        if not name_like(label):
+            rejected.append("rejected_surface")
+            continue
+        ref = person["ref"]
+        if ref != "new" and ref not in by_id:
+            raise ValueError("Unknown registry ref; use a visible ID or new")
+        if ref == "new" and normalized(label) in names:
+            raise ValueError(f"Existing person {label!r} must use registry ref {names[normalized(label)]}")
+        valid_surfaces = []
+        for mention in person["mentions"]:
+            if not name_like(mention["surface"]):
+                rejected.append("rejected_surface")
+            else:
+                valid_surfaces.append(mention)
+        mentions = [m for m in valid_surfaces if m["segment"] in index
                     and normalized(m["surface"]) not in PRONOUNS
                     and appears(m["surface"], index[m["segment"]]["text"])]
         if not label or normalized(label) in PRONOUNS or not mentions:
             rejected.append("ungrounded_character")
             continue
         # Canonical labels are literal source names/descriptions, or earlier known names.
-        if normalized(label) not in names and not any(appears(label, index[m["segment"]]["text"])
-                                                     for m in mentions):
+        if ref == "new" and not any(appears(label, index[m["segment"]]["text"])
+                                                      for m in mentions):
             rejected.append("unsupported_canonical_name")
             continue
-        cid = names.get(normalized(label)) or stable_id("char", series, label)
+        cid = ref if ref != "new" else stable_id("char", series, label)
         names[normalized(label)] = cid
+        if ref != "new":
+            label = by_id[ref]["name"]
         facts = []
         for mention in mentions:
             surface = mention["surface"]
-            field = "name" if normalized(surface) == normalized(label) else "alias"
+            field = "name" if normalized(surface) == normalized(label) else "mention"
             bound = bind({"evidence": [mention["segment"]], "quote": surface,
                           "confidence": "high" if field == "name" else "medium"},
                          index, book=book, volume=volume, floor=None if field == "name" else floor)
@@ -63,17 +86,25 @@ def convert(data, rows, registry, *, book, volume, series):
             try:
                 if not raw["value"].strip() or normalized(raw["value"]) == "unknown":
                     continue
+                if raw["field"] in {"alias", "possible_typo"} and not name_like(raw["value"]):
+                    rejected.append("rejected_surface")
+                    continue
                 bound = bind(raw, index, book=book, volume=volume, floor=floor)
                 if raw["field"] in {"alias", "possible_typo"} and not any(
                         appears(raw["value"], index[sid]["text"]) for sid in raw["evidence"]):
                     raise ValueError("Alias/typo does not occur in its evidence")
+                if raw["field"] == "alias" and not identity_alias(raw["value"], label, raw, index):
+                    raise ValueError("Alias requires literal identity/naming evidence")
                 facts.append({"id": stable_id("fact", cid, raw["field"], raw["value"], bound["known_at"],
                                              data_hash([bound["evidence"], bound["quote"]])),
-                              "field": raw["field"], "value": raw["value"], **bound})
+                               "field": raw["field"], "value": raw["value"], **bound})
+                if raw["field"] == "alias" and raw["confidence"] == "high":
+                    names[normalized(raw["value"])] = cid
             except ValueError as exc:
                 rejected.append(f"rejected_fact:{exc}")
         characters.append({"id": cid, "label": label, "status": "proposed",
-                           "facts": facts, "mentions": list(dict.fromkeys(m["segment"] for m in mentions))})
+                            "origin": "engine", "same_as": None,
+                            "facts": facts, "mentions": list(dict.fromkeys(m["segment"] for m in mentions))})
     relations, address = [], []
     for kind, target in (("relations", relations), ("address", address)):
         for raw in data[kind]:
@@ -116,7 +147,7 @@ def merge(windows):
             "address": list(address.values())}
 
 
-def run(pass_state, source, profile, prompt, *, series, book, volume):
+def run(pass_state, source, profile, prompt, *, series, book, volume, initial_registry=()):
     cached = pass_state.result() if pass_state.cached else None
     if cached:
         return cached
@@ -134,12 +165,14 @@ def run(pass_state, source, profile, prompt, *, series, book, volume):
             windows.extend(old["windows"])
             stats.extend(old["stats"])
             return
-        registry = registry_from(windows)
+        registry = registry_from(windows, initial_registry)
         payload = {"source_language": "English", "volume": volume,
                    "earlier_characters": registry, "segments": [segment_payload(r) for r in group]}
         try:
             result = call(pass_state, name, prompt, payload,
-                          enrichment_schema([r["id"] for r in group]), profile=profile)
+                           enrichment_schema([r["id"] for r in group], [c["id"] for c in registry]),
+                           profile=profile, validator=lambda data: convert(
+                               data, group, registry, book=book, volume=volume, series=series))
             converted = convert(result["data"], group, registry, book=book, volume=volume, series=series)
             windows.append(converted)
             stats.append({k: v for k, v in result.items() if k != "data"})
@@ -180,7 +213,8 @@ def run(pass_state, source, profile, prompt, *, series, book, volume):
               "merge_seconds": merged_seconds, "merge_method": "deterministic evidence-preserving union",
               "failures": measured["failures"], "retries": measured["retries"],
               "calls": measured["calls"],
-              "rejected_claims": sum(len(w["rejected"]) for w in windows),
+               "rejected_claims": sum(len(w["rejected"]) for w in windows),
+               "rejected_surfaces": sum(reason == "rejected_surface" for w in windows for reason in w["rejected"]),
               "warnings": source["warnings"], "unavailable_pages": source["unavailable_pages"]}
     return pass_state.finish(result, counts={"windows": len(windows), "characters": len(candidates["characters"]),
                                              "address_pairs": len(candidates["address"])},

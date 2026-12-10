@@ -826,3 +826,21 @@ Fixed Qwen3.5-9B Q4_K_M / 32k / thinking off and all privacy, preservation,
 single-service and no-translation/audio/approval rules remain unchanged.
 Commit implementation checkpoints and final measured results; STOP after V2.1.
 V3 remains unauthorized.
+
+### V2.1 implementation checkpoint
+
+E1 extraction/merge and P2 semantic versions are bumped to 2. Synthetic tests
+cover short mention versus alias handling and rejection counts, registry-ID
+reuse and alias direction resolution, manual/approved and cross-volume
+visibility, same_as/duplicate evidence, cast composition, compact narration,
+unlisted and cue caps, reason-bearing greedy retries, protected engine refresh,
+retirement without deletion, versioned-output preservation and tick scoring.
+Old knowledge is snapshotted before explicit regeneration; only demonstrably
+unchanged unapproved engine records are refreshed, with archived prior bytes.
+Manual/approved/edited/commented records are not overwritten.
+
+The P2 planner starts with 16 calibration segments, then uses measured output
+tokens / native speech-row token counts with conservative headroom. This is an
+implementation checkpoint, not a claim that the eight-minute target is met.
+Final live measurements and user-scored accuracy remain pending. Full synthetic
+suite **151 tests pass**, Ruff **0.14.2** passes. No new package or system change.

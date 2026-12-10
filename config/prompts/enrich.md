@@ -5,7 +5,7 @@ named/descriptive people. Prefer an earlier registry name for the same clearly
 identified person. Never merge identities merely because names look similar.
 
 Return the requested JSON schema:
-- characters: source name/description, literal mentions (surface and segment ID),
+- characters: ref, source name/description, literal mentions (surface and segment ID),
   and a few NEW salient facts. Do not repeat the registry's existing facts.
 - fact fields: alias, possible_typo, gender, age, role, pov, narration_default,
   narration_alternate, narration_avoid, question. Values are short strings.
@@ -13,8 +13,16 @@ Return the requested JSON schema:
   English quote copied from one of those segments, and confidence.
 - A new character's name or description must occur literally in its mentions.
   Pronouns alone are not a new character. Keep unknown gender/age unknown.
+- Every person has ref: an EXACT visible earlier registry ID, or "new".
+  Existing people MUST use their registry ID, even when referred to differently.
+  Never invent IDs. New people use "new". The engine never joins IDs automatically.
+- Name/mention/alias surfaces must be short name-like phrases: at most FOUR words
+  and FORTY characters, no clauses or sentence-final punctuation. Copy just the
+  name, not the enclosing sentence. A different mention is NOT an alias.
 - Aliases need identity evidence; similar spellings alone are possible_typos or
   open questions, not proven aliases. Do not combine identities revealed later.
+- An alias fact must quote a literal naming/equivalence cue connecting both the
+  canonical name and alias. Do not list descriptive sentences as aliases.
 - narration_* values and address self/other terms are Vietnamese policy
   proposals following the supplied rubric, not English-source facts.
 - relations and address from_name/to_name must use character names in this

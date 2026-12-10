@@ -4,13 +4,15 @@ import hashlib
 import copy
 import json
 import re
+from itertools import combinations
 
 import yaml
+from pydantic import ValidationError
 
 from lnab.glossary.relationships import RelationshipStore
 from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text
 from lnab.translation.contracts import Address, Character, Relation
-from lnab.translation.evidence import position, visible
+from lnab.translation.evidence import name_like, normalized, review_reasons, stable_id, visible
 
 FILES = {"characters": "characters.yaml", "address": "address.yaml", "relations": "graph/relations.json"}
 MODELS = {"characters": Character, "address": Address, "relations": Relation}
@@ -29,26 +31,115 @@ class KnowledgeStore:
         """One immutable read view for a chapter's identity and every model window."""
         return KnowledgeStore(self.root, snapshot=self.load())
 
-    def load(self):
+    def load(self, *, include_retired=False):
         if self._snapshot is not None:
             return copy.deepcopy(self._snapshot)
         result = {}
         for kind, name in FILES.items():
             path = self.root / name
             raw = path.read_text() if path.is_file() else ""
-            data = json.loads(raw) if raw.strip() and name.endswith(".json") else yaml.safe_load(raw)
+            try:
+                data = json.loads(raw) if raw.strip() and name.endswith(".json") else yaml.safe_load(raw)
+            except (ValueError, yaml.YAMLError) as exc:
+                raise ArtifactConflict(f"{name}: invalid editable knowledge syntax: {exc}") from exc
             data = data or []
             if not isinstance(data, list):
                 raise ArtifactConflict(f"{name} must be a list; user file was not replaced")
-            parsed = [MODELS[kind].model_validate(row).model_dump() for row in data]
+            parsed = []
+            for number, row in enumerate(data, 1):
+                try:
+                    item = MODELS[kind].model_validate(row).model_dump()
+                except ValidationError as exc:
+                    raise ArtifactConflict(f"{name} entry {number}: {exc}") from exc
+                if kind == "characters":
+                    for fact in item["facts"]:
+                        fact["id"] = fact["id"] or stable_id("fact", item["id"], fact["field"], fact["value"])
+                parsed.append(item)
             if len({row["id"] for row in parsed}) != len(parsed):
                 raise ArtifactConflict(f"Duplicate IDs in {name}")
             result[kind] = parsed
         ids = {c["id"] for c in result["characters"]}
+        links = {c["id"]: c["same_as"] for c in result["characters"] if c["same_as"]}
+        for cid in links:
+            seen, current = set(), cid
+            while current in links:
+                if current in seen:
+                    raise ArtifactConflict(f"characters.yaml: cyclic same_as at {cid}")
+                seen.add(current)
+                current = links[current]
+                if current not in ids:
+                    raise ArtifactConflict(f"characters.yaml: same_as {current!r} is not a character ID")
         for kind in ("relations", "address"):
             if any(r["from_id"] not in ids or r["to_id"] not in ids for r in result[kind]):
                 raise ArtifactConflict(f"Unknown character IDs in {FILES[kind]}")
+        tracker = self.root / "versions/last-engine.json"
+        tracking = json.loads(tracker.read_text()) if tracker.exists() else {}
+        if not include_retired and tracking.get("retired"):
+            active = {}
+            for kind, records in result.items():
+                retired = {r["id"]: r for r in tracking["retired"].get(kind, [])}
+                active[kind] = [r for r in records if retired.get(r["id"]) != r]
+            # A user-directed same_as or retained edge keeps its referenced IDs usable.
+            needed = {r[field] for kind in ("address", "relations") for r in active[kind]
+                      for field in ("from_id", "to_id")}
+            needed |= {r["same_as"] for r in active["characters"] if r["same_as"]}
+            present = {r["id"] for r in active["characters"]}
+            active["characters"] += [r for r in result["characters"] if r["id"] in needed - present]
+            return active
         return result
+
+    def remember_engine(self, candidates, run_key):
+        """Backfill the pre-V2.1 engine baseline, never overwrite a newer baseline."""
+        path = self.root / "versions/last-engine.json"
+        if path.exists():
+            old = json.loads(path.read_text())
+            if old.get("run_key") == run_key and "candidates" not in old:
+                atomic_write(path, json_text({**old, "candidates": candidates}))
+
+    @staticmethod
+    def refresh_blocks(raw, name, kind, rows, candidates, baseline):
+        """Replace only unchanged, unapproved engine-owned records; retain raw human edits."""
+        replacements = {}
+        old = {r["id"]: MODELS[kind].model_validate(r).model_dump() for r in baseline}
+        fresh = {r["id"]: r for r in candidates}
+        for row in rows:
+            previous = old.get(row["id"])
+            if previous == row and row["id"] in fresh and row.get("origin") == "engine" and (
+                    row.get("status") != "approved" and not row.get("same_as")):
+                if MODELS[kind].model_validate(fresh[row["id"]]).model_dump() != row:
+                    replacements[row["id"]] = fresh[row["id"]]
+        if not replacements:
+            return raw, set()
+        if name.endswith(".yaml"):
+            nodes = yaml.compose(raw).value
+            lines = raw.splitlines(keepends=True)
+            offsets = [0]
+            for line in lines:
+                offsets.append(offsets[-1] + len(line))
+            spans = [(offsets[node.start_mark.line],
+                      offsets[nodes[i + 1].start_mark.line] if i + 1 < len(nodes) else len(raw))
+                     for i, node in enumerate(nodes)]
+        else:
+            decoder, offset, spans = json.JSONDecoder(), raw.index("[") + 1, []
+            for _ in rows:
+                while raw[offset].isspace() or raw[offset] == ",":
+                    offset += 1
+                start = offset
+                _, offset = decoder.raw_decode(raw, offset)
+                spans.append((start, offset))
+        refreshed = set()
+        for row, (start, stop) in reversed(list(zip(rows, spans, strict=True))):
+            if row["id"] not in replacements:
+                continue
+            if name.endswith(".yaml") and any(
+                    line.lstrip().startswith("#") for line in raw[start:stop].splitlines()):
+                continue  # A commented block may contain human work.
+            item = replacements[row["id"]]
+            text = (yaml.safe_dump([item], allow_unicode=True, sort_keys=False, width=120)
+                    if name.endswith(".yaml") else json.dumps(item, ensure_ascii=False, indent=2))
+            raw = raw[:start] + text + raw[stop:]
+            refreshed.add(row["id"])
+        return raw, refreshed
 
     def recover(self):
         path = self.root / "versions/publication.json"
@@ -76,37 +167,60 @@ class KnowledgeStore:
         plan["status"] = "done"
         atomic_write(path, json_text(plan))
 
-    def publish(self, candidates, *, run_key):
+    def publish(self, candidates, *, run_key, refresh=False):
         """Append new IDs only. Existing cards, approvals, comments and edits are untouched."""
         if self._snapshot is not None:
             raise ArtifactConflict("A frozen knowledge snapshot is read-only")
         self.recover()
-        existing = self.load()
+        existing = self.load(include_retired=True)
         updates, files = {}, {}
         tracker = self.root / "versions/last-engine.json"
-        previous_run = json.loads(tracker.read_text())["run_key"] if tracker.exists() else None
+        tracking = json.loads(tracker.read_text()) if tracker.exists() else {}
+        previous_run = tracking.get("run_key")
+        baseline = tracking.get("candidates", {})
+        retired = copy.deepcopy(tracking.get("retired", {}))
         for kind, name in FILES.items():
             path = self.root / name
             rows = {r["id"]: r for r in existing[kind]}
             new = [r for r in candidates[kind] if r["id"] not in rows]
-            updates[kind] = [r for r in candidates[kind] if r["id"] in rows
+            raw = path.read_text() if path.is_file() else ""
+            refreshed = set()
+            if refresh and previous_run != run_key:
+                raw, refreshed = self.refresh_blocks(
+                    raw, name, kind, list(rows.values()), candidates[kind], baseline.get(kind, []))
+                prior = {r["id"]: MODELS[kind].model_validate(r).model_dump()
+                         for r in baseline.get(kind, [])}
+                fresh_ids = {r["id"] for r in candidates[kind]}
+                archived = {r["id"]: r for r in retired.get(kind, [])}
+                for row in rows.values():
+                    if row["id"] not in fresh_ids and row == prior.get(row["id"]) and (
+                            row.get("origin") == "engine" and row.get("status") != "approved"
+                            and not row.get("same_as")):
+                        archived[row["id"]] = row
+                for cid in fresh_ids:
+                    archived.pop(cid, None)
+                retired[kind] = list(archived.values())
+            updates[kind] = [r for r in candidates[kind] if r["id"] in rows and r["id"] not in refreshed
                              and {k: v for k, v in r.items() if k != "status"} != {
                                  k: v for k, v in rows[r["id"]].items() if k != "status"}]
-            if not new and path.exists():
+            if not new and path.exists() and not refreshed:
                 continue
-            raw = path.read_text() if path.is_file() else ""
-            if name.endswith(".yaml"):
+            if not new:
+                payload = raw if raw.strip() else "[]\n"
+            elif name.endswith(".yaml"):
                 # Preserve user comments and all original entries byte-for-byte.
                 if not rows:
                     raw = "\n".join(line for line in raw.splitlines() if line.lstrip().startswith("#"))
                 payload = raw.rstrip() + ("\n" if raw.strip() else "") + yaml.safe_dump(
                     new, allow_unicode=True, sort_keys=False, width=120)
-            elif rows:
+            elif rows and new:
                 end = raw.rfind("]")
                 payload = raw[:end].rstrip() + ",\n" + ",\n".join(
                     json.dumps(r, ensure_ascii=False, indent=2) for r in new) + "\n]" + raw[end + 1:]
-            else:
+            elif not rows:
                 payload = json_text(new)
+            else:
+                payload = raw
             parsed = json.loads(payload) if name.endswith(".json") else yaml.safe_load(payload)
             # Reject unusual edited YAML layouts before preparing any publication.
             if not isinstance(parsed, list) or len(parsed) != len(rows) + len(new):
@@ -125,41 +239,99 @@ class KnowledgeStore:
             if not update_path.exists():
                 atomic_write(update_path, payload)
             # A review file may itself be user-edited; never replace it.
+        if previous_run != run_key:
+            atomic_write(tracker, json_text({"run_key": run_key, "candidates": candidates, "retired": retired}))
         final = self.load()
         RelationshipStore(self.root).sync(final["characters"], final["relations"])
-        if previous_run != run_key:
-            atomic_write(tracker, json_text({"run_key": run_key}))
         return final
 
     def visible(self, index, target, *, book, volume, names_until=None):
         knowledge = self.load()
-        cards = []
+        by_id = {c["id"]: c for c in knowledge["characters"]}
+        def canonical(cid):
+            while by_id[cid]["same_as"]:
+                cid = by_id[cid]["same_as"]
+            return cid
+        authorized_ids = {r[field] for kind in ("address", "relations") for r in knowledge[kind]
+                          if (r["status"] == "approved" or r["origin"] == "manual")
+                          and visible(r, index, names_until or target, book=book, volume=volume)
+                          for field in ("from_id", "to_id")}
+        cards = {}
         for card in knowledge["characters"]:
-            facts = [f for f in card["facts"] if visible(f, index, target, book=book, volume=volume)]
-            names = [f for f in card["facts"] if f["field"] in {"name", "alias"} and visible(
-                f, index, names_until or target, book=book, volume=volume)]
+            if not visible(card, index, names_until or target, book=book, volume=volume, trusted=True):
+                continue
+            trusted = card["status"] == "approved"
+            facts = [f for f in card["facts"] if visible(
+                f, index, target, book=book, volume=volume, trusted=trusted)]
+            names = [f for f in card["facts"] if f["field"] in {"name", "alias"}
+                     and name_like(f["value"]) and (f["field"] == "name" or trusted or
+                     f["origin"] == "manual" or f["confidence"] == "high") and visible(
+                         f, index, names_until or target, book=book, volume=volume, trusted=trusted)]
+            if (trusted or card["origin"] == "manual" or card["id"] in authorized_ids) and visible(
+                    card, index, names_until or target, book=book, volume=volume, trusted=True):
+                names = [{"value": card["label"], "known_at": "", "evidence": []}, *names]
             if not names:
                 continue
             # Keep facts time-versioned; exact duplicates are omitted in compact prompts.
             compact, seen = [], set()
-            for fact in sorted(facts, key=lambda f: position(index, f["known_at"])):
+            for fact in sorted(facts, key=lambda f: (f["valid_from"]["volume"],
+                                                   f["valid_from"]["chapter"], f["known_at"])):
                 key = (fact["field"], fact["value"])
                 if key not in seen:
-                    compact.append({k: fact[k] for k in ("field", "value", "evidence", "known_at", "confidence")})
+                    compact.append({**{k: fact[k] for k in (
+                        "field", "value", "evidence", "known_at", "confidence")},
+                        "review_required": review_reasons(fact, index, book=book)})
                     seen.add(key)
-            cards.append({"id": card["id"], "status": card["status"],
-                          "context_label": "APPROVED" if card["status"] == "approved" else "PROVISIONAL",
-                          "names": [{k: f[k] for k in ("value", "known_at", "evidence")} for f in names],
-                          "facts": compact})
-        ids = {card["id"] for card in cards}
-        address = [r for r in knowledge["address"] if r["from_id"] in ids and r["to_id"] in ids
-                   and visible(r, index, target, book=book, volume=volume)]
+            cid = canonical(card["id"])
+            view = cards.setdefault(cid, {"id": cid, "label": by_id[cid]["label"], "status": by_id[cid]["status"],
+                           "context_label": "APPROVED" if card["status"] == "approved" else "PROVISIONAL",
+                           "names": [], "facts": []})
+            view["names"].extend({
+                "value": f["value"], "evidence": f["evidence"],
+                "known_at": "" if trusted or f.get("origin") == "manual" or
+                f.get("valid_from", {}).get("volume", volume) < volume else f["known_at"]}
+                for f in names)
+            view["facts"].extend(compact)
+        ids = set(cards)
+        def edges(kind):
+            return [{**r, "from_id": canonical(r["from_id"]), "to_id": canonical(r["to_id"]),
+                     "review_required": review_reasons(r, index, book=book)}
+                    for r in knowledge[kind] if canonical(r["from_id"]) in ids and canonical(r["to_id"]) in ids
+                    and visible(r, index, target, book=book, volume=volume)]
+        address = edges("address")
         approved = {(r["from_id"], r["to_id"]) for r in address if r["status"] == "approved"}
         address = [r for r in address if r["status"] == "approved" or (
             r["from_id"], r["to_id"]) not in approved]
-        relations = [r for r in knowledge["relations"] if r["from_id"] in ids and r["to_id"] in ids
-                     and visible(r, index, target, book=book, volume=volume)]
-        return {"characters": cards, "address": address, "relations": relations}
+        return {"characters": list(cards.values()), "address": address, "relations": edges("relations")}
+
+    def hash_mismatches(self, index, *, book):
+        knowledge = self.load()
+        records = [f for c in knowledge["characters"] for f in c["facts"]]
+        records += knowledge["address"] + knowledge["relations"]
+        return [{"id": r["id"], "reason": "evidence_hash_mismatch"} for r in records
+                if review_reasons(r, index, book=book)]
+
+    def duplicates(self):
+        cards = self.load()["characters"]
+        result = []
+        for first, second in combinations(cards, 2):
+            def surfaces(card):
+                return {normalized(card["label"]), *(normalized(f["value"]) for f in card["facts"]
+                        if f["field"] in {"name", "alias"} and name_like(f["value"]))}
+            a, b = surfaces(first), surfaces(second)
+            shared = a & b
+            tokens = any(set(x.split()) <= set(y.split()) or set(y.split()) <= set(x.split())
+                         for x in a for y in b)
+            if not shared and not tokens:
+                continue
+            result.append({"ids": [first["id"], second["id"]],
+                           "labels": [first["label"], second["label"]],
+                           "reason": "shared name/alias" if shared else "overlapping name tokens",
+                           "evidence": list(dict.fromkeys(
+                               [*first["mentions"][:2], *second["mentions"][:2],
+                                *(sid for c in (first, second) for f in c["facts"]
+                                  if f["field"] in {"name", "alias"} for sid in f["evidence"][:1])]))[:6]})
+        return result
 
     def review(self, index, *, book, volume):
         knowledge = self.load()
@@ -167,10 +339,26 @@ class KnowledgeStore:
                  "Whole extracted-volume review; may contain later revelations. "
                  "Edit characters.yaml / address.yaml directly and set status: approved.",
                  "Existing entries are never overwritten on rerun. Proposed updates, if any, "
-                 "are separate files in this directory.", ""]
+                  "are separate files in this directory.", ""]
+        duplicates = self.duplicates()
+        mismatches = self.hash_mismatches(index, book=book)
+        lines += ["## Possible duplicate IDs — review only",
+                  "Set `same_as: target_id` on the duplicate card to explicitly link identities. "
+                  "No candidate is merged automatically; source records and evidence are retained."]
+        for pair in duplicates:
+            lines.append(f"- `{pair['ids'][0]}` / `{pair['ids'][1]}`: "
+                         f"{html.escape(' / '.join(pair['labels']))}; {pair['reason']}; "
+                         f"evidence: {', '.join(pair['evidence']) or 'manual labels; no source evidence'}")
+        if not duplicates:
+            lines.append("- No duplicate candidates found by the conservative name-overlap check.")
+        lines += ["", "## Source hash review flags"]
+        lines += [f"- `{item['id']}`: {item['reason']}" for item in mismatches] or ["- None."]
+        lines.append("")
         scored = []
         for card in knowledge["characters"]:
-            names = {f["value"] for f in card["facts"] if f["field"] in {"name", "alias"}}
+            names = {f["value"] for f in card["facts"] if f["field"] in {"name", "alias"}
+                     and name_like(f["value"])}
+            names.add(card["label"])
             count = 0
             for row in index.values():
                 spans = sorted({(match.start(), match.end()) for name in names for match in re.finditer(
@@ -188,7 +376,7 @@ class KnowledgeStore:
         for count, card in sorted(scored, key=lambda pair: (-pair[0], pair[1]["id"]))[:25]:
             facts = card["facts"]
             lines += [f"## {esc(card['label'])} — {count} name mentions",
-                      f"`{card['id']}` · **{card['status']}**"]
+                      f"`{card['id']}` · **{card['status']}** · same_as: {card['same_as'] or 'null'}"]
             for label, fields in (
                     ("Aliases / possible typos", {"alias", "possible_typo"}),
                     ("Gender / age / role / POV", {"gender", "age", "role", "pov"}),
@@ -197,7 +385,8 @@ class KnowledgeStore:
                 selected, seen = [], set()
                 for fact in facts:
                     key = (fact["field"], fact["value"])
-                    if fact["field"] in fields and key not in seen:
+                    if fact["field"] in fields and key not in seen and (
+                            fact["field"] not in {"alias", "possible_typo"} or name_like(fact["value"])):
                         selected.append(f"{fact['field']}: {esc(fact['value'])} "
                                         f"({', '.join(fact['evidence'][:2])})")
                         seen.add(key)
@@ -229,6 +418,7 @@ class KnowledgeStore:
             atomic_write(path, payload)
             atomic_write(tracker, json_text({"hash": _hash(path)}))
         return {"path": str(path), "characters": len(knowledge["characters"]),
+                "duplicate_candidates": len(duplicates), "hash_mismatch_review": len(mismatches),
                 "address_pairs": len(knowledge["address"]),
                 "proposed_characters": sum(c["status"] == "proposed" for c in knowledge["characters"]),
                 "proposed_address_pairs": sum(c["status"] == "proposed" for c in knowledge["address"])}

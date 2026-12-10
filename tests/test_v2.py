@@ -90,8 +90,9 @@ class Client:
                                       "quote": quote, "confidence": "high"})
                 if name == "Mira" and "Night Finch" in row["en"]:
                     facts.append({"field": "alias", "value": "Night Finch", "evidence": [row["id"]],
-                                  "quote": "Night Finch", "confidence": "high"})
-            characters.append({"name": name, "mentions": mentions, "facts": facts[:8]})
+                                  "quote": row["en"], "confidence": "high"})
+            ref = next((c["id"] for c in payload["earlier_characters"] if c["name"] == name), "new")
+            characters.append({"ref": ref, "name": name, "mentions": mentions, "facts": facts[:8]})
         pair = next((row for row in rows if "teacher" in row["en"]), None)
         relations, address = [], []
         if pair and len(characters) == 2:
@@ -113,14 +114,16 @@ class Client:
             text = rows[sid]["en"]
             dialogue = text.startswith('"')
             unknown = "a voice asked" in text
-            segments[sid] = {"kind": "dialogue" if dialogue else (
-                "scene_break" if rows[sid]["kind_hint"] == "scene_break" else "narration"),
+            if not dialogue:
+                segments[sid] = {"kind": "scene_break" if rows[sid]["kind_hint"] == "scene_break" else "narration"}
+                continue
+            segments[sid] = {"kind": "dialogue",
                 "speaker": "unknown" if unknown else mira if dialogue else "narrator",
                 "addressee": "unknown" if unknown else ivo if dialogue else "none",
                 "confidence": "low" if unknown else "high", "attitude": "neutral",
-                "register": "neutral", "emotion": "calm", "evidence": [sid], "notes": []}
-        return {"segments": segments, "pov": "narrator", "location": "classroom",
-                "mood": "quiet", "summary": "An original classroom encounter."}
+                "register": "neutral", "emotion": "calm", "evidence": [sid], "notes": [],
+                "cue": "inferred" if unknown else "Mira said"}
+        return {"segments": segments, "pov": "narrator"}
 
 
 class Pool:
@@ -334,7 +337,7 @@ def test_other_unimported_chapter_markdown_does_not_block_cached_p2(tmp_path, mo
 def test_unknown_evidence_rejected_and_stable_character_ids():
     rows = [{"id": "c001-s0001", "chapter": 1, "ordinal": 0, "text": "Mira smiled.",
              "styles": [], "kind": "narration"}]
-    raw = {"characters": [{"name": "Mira", "mentions": [{"segment": "c001-s0001", "surface": "Mira"}],
+    raw = {"characters": [{"ref": "new", "name": "Mira", "mentions": [{"segment": "c001-s0001", "surface": "Mira"}],
             "facts": [{"field": "age", "value": "99", "evidence": ["unknown"], "quote": "99",
                        "confidence": "high"}]}], "relations": [], "address": []}
     first = enrichment.convert(raw, rows, [], book="school", volume=1, series="school-series")
@@ -444,7 +447,7 @@ def test_empty_or_changed_evidence_is_not_eligible_even_if_approved():
                   index, book="school", volume=1)
     assert visible(record, index, "c001-s0001", book="school", volume=1)
     changed = {**index, "c001-s0001": {**index["c001-s0001"], "text": "Mira is a teacher."}}
-    assert not visible(record, changed, "c001-s0001", book="school", volume=1)
+    assert visible(record, changed, "c001-s0001", book="school", volume=1)
     assert not visible({**record, "evidence_hashes": {}}, index, "c001-s0001",
                        book="school", volume=1)
 

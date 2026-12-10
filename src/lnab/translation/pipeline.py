@@ -1,5 +1,6 @@
 """Shared V2 application backend. P1 -> whole-volume E1 -> chapter-scoped P2 only."""
 from pathlib import Path
+import json
 from time import perf_counter
 
 from lnab.catalog import connect
@@ -7,7 +8,7 @@ from lnab.cache import StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.storage import data_hash, file_hash, validate_id
 from lnab.services.profiles import LLMProfile
-from lnab.translation import analysis, enrichment, scenes
+from lnab.translation import analysis, attribution, enrichment, scenes
 from lnab.translation.contracts import Address, Character, Relation
 from lnab.translation.pass_state import PassState, identity
 
@@ -100,6 +101,16 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     if action == "scenes":
         return result
     profile = accepted_model(ctx, selection, work)
+    series = work / "series" / ctx.series_id
+    store = KnowledgeStore(series)
+    old_merge = ctx.state.job("v2-merge", "e1_merge")
+    if old_merge and old_merge.get("result_json"):
+        outputs = json.loads(old_merge["result_json"])["outputs"]
+        old_path = next((p for p in outputs if p.endswith("/result.json")), None)
+        if old_path:
+            ctx.state.verify_file(old_path)
+            old_result = json.loads(ctx.paths.path(old_path).read_text())
+            store.remember_engine(old_result["candidates"], Path(old_path).parent.name)
     root = Path(ctx.root)
     style = (root / "config/style.yaml").read_text()
     rubric = (root / "config/prompts/address_rubric.md").read_text()
@@ -107,16 +118,28 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     prompts = {name: file_hash(root / path) for name, path in {
         "extract": "config/prompts/enrich.md", "rubric": "config/prompts/address_rubric.md",
         "style": "config/style.yaml"}.items()}
+    first_sid = source["segments"][0]["id"]
+    initial = store.visible({r["id"]: r for r in source["segments"]}, first_sid,
+                            book=ctx.paths.root.name, volume=ctx.volume)
+    raw_cards = {c["id"]: c for c in store.load()["characters"]}
+    initial_registry = [{"id": c["id"], "name": c["label"],
+                         "aliases": [n["value"] for n in c["names"] if n["value"] != c["label"]],
+                         "facts": []} for c in initial["characters"] if
+                        raw_cards[c["id"]]["origin"] == "manual" or
+                        raw_cards[c["id"]]["status"] == "approved" or any(
+                            f["valid_from"]["volume"] < ctx.volume for f in raw_cards[c["id"]]["facts"])]
     extract_id = identity(ctx, enrichment.STAGE_VERSION, prompts=prompts, profile=profile,
                           inputs={"chapters": hashes, "source": data_hash(source)},
                           options={"max_window_segments": enrichment.MAX_WINDOW_SEGMENTS,
-                                   "overlap": enrichment.OVERLAP, "bootstrap": enrichment.BOOTSTRAP})
+                                    "overlap": enrichment.OVERLAP, "bootstrap": enrichment.BOOTSTRAP,
+                                    "initial_registry": initial_registry})
     extract_state = PassState(ctx, "e1_extract", "v2-e1", extract_id, explicit=explicit,
                               affected=changed_range(ctx, "e1_extract", "v2-e1", hashes, numbers))
     if action == "analyze" and not extract_state.cached:
         raise ValueError("E1 must be completed before P2; run enrich first")
     extracted = enrichment.run(extract_state, source, profile, extract_prompt,
-                               series=ctx.series_id, book=ctx.paths.root.name, volume=ctx.volume)
+                                series=ctx.series_id, book=ctx.paths.root.name, volume=ctx.volume,
+                                initial_registry=initial_registry)
     merge_id = identity(ctx, enrichment.MERGE_VERSION, prompts={}, inputs={"extraction": extract_state.key})
     merge_state = PassState(ctx, "e1_merge", "v2-merge", merge_id, explicit=explicit, affected=numbers)
     if merge_state.cached:
@@ -127,9 +150,7 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
         for kind, model in (("characters", Character), ("address", Address), ("relations", Relation)):
             candidates[kind] = [model.model_validate(item).model_dump() for item in candidates[kind]]
         merged = merge_state.finish({"candidates": candidates, "merge_seconds": perf_counter() - start})
-    series = work / "series" / ctx.series_id
-    store = KnowledgeStore(series)
-    published = store.publish(merged["candidates"], run_key=merge_state.key)
+    published = store.publish(merged["candidates"], run_key=merge_state.key, refresh=explicit)
     index = {row["id"]: row for row in source["segments"]}
     review = store.review(index, book=ctx.paths.root.name, volume=ctx.volume)
     result["e1"] = {key: value for key, value in extracted.items() if key not in {"windows", "candidates"}}
@@ -143,13 +164,18 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
         _check_source_views(ctx, [number])
         chapter_store = store.snapshot()
         selected_scenes = [scene for scene in all_scenes if scene["chapter"] == number]
-        windows = analysis.plan_windows(selected_scenes)
+        # Per-target context identity is independent of measured adaptive window
+        # sizes and includes every visibility cutoff actually used by the pass.
+        windows = [{"scene_ids": scene["segments"], "targets": [sid]}
+                   for scene in selected_scenes for sid in scene["segments"]]
         contexts = [analysis.context_for(chapter_store, index, w["scene_ids"], w["targets"],
                                          book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
         p2_id = identity(ctx, analysis.STAGE_VERSION, prompts={**prompts, "analysis": file_hash(
             root / "config/prompts/scene_analysis.md")}, profile=profile,
             inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
-            context={"knowledge": data_hash(contexts)}, options={"window_segments": analysis.WINDOW_SEGMENTS})
+                        context={"knowledge": data_hash(contexts)}, options={
+                            "calibration_segments": analysis.WINDOW_SEGMENTS,
+                            "window_policy": "measured-output-v1", "output_budget_fraction": .75})
         p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
         analyzed = analysis.run(p2, selected_scenes, source, chapter_store, profile, p2_prompt,
                                 book=ctx.paths.root.name, volume=ctx.volume)
@@ -171,4 +197,8 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
                      for n, data in results.items()}
     result["p2_audit"] = str(ctx.paths.path(relative))
     result["p2_audit_samples"] = count
+    result["attribution_check"] = attribution.generate(
+        work / "v2/attribution-check.md", results, source,
+        {c["id"]: c["label"] for c in published["characters"]}, audit_key)
+    result["knowledge_hash_mismatch_review"] = len(store.hash_mismatches(index, book=ctx.paths.root.name))
     return result

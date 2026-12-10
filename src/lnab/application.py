@@ -441,3 +441,53 @@ def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
             if ctx.v2_active and not isinstance(exc, StaleWork):
                 ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
             raise
+
+
+def score_attribution(path: Path, *, complete=False):
+    """Read user ticks only; never mutate knowledge, revisions or approvals."""
+    from lnab.translation.attribution import score
+    return score(path.expanduser().resolve(), complete=complete)
+
+
+def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root: Path, work: Path):
+    """V2.1 one-time private snapshot; old pass directories remain in place."""
+    import json
+    import sqlite3
+    from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        destination = work / "v2.1/before"
+        manifest_path = destination / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text())
+            if manifest["book_id"] != book_id:
+                raise ArtifactConflict("V2.1 before snapshot belongs to another book")
+            for name, digest in manifest["old_analysis"].items():
+                if file_hash(ctx.paths.root / name) != digest:
+                    raise ArtifactConflict(f"Previous V2 output changed: {name}")
+            return str(manifest_path)
+        series = work / "series" / ctx.series_id
+        archived = {}
+        for path in series.rglob("*"):
+            if not path.is_file() or path.suffix in {".db", ".db-wal", ".db-shm"}:
+                continue
+            relative = path.relative_to(series)
+            target = destination / "series" / relative
+            if target.exists() and file_hash(target) != file_hash(path):
+                raise ArtifactConflict(f"Interrupted before snapshot conflicts: {relative}")
+            if not target.exists():
+                atomic_write(target, path.read_bytes())
+            archived[str(relative)] = file_hash(target)
+        database = destination / "state.db"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        if not database.exists():
+            with sqlite3.connect(ctx.state.path) as src, sqlite3.connect(database) as dst:
+                src.backup(dst)
+        analysis = {str(p.relative_to(ctx.paths.root)): file_hash(p)
+                    for p in ctx.paths.path("analysis/v2").rglob("*") if p.is_file()}
+        atomic_write(manifest_path, json_text({
+            "book_id": book_id, "old_analysis": analysis, "series_snapshot": archived,
+            "heads": {str(n): ctx.state.head(n) for n in range(1, 11)},
+            "jobs": ctx.state.jobs()}))
+        return str(manifest_path)
