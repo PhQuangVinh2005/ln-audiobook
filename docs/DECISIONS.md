@@ -706,3 +706,19 @@ relevant human edits mark the output STALE and require explicit regeneration,
 rather than mixing policies. Targeted V2 tests: **21 pass**, pinned lint passes.
 No inference prompt/profile/source data changes are required for unchanged saved
 work. Existing completed checkpoints remain eligible for reuse.
+
+### V2 local-service failure recovery — 2026-12-10
+
+During resumed chapter-2 P2 window 10 the owned llama-server aborted with CUDA
+"launch timed out"; the kernel recorded NVIDIA watchdog Xid 8. Its request ended
+with a disconnect followed by two refused connections. Completed windows and all
+three failed-attempt records were retained. This is not evidence of an OOM or a
+model-quality failure. No driver, system package, model, profile or GPU setting
+was changed.
+
+A transport-only failed batch can now be retried on a later explicit invocation
+after a fresh local service starts, without overwriting old attempts/outcomes.
+Each invocation remains bounded to three attempts; valid completed inference
+and deterministic output failures are still reused, not discarded. Regression
+tests verify recovery, retained failed-attempt hashes/mtimes and zero-call
+completed reruns. Full suite **136 passes**, pinned Ruff 0.14.2 passes.

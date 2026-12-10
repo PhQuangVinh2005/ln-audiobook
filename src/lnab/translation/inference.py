@@ -41,7 +41,18 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
     measured = client.prompt_tokens(prompt, text)
     if measured > input_ceiling or measured + output_ceiling + 2048 > profile.context:
         raise OutputOverflow("Input window exceeds accepted pass ceiling")
-    for attempt in range(3):
+    # A new explicit invocation may recover a FAILED transport-only batch after
+    # the local service has been restarted. Retain every old attempt/outcome;
+    # successful results and deterministic output failures are never discarded.
+    base = 0
+    while True:
+        previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + 3)]
+        if all(row and row.get("transport_error") for row in previous):
+            base += 3
+        else:
+            break
+    for offset in range(3):
+        attempt = base + offset
         ctx.cancel_check()
         checkpoint = f"attempts/{name}-{attempt}.json"
         response = pass_state.read(checkpoint)
@@ -69,7 +80,7 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
         except (ValueError, KeyError, TypeError) as exc:
             pass_state.save(f"outcomes/{name}-{attempt}.json",
                             {**outcome, "passed": False, "reason": str(exc)})
-            if attempt == 2:
+            if offset == 2:
                 raise ValueError(f"{name}: failed after 3 attempts ({exc})") from exc
             continue
         pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": True, "reason": ""})

@@ -496,3 +496,28 @@ def test_edit_during_analysis_never_mixes_knowledge_snapshots(tmp_path, monkeypa
     execute(s, root, work, pool, action="analyze", chapters="1", explicit=True)
     assert ctx.state.job("ch001", "p2_analysis")["status"] == "DONE"
     assert ctx.state.head(1) is None
+
+
+def test_failed_transport_batch_can_resume_without_erasing_failed_attempts(tmp_path, monkeypatch):
+    import httpx
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    original = pool.client.request
+
+    def disconnected(*args, **kwargs):
+        raise httpx.ConnectError("synthetic local service exited")
+
+    with monkeypatch.context() as m:
+        m.setattr(pool.client, "request", disconnected)
+        with pytest.raises(ValueError, match="failed after 3 attempts"):
+            execute(s, root, work, pool, action="enrich")
+    assert ctx.state.job("v2-e1", "e1_extract")["status"] == "FAILED"
+    attempts = list(ctx.paths.path("analysis/v2/e1_extract").glob("**/attempts/*.json"))
+    assert len(attempts) == 3
+    saved = {p: (file_hash(p), p.stat().st_mtime_ns) for p in attempts}
+    monkeypatch.setattr(pool.client, "request", original)
+    result = execute(s, root, work, pool, action="enrich")
+    assert result["e1"]["failures"] == 3 and result["e1"]["retries"] == 3
+    assert saved == {p: (file_hash(p), p.stat().st_mtime_ns) for p in attempts}
+    count = len(pool.client.calls)
+    assert execute(s, root, work, pool, action="enrich")["model_calls_this_run"] == 0
+    assert len(pool.client.calls) == count
