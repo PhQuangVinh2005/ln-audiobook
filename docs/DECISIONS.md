@@ -996,3 +996,14 @@ profile. Final actual accuracy, semantic span labels, review strata and times
 remain pending the explicitly authorized fresh run.
 Implementation checks: **168 synthetic tests pass**, pinned Ruff **0.14.2**
 passes, and dependency checks pass in all three environments.
+
+### V2.2 long-window validation recovery
+
+The fresh run completed two extraction windows, then exhausted three attempts
+on an existing registry character incorrectly emitted as ref:new. No GPU or
+transport failure occurred. Inspection showed system-prefix-only feedback was
+ignored near the long input ceiling. Retain the successful windows and all
+failed request/attempt evidence. Retry temperature is now 0.15 (first attempt
+still 0), with the failure reason and registry reminder repeated after source
+data. Explicit resume may create one new bounded three-attempt batch while
+preserving the old exhausted batch. No automatic ref repair/identity merge.

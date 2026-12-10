@@ -10,6 +10,7 @@ from lnab.storage import data_hash
 class PassState:
     def __init__(self, ctx, stage, unit, identity, *, explicit=False, affected=None):
         self.ctx, self.stage, self.unit = ctx, stage, unit
+        self.explicit = explicit
         self.key = identity.key
         self.base = f"analysis/v2/{stage}/{unit}/{identity.key}"
         self.writer = ctx.writer(stage, unit)

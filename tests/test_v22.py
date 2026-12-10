@@ -226,3 +226,32 @@ def test_identity_lookahead_cannot_cross_scene_or_chapter(tmp_path):
         {"id": "name", "field": "name", "value": "Mira Vale", **claim}]}])
     view = store.visible(index, source[0]["id"], names_until=source[1]["id"], book="school", volume=1)
     assert view["characters"] == []
+
+
+def test_explicit_resume_retains_exhausted_validation_batch(tmp_path, monkeypatch):
+    from lnab.storage import file_hash
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    original = pool.client.request
+    count = 0
+    def fail_three(prompt, text, **kwargs):
+        nonlocal count
+        count += 1
+        if count <= 3:
+            return {"finish_reason": "stop", "content": "not JSON", "reasoning": "", "seconds": .1}
+        assert "validation_feedback" in json.loads(text)
+        return original(prompt, text, **kwargs)
+    monkeypatch.setattr(pool.client, "request", fail_three)
+    with pytest.raises(ValueError, match="failed after 3"):
+        execute(s, root, work, pool, action="enrich")
+    saved = {p: (file_hash(p), p.stat().st_mtime_ns) for p in
+             ctx.paths.path("analysis/v2/e1_extract").glob("**/attempts/*.json")}
+    # Only the first resumed call needs feedback; later independent windows do not.
+    def recover(prompt, text, **kwargs):
+        nonlocal count
+        if count == 3:
+            assert "validation_feedback" in json.loads(text)
+        count += 1
+        return original(prompt, text, **kwargs)
+    monkeypatch.setattr(pool.client, "request", recover)
+    execute(s, root, work, pool, action="enrich", explicit=True)
+    assert saved == {p: (file_hash(p), p.stat().st_mtime_ns) for p in saved}

@@ -171,7 +171,7 @@ def test_compact_rows_unlisted_and_cue_caps():
         validate_schema(data, schema)
 
 
-def test_retry_feedback_is_sent_and_requests_remain_greedy(tmp_path, monkeypatch):
+def test_retry_feedback_is_sent_and_only_first_attempt_is_greedy(tmp_path, monkeypatch):
     s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
     pool.client.fail_once = True
     prompts, options = [], []
@@ -183,7 +183,9 @@ def test_retry_feedback_is_sent_and_requests_remain_greedy(tmp_path, monkeypatch
     monkeypatch.setattr(pool.client, "request", record)
     execute(s, root, work, pool, action="enrich")
     assert "previous response failed validation" in prompts[1]
-    assert "Expecting value" in prompts[1] and all(k["temperature"] == 0 for k in options)
+    assert "Expecting value" in prompts[1] and options[0]["temperature"] == 0
+    assert options[1]["temperature"] == .15
+    assert "validation_feedback" in pool.client.calls[1]
 
 
 def test_generated_refresh_archives_old_but_preserves_approval_and_comments(tmp_path):

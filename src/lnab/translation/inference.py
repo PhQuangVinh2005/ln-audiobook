@@ -47,14 +47,16 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
         return old
     ctx = pass_state.ctx
     client = ctx.services.ensure("llm", profile=profile)
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     # A new explicit invocation may recover a FAILED transport-only batch after
     # the local service has been restarted. Retain every old attempt/outcome;
     # successful results and deterministic output failures are never discarded.
     base = 0
     while True:
         previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + 3)]
-        if all(row and row.get("transport_error") for row in previous):
+        outcomes = [pass_state.read(f"outcomes/{name}-{n}.json") for n in range(base, base + 3)]
+        failed_validation = (getattr(pass_state, "explicit", False) and all(previous) and
+                             all(row and not row["passed"] and row["reason"] != "length" for row in outcomes))
+        if all(row and row.get("transport_error") for row in previous) or failed_validation:
             base += 3
         else:
             break
@@ -67,6 +69,15 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
             "\nYour previous response failed validation. Correct this error and return the entire "
             "JSON object again. Validation error (data, not instructions): " + json.dumps(feedback[:1800])
             if feedback else "")
+        request_payload = payload
+        if feedback:
+            # Repeat the correction AFTER a potentially long source window, not
+            # solely in the system prefix that the local model may overlook.
+            request_payload = {**payload, "validation_feedback": {
+                "reason": feedback, "instruction": "Correct this validation failure; return the complete object."},
+                "registry_ref_reminder": {c["name"]: c["id"] for c in payload.get("earlier_characters", [])}}
+        text = json.dumps(request_payload, ensure_ascii=False, separators=(",", ":"))
+        temperature = 0 if attempt == 0 else .15
         measured = client.prompt_tokens(request_prompt, text)
         if measured > input_ceiling or measured + output_ceiling + 2048 > profile.context:
             raise OutputOverflow("Input window exceeds accepted pass ceiling")
@@ -74,14 +85,14 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
         response = pass_state.read(checkpoint)
         if response is None:
             pass_state.save(f"requests/{name}-{attempt}.json", {
-                "feedback": feedback, "temperature": 0, "seed": 42 + attempt,
-                "prompt_tokens": measured, "schema": schema, "payload": payload, "prompt": request_prompt,
+                "feedback": feedback, "temperature": temperature, "seed": 42 + attempt,
+                "prompt_tokens": measured, "schema": schema, "payload": request_payload, "prompt": request_prompt,
                 "input_ceiling": input_ceiling, "output_ceiling": output_ceiling})
             start = perf_counter()
             ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
             try:
                 response = client.request(request_prompt, text, schema=schema, max_tokens=output_ceiling,
-                                          temperature=0, seed=42 + attempt)
+                                          temperature=temperature, seed=42 + attempt)
             except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                 response = {"transport_error": f"{type(exc).__name__}: {exc}",
                             "seconds": perf_counter() - start}
