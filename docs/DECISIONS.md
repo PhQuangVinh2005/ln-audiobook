@@ -1024,3 +1024,164 @@ responses/outcome reasons are immutable and are not rewritten under corrected
 schemas. Successful E1/E1b and chapter 1/2 P2 remain cached; resume only unfinished
 chapter-3 work. Regression tests reproduce both a partial failed batch and the
 legacy child-only split history. **172 tests pass**, pinned Ruff 0.14.2 passes.
+
+## V2.2 measured stop — 2026-12-10
+
+The authorized regeneration completed with source version 1, P1 version 2,
+E1/merge/P2 versions 3 and E1b version 1. All eight scoped jobs are DONE.
+**Engineering preservation/coverage checks pass; semantic accuracy is not a
+quality pass.** Stop before V3. No output was manually corrected or approved.
+
+### Step-0 recap and gold comparison
+
+Diagnosis was reported before coding. All **16/16** V2.1 active cards had zero
+aliases. An audited lower-bound check found **3/23** short-name-only target
+windows with four missing character/window cases: one lexical-only and three
+also affected by temporal visibility. For the user's explicit-tag example,
+the correct speaker was allowed by the original enum; unknown was the model's
+raw answer, not a validator substitution. Only two earlier context segments
+were provided, the other participant was absent and nearby emphasis was
+offset-only. Reconstructed payload/schema and fingerprints remain private
+under `work/v2.2/diagnosis/`.
+
+The user-corrected private gold excludes one ambiguous item: **39** scored
+items. Uncorrected items retain the user's accepted original predictions.
+The unchanged gold was never supplied to inference.
+
+| Known-regression metric | V2.1 | V2.2 |
+| --- | ---: | ---: |
+| Joint speaker AND addressee | **25/39 (64.10%)** | **26/39 (66.67%)** |
+| Joint attribution plus expected kind/channel | 25/39 (64.10%) | 25/39 (64.10%) |
+| Chapter 1 attribution | 5/13 | 8/13 |
+| Chapter 2 attribution | 10/13 | 9/13 |
+| Chapter 3 attribution | 10/13 | 9/13 |
+
+Six attribution errors were fixed but five previously accepted pairs regressed:
+net **one** additional correct pair. Fewer unknowns did not imply reliably
+correct attribution. This is a known regression diagnostic, not held-out
+accuracy, a training set, a promotion threshold or a chapter approval.
+Optional thinking-on A/B was **not run**; all live inference stayed thinking OFF.
+
+### E1 / E1b times and knowledge
+
+E1 covers **1,934 extracted segments** across the whole imported volume. Fifteen
+image-only pages remain unavailable; no OCR. It completed **24 output windows /
+45 request attempts**, with **4 splits**, **21 failed attempts** and **17 retries**.
+The failures were nineteen registry-ref validation failures and two output
+exhaustions; two additional input-budget splits account for the four total.
+
+Cumulative E1 request time, including failed attempts across invocations:
+**2,091.794 s / 34.86 min**. The completing invocation's extraction wall field is
+**1,763.722 s / 29.40 min** because it reused earlier windows; it is not a fresh
+end-to-end extraction time. Final deterministic merge: **0.032189 s**.
+E1b: **121.916 s / 2.03 min** request time, **125.017 s** wall time, three
+requests/shards, zero splits/failures/retries. It retained **14 review-only
+proposals**, rejected 23 unsupported claims and applied **zero** suggestions.
+
+E1 rejected **105 candidate claims**, including **35 surfaces** and **9 address
+pairs** (four third-person-only other terms, five lacking literal support).
+Another **13 address duplicates** were suppressed deterministically. Active
+knowledge contains **15 entities**, **25 distinct entity/alias surfaces**,
+**22 address proposals**, **4 personas**, **2 groups**, **8 duplicate candidates**
+and **0 source-hash review mismatches**. Three cards still have zero aliases.
+All cards/address entries remain proposed; no automatic identity union.
+
+There are three proposed persona_of records and one unlinked persona. Exact
+labels, IDs, revealed_at, known_by, evidence and per-link concerns are in the
+private character review and `work/v2.2/semantic-review.md`. Important limitations:
+one extracted link mistakes a suspected identity for an established reveal;
+another has a later-than-appropriate revealed_at after later-window replacement.
+The school-net avatars and recurring parent requested in G8/G9 were **not**
+successfully extracted as entities in this run. E1b also confuses person/persona
+same_as and some registry IDs. These requests are supported by the contracts
+and prompts, but **real output completeness/correctness remains unmet**.
+Do not approve or silently repair these saved proposals.
+
+### P2 request times, unknowns and span coverage
+
+All **592/592** chapter 1-3 segments completed. The times below are cumulative
+persisted request time including failed attempts and previous invocations,
+excluding shutdown/debug pauses, E1/E1b and model startup.
+
+| Chapter | Segments | Request seconds / minutes | Unknown speaker | Unknown addressee | Splits | Cast |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 130 | 212.325 / **3.54 min** | 1/27 (3.70%) | 0/17 | 0 | 4 |
+| 2 | 272 | 787.856 / **13.13 min** | 1/127 (0.79%) | 0/109 | 4 | 5 |
+| 3 | 190 | 662.922 / **11.05 min** | 6/88 (6.82%) | 6/82 (7.32%) | 1 | 7 |
+
+Overall eligible unknown rates: **8/242 (3.31%) speakers**, **6/208 (2.88%)
+addressees**. Eligibility is model-kind-dependent and changed between versions.
+V2.1 was 37/228 and 26/204 respectively, not directly interchangeable
+denominators. Some reduced unknowns are demonstrably wrong named guesses.
+
+P2 used **49 request attempts / 31 successful output windows**: six/sixteen/nine
+successful windows by chapter. All **18 failed attempts** were the required-
+channel schema mismatch, with thirteen recorded retries and five input-budget
+splits, not GPU failures or P2 output exhaustion. The final corrected mandatory-
+channel requests completed without further channel omission. Completing-invocation
+wall fields are 214.100 / 794.334 / 263.482 seconds; the last reuses interrupted
+work. Do not report the last 4.39-minute wall field as a fresh chapter-3 time.
+
+No P2 window could fit the entire scene together with marked/plain source and
+knowledge; bounded same-scene context was used, with 85-117 / 74-108 / 44-78
+read-only context segments by chapter. Target windows were planned at 24-32,
+with explicit smaller remainders and retained legacy splits. The last resume
+used 22,528 planned input tokens to reserve retry headroom inside the accepted
+23,552 ceiling. Only the unfinished work used the corrected planner/schema;
+valid earlier windows were preserved, not rerun for cosmetic uniformity.
+
+**215/215 italic ranges labelled (100% structural coverage)**:
+
+| Label | Count |
+| --- | ---: |
+| thought | 118 |
+| neurospeak | 66 |
+| recorded_message | 6 |
+| recalled_speech | 0 |
+| dream_voice | 0 |
+| sfx | 10 |
+| emphasis | 7 |
+| term_or_title | 8 |
+
+Per-chapter coverage: **33/33, 104/104, 78/78**. Dialogue channels: **175 spoken,
+33 neurospeak**, zero message/recalled. Inferred cues: **112**; invalid supplied
+cue quotes: **2**. unlisted speakers/addressees: **0/0**. Coverage is not label
+accuracy: inspection found dream speech labelled thought and an overbroad POV
+fallback, as well as wrong avatar participants and mixed-kind errors. Zero
+dream/recalled labels does not prove those phenomena absent.
+
+### New review and reproducible scoring
+
+- Whole-volume character/alias/persona/consolidation review, with inline source
+  emphasis: `work/series/accel-world/review/characters.md` (spoilers).
+- New `work/v2/attribution-check.md`: **40 different IDs**, no overlap with the
+  prior 40. Strata overlap: **30 italic items** across six labelled types,
+  **14 untagged-dialogue**, **9 neurospeak**, **7 avatar/persona-context** items.
+  All required strata pass. All checkboxes remain blank.
+- Complete per-span labels:
+  `work/books/accel-world-v01/analysis/v2/audits/27a7ebf5ff3146e2725e7de91f8a2be903d6e629074902ea15f22792c59e5b9c/italic-spans.md`.
+- Private gold: `work/v2/attribution-gold.yaml`; exact comparison and per-item
+  outcomes: `work/v2.2/gold-comparison.json`. Score current P2 without inference
+  using `lnab attribution-regression accel-world-v01`.
+- Human ticks: `lnab attribution-score work/v2/attribution-check.md --complete`
+  only after reviewing every item. Before that, accuracy remains null.
+- Run evidence: `work/v2.2/acceptance-final.json`, `work/v2.2/run.log`;
+  candid semantic findings: `work/v2.2/semantic-review.md`.
+
+### Final preservation / checks / STOP
+
+**589 old V2/V2.1 files** retain original hashes AND mtimes. The channel-fix
+resume also preserved **972 pre-resume files**, including completed V2.2 work
+and failed attempts. Old editable knowledge, reviews, original 40-item check
+and job-state snapshot remain under `work/v2.2/before/`; no old files deleted.
+All **107 protected files**, revision heads and the gold file remain unchanged.
+The final unchanged rerun made **zero model calls** under model-loading/request
+guards. No translation, audio, training, model comparison, knowledge/chapter
+approvals, package/driver changes or A2-default changes. Owned model service
+is stopped; unrelated desktop GPU processes remain untouched.
+
+Final **172 synthetic tests pass**, **Ruff 0.14.2** passes, dependency checks
+pass in lnab/lnab-llm/lnab-tts. The **121-file staged privacy/phrase audit**
+passes; book-derived output, gold, knowledge, models and work/ stay uncommitted.
+Implementation/recovery commits precede this final acceptance/report commit.
+**Stop V2.2 here with unresolved semantic gaps; do not begin V3.**
