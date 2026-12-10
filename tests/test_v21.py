@@ -350,3 +350,13 @@ def test_inline_comments_block_generated_record_refresh(tmp_path):
     store.publish(changed, run_key="second", refresh=True)
     assert path.read_bytes() == before
     assert (tmp_path / "review/proposed-updates-second.yaml").exists()
+
+
+def test_duplicate_statement_excludes_possessives_and_finds_long_name_typos(tmp_path):
+    source = rows("Mira was Ivo's guest.", "Marielle smiled.", "Meruelle waved.")
+    store = manual_store(tmp_path, [
+        {"id": "a", "label": "Mira"}, {"id": "b", "label": "Ivo"},
+        {"id": "c", "label": "Marielle", "mentions": [source[1]["id"]]},
+        {"id": "d", "label": "Meruelle", "mentions": [source[2]["id"]]}])
+    candidates = store.duplicates({r["id"]: r for r in source})
+    assert {tuple(p["ids"]) for p in candidates} == {("c", "d")}

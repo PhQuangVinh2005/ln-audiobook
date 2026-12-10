@@ -331,7 +331,8 @@ class KnowledgeStore:
             # A short form or one-letter typo is only a review candidate, never
             # an identity assertion or an automatically usable alias.
             fuzzy = any(min(len(x), len(y)) >= 4 and (
-                x.startswith(y) or y.startswith(x) or SequenceMatcher(None, x, y).ratio() >= .80)
+                x.startswith(y) or y.startswith(x) or SequenceMatcher(None, x, y).ratio() >= (
+                    .75 if min(len(x), len(y)) >= 7 else .80))
                 for left in a for right in b for x in left.split() for y in right.split())
             identity_evidence = []
             if index is not None:
@@ -339,7 +340,7 @@ class KnowledgeStore:
                     text = normalized(row["text"])
                     if any(re.search(r"(?<!\w)" + re.escape(x) + r"\s+(?:is|was|is actually|was actually|"
                                      r"is really|was really|is called|was called|is known as)\s+" +
-                                     re.escape(y) + r"(?!\w)", text)
+                                     re.escape(y) + r"(?!\w|'s\b)", text)
                            for x, y in [*((x, y) for x in a for y in b),
                                         *((y, x) for x in a for y in b)]):
                         identity_evidence.append(sid)
