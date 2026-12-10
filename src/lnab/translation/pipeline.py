@@ -8,7 +8,7 @@ from lnab.cache import StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.storage import data_hash, file_hash, validate_id
 from lnab.services.profiles import LLMProfile
-from lnab.translation import analysis, attribution, enrichment, scenes
+from lnab.translation import analysis, attribution, consolidation, enrichment, scenes
 from lnab.translation.contracts import Address, Character, Relation
 from lnab.translation.pass_state import PassState, identity
 
@@ -146,13 +146,32 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
         merged = merge_state.result()
     else:
         start = perf_counter()
-        candidates = enrichment.merge(extracted["windows"])
+        candidates = enrichment.complete_scene_pov(enrichment.merge(extracted["windows"]), source)
         for kind, model in (("characters", Character), ("address", Address), ("relations", Relation)):
             candidates[kind] = [model.model_validate(item).model_dump() for item in candidates[kind]]
         merged = merge_state.finish({"candidates": candidates, "merge_seconds": perf_counter() - start})
     published = store.publish(merged["candidates"], run_key=merge_state.key, refresh=explicit)
+    consolidation_prompt = (root / "config/prompts/consolidate.md").read_text()
+    consolidated_id = identity(ctx, consolidation.STAGE_VERSION, prompts={
+        "consolidate": file_hash(root / "config/prompts/consolidate.md")}, profile=profile,
+        inputs={"merge": merge_state.key})
+    consolidated_state = PassState(ctx, "e1_consolidate", "v2-consolidate", consolidated_id,
+                                   explicit=explicit, affected=numbers)
+    consolidated = consolidation.run(consolidated_state, merged["candidates"], source, profile,
+                                     consolidation_prompt, book=ctx.paths.root.name, volume=ctx.volume)
+    result["e1b"] = {k: v for k, v in consolidated.items() if k != "proposals"}
+    pov_map = {p["scene_id"]: p for p in merged["candidates"].get("scene_pov", [])}
+    # Store the resolved E1 view separately from immutable P1 boundaries.
+    resolved_scenes = []
+    for scene in all_scenes:
+        pov = pov_map.get(scene["id"], scene.get("pov", {"character_id": "unknown", "narration": "unknown"}))
+        resolved_scenes.append({**scene, "pov": pov})
+    all_scenes = resolved_scenes
+    source = {**source, "segments": [{**row, "scene_pov": pov_map.get(
+        row["scene_id"], {"character_id": "unknown", "narration": "unknown"})} for row in source["segments"]]}
     index = {row["id"]: row for row in source["segments"]}
-    review = store.review(index, book=ctx.paths.root.name, volume=ctx.volume)
+    review = store.review(index, book=ctx.paths.root.name, volume=ctx.volume,
+                          identity_proposals=consolidated["proposals"])
     result["e1"] = {key: value for key, value in extracted.items() if key not in {"windows", "candidates"}}
     result["e1"].update({"merge_seconds": merged["merge_seconds"], "cached": bool(extract_state.cached),
                          **review})
@@ -175,7 +194,7 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
             inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
                         context={"knowledge": data_hash(contexts)}, options={
                             "calibration_segments": analysis.WINDOW_SEGMENTS,
-                            "window_policy": "measured-output-v1", "output_budget_fraction": .75})
+                            "window_policy": "whole-scene-24-32-v3", "output_budget_fraction": .75})
         p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
         analyzed = analysis.run(p2, selected_scenes, source, chapter_store, profile, p2_prompt,
                                 book=ctx.paths.root.name, volume=ctx.volume)
@@ -199,6 +218,11 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     result["p2_audit_samples"] = count
     result["attribution_check"] = attribution.generate(
         work / "v2/attribution-check.md", results, source,
-        {c["id"]: c["label"] for c in published["characters"]}, audit_key)
+        {c["id"]: c["label"] for c in published["characters"]}, audit_key,
+        characters=published["characters"], stratified=True)
+    span_review = analysis.span_audit(results, source)
+    span_relative = f"analysis/v2/audits/{audit_key}/italic-spans.md"
+    audit_writer.write(span_relative, span_review)
+    result["span_review"] = str(ctx.paths.path(span_relative))
     result["knowledge_hash_mismatch_review"] = len(store.hash_mismatches(index, book=ctx.paths.root.name))
     return result

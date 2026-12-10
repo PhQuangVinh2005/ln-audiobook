@@ -951,3 +951,48 @@ privacy/phrase-overlap audit passes**; no book data or work/ outputs are committ
 Implementation/review fixes are committed before this acceptance/report.
 **V2.1 is complete as an engineering run; semantic accuracy awaits the user's
 40-item review. STOP before V3.**
+
+## V2.2 authorization and Step-0 diagnosis — 2026-12-10
+
+The user reports roughly 25/40 V2.1 attributions correct (chapter 1 roughly
+6/14) and explicitly authorizes G1-G10, private corrected regression scoring,
+fresh whole-volume E1 plus consolidation and chapter 1-3 P2 with bumped
+semantic versions. Preserve V2/V2.1 outputs. No V3, translation, audio, training
+or approval. Optional thinking-on A/B is not required and is skipped initially.
+
+Before implementation, the original target payload was reconstructed under
+work/v2.2/diagnosis/ and verified against all three original chapter knowledge
+fingerprints and its saved request schema. The original wire payload had not
+been archived. The explicitly named speaker was in the allowed enum: unknown
+was returned by the model itself, not substituted by the validator. There was
+no deterministic speech-tag candidate or disagreement warning. The other
+participant was absent, preceding context covered only two segments, and
+nearby emphasis was supplied only as offsets alongside plain text.
+
+All 16 active cards had zero alias facts. A conservative audited name-part
+check found 3/23 target windows with 4 missing character/window cases when
+only short person names occurred. One case was lexical filtering alone;
+three also involved temporal name visibility. Generic color/title words and
+windows containing the canonical full name were excluded. Counts are diagnostic
+lower bounds, not a gold accuracy score. Implementation starts after this report.
+
+### V2.2 implementation checkpoint
+
+Implemented inline style rendering and exact italic-span inventory/schema,
+scene POV with labelled fallback, literal speech-tag/vocative candidates,
+same-scene identity look-ahead with reveal gates, whole-scene bounded context and
+ten previous labels, cue-type/optional splice-quote validation, proper-name-part
+aliases and proposed nicknames, persona/known_by records and groups, chapter-sized
+E1 planning, non-applying volume E1b, and direct-address rejection/deduplication.
+Version identities: source 1, P1 2, E1/merge/P2 3, new E1b 1.
+
+Exact payloads/prompts/schemas/settings are checkpointed. Updated human checks
+exclude previous IDs and expose strata; private regression data is never loaded
+by inference. User gold excludes one ambiguous item and scores V2.1 at **25/39
+(64.10%)**, chapter 1 **5/13**, chapters 2/3 **10/13** each. This is a known
+regression set, not held-out accuracy, a training set or a promotion threshold.
+Optional thinking-on A/B is skipped; all live work stays on the accepted off
+profile. Final actual accuracy, semantic span labels, review strata and times
+remain pending the explicitly authorized fresh run.
+Implementation checks: **168 synthetic tests pass**, pinned Ruff **0.14.2**
+passes, and dependency checks pass in all three environments.

@@ -33,3 +33,24 @@ Return the requested JSON schema:
 
 The engine assigns stable IDs, status: proposed and conservative visibility
 cutoffs. Do not backdate a deduction using an earlier mention as its only cite.
+
+V2.2: en includes *italic* and **bold**, with plain text retained for alignment.
+Prefer whole-chapter comprehension. Include recurring unnamed people and groups:
+e.g. "his mother", "the school council", "the masked opponent"; use short literal
+descriptions, not pronouns alone or invented personal names.
+Set entity_kind person | persona | group. A persona is a distinct school-net
+avatar, duel avatar, nickname-identity or secret identity. Set persona_kind.
+When literal evidence links a persona to a person, propose a personas row with
+persona_name/person_name, the EXACT revealed_at evidence segment, and known_by
+names with from_when segments. Keep actor knowledge separate from what the
+reader learns. Do not conflate two people or automatically merge personas.
+Nicknames/vocatives can be proposed as alias facts with alias_kind nickname or
+vocative and a literal quote containing the nickname. Name parts are also
+derived deterministically by the engine. Mark spoiler/reveal aliases reveal: yes.
+scene_pov rows identify the scene's focal person and narration type, with literal
+evidence, especially for third-person limited inner monologue.
+Address other_term must be usable DIRECTLY to the listener, never a third-person
+reference such as hắn, gã, cô ấy, anh ấy, anh ta. Avoid name/name placeholders
+unless the condition explicitly says name-calling. One concise proposal per
+direction and condition. Use optional persona_name and knowledge_condition
+(any/known/unknown) if identity knowledge changes the address choice.

@@ -78,6 +78,9 @@ def visible(record, index, target, *, book, volume, trusted=False):
         return False
     if valid["volume"] == volume and valid["chapter"] > index[target]["chapter"]:
         return False
+    if record.get("reveal") and record.get("source_book") == book and record.get("known_at") in index and (
+            position(index, record["known_at"]) > position(index, target)):
+        return False
     if trusted or record.get("origin", "engine") == "manual" or record.get("status") == "approved":
         return True
     if valid["volume"] < volume:

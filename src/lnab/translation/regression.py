@@ -1,0 +1,96 @@
+"""Private user-authored attribution gold. Never imported by inference stages."""
+import json
+
+import yaml
+
+from lnab.storage import ArtifactConflict, atomic_write, data_hash, json_text
+from lnab.translation.evidence import normalized
+
+
+def create(path, baseline, sample_ids, corrections, exclusions=(), *, equivalences=None):
+    """Remaining sample items retain the user's accepted baseline predictions."""
+    items = []
+    for sid in sample_ids:
+        if sid in exclusions:
+            continue
+        if sid not in baseline:
+            raise ArtifactConflict(f"Gold references missing baseline segment {sid}")
+        row = baseline[sid]
+        expected = {k: row[k] for k in ("kind", "speaker", "addressee")}
+        expected.update(corrections.get(sid, {}))
+        items.append({"id": sid, **expected, "source": "user_correction" if sid in corrections
+                      else "user_accepted_baseline"})
+    if set(corrections) - set(sample_ids):
+        raise ArtifactConflict("Corrections contain IDs outside the original review sample")
+    payload = {"version": 1, "scope": "private user regression; not a promotion threshold",
+               "excluded": list(exclusions), "items": items,
+               "equivalences": equivalences or {}, "baseline_hash": data_hash(baseline)}
+    if path.exists():
+        if yaml.safe_load(path.read_text()) != payload:
+            raise ArtifactConflict("Existing user gold differs; retained without overwrite")
+    else:
+        atomic_write(path, yaml.safe_dump(payload, allow_unicode=True, sort_keys=False))
+    return payload
+
+
+def evaluate(gold_path, predictions, characters=()):
+    gold = yaml.safe_load(gold_path.read_text())
+    cards = {c["id"]: c for c in characters}
+
+    def matches(expected, actual, row, field):
+        if expected == actual:
+            return True
+        equivalence = gold.get("equivalences", {}).get(expected, {})
+        if actual in equivalence.get("ids", []):
+            return True
+        card = cards.get(actual)
+        labels = [card["label"]] if card else []
+        if card:
+            labels += [f["value"] for f in card["facts"] if f["field"] in {"name", "alias"}]
+        if any(normalized(label) in {normalized(v) for v in equivalence.get("labels", [])} for label in labels):
+            return True
+        if actual == "unlisted":
+            detail = normalized(row.get(f"{field}_description", ""))
+            return any(normalized(v) in detail for v in equivalence.get("unlisted_contains", []))
+        if card and card.get("identity") and card["identity"]["persona_of"] == expected:
+            return any(normalized(v) in normalized(card["label"])
+                       for v in equivalence.get("persona_contains", []))
+        return False
+
+    outcomes = []
+    for item in gold["items"]:
+        row = predictions.get(item["id"], {})
+        speaker = matches(item["speaker"], row.get("speaker"), row, "speaker")
+        addressee = matches(item["addressee"], row.get("addressee"), row, "addressee")
+        kind = item["kind"] == row.get("kind")
+        channel = "channel" not in item or item["channel"] == row.get("channel")
+        outcomes.append({"id": item["id"], "attribution_correct": speaker and addressee,
+                         "kind_correct": kind, "channel_correct": channel,
+                         "fully_correct": speaker and addressee and kind and channel})
+    correct = sum(o["attribution_correct"] for o in outcomes)
+    full = sum(o["fully_correct"] for o in outcomes)
+    by_chapter = {}
+    for chapter in sorted({r["id"].split("-")[0] for r in outcomes}):
+        rows = [r for r in outcomes if r["id"].startswith(chapter + "-")]
+        by_chapter[chapter] = {"correct": sum(r["attribution_correct"] for r in rows), "total": len(rows)}
+    return {"gold_sha256": data_hash(gold), "correct": correct, "total": len(outcomes),
+            "accuracy": correct / len(outcomes) if outcomes else None,
+            "fully_correct": full, "full_accuracy": full / len(outcomes) if outcomes else None,
+            "by_chapter": by_chapter, "outcomes": outcomes,
+            "meaning": "Fixed user-regression agreement, not held-out accuracy or approval"}
+
+
+def load_predictions(book):
+    import sqlite3
+    result = {}
+    with sqlite3.connect(book / "state.db") as db:
+        for (raw,) in db.execute("SELECT result_json FROM jobs WHERE stage='p2_analysis' AND status='DONE'"):
+            paths = json.loads(raw)["outputs"]
+            relative = next(p for p in paths if p.endswith("/result.json"))
+            for row in json.loads((book / relative).read_text())["segments"]:
+                result[row["id"]] = row
+    return result
+
+
+def save_comparison(path, value):
+    atomic_write(path, json_text(value))

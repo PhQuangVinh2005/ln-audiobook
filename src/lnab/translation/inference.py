@@ -75,7 +75,8 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
         if response is None:
             pass_state.save(f"requests/{name}-{attempt}.json", {
                 "feedback": feedback, "temperature": 0, "seed": 42 + attempt,
-                "prompt_tokens": measured, "schema": schema})
+                "prompt_tokens": measured, "schema": schema, "payload": payload, "prompt": request_prompt,
+                "input_ceiling": input_ceiling, "output_ceiling": output_ceiling})
             start = perf_counter()
             ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
             try:

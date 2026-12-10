@@ -8,7 +8,7 @@ from rich.table import Table
 import typer
 
 from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
-                              list_jobs, migrate_book, process_book, review_book, score_attribution,
+                              evaluate_attribution_gold, list_jobs, migrate_book, process_book, review_book, score_attribution,
                               submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
@@ -169,6 +169,23 @@ def attribution_score(
         typer.echo(json.dumps(score_attribution(path, complete=complete), indent=2))
     except Exception as exc:
         typer.echo(f"attribution score failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def attribution_regression(
+    book: str,
+    gold: Annotated[Path, typer.Option()] = Path("work/v2/attribution-gold.yaml"),
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Read current P2 and a private user regression set; never infer or approve."""
+    try:
+        settings, root = load_config(config)
+        result = evaluate_attribution_gold(book, settings, root, work or resolve(root, settings.paths.work), gold)
+        typer.echo(json.dumps(result, indent=2))
+    except Exception as exc:
+        typer.echo(f"attribution regression failed: {exc}")
         raise typer.Exit(1)
 
 

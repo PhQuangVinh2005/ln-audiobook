@@ -65,6 +65,8 @@ class Client:
             if self.force_small and len(payload["segments"]) > 4:
                 return {"finish_reason": "length", "content": "{}", "reasoning": "", "seconds": .5}
             data = self.enrich(payload)
+        elif "proposals" in schema["properties"]:
+            data = {"proposals": []}
         else:
             data = self.analyze(payload)
         return {"content": json.dumps(data), "reasoning": "", "finish_reason": "stop", "seconds": 1,
@@ -92,7 +94,9 @@ class Client:
                     facts.append({"field": "alias", "value": "Night Finch", "evidence": [row["id"]],
                                   "quote": row["en"], "confidence": "high"})
             ref = next((c["id"] for c in payload["earlier_characters"] if c["name"] == name), "new")
-            characters.append({"ref": ref, "name": name, "mentions": mentions, "facts": facts[:8]})
+            characters.append({"ref": ref, "name": name, "entity_kind": "person", "persona_kind": "unknown",
+                               "mentions": mentions, "facts": [
+                                   {**f, "alias_kind": "explicit", "reveal": "no"} for f in facts[:6]]})
         pair = next((row for row in rows if "teacher" in row["en"]), None)
         relations, address = [], []
         if pair and len(characters) == 2:
@@ -101,7 +105,14 @@ class Client:
             relations = [claim]
             address = [{**claim, "self_term": "em", "other_term": "thầy",
                         "condition": "school", "basis": "evidenced school roles"}]
-        return {"characters": characters, "relations": relations, "address": address}
+        pov = []
+        for scene_id in dict.fromkeys(r.get("scene_id", "") for r in rows):
+            first = next((r for r in rows if r.get("scene_id", "") == scene_id and "Mira" in r["plain"]), None)
+            if first:
+                pov.append({"scene_id": scene_id, "person_name": "Mira", "narration": "third_person_limited",
+                            "evidence": [first["id"]], "quote": "Mira", "confidence": "high"})
+        return {"characters": characters, "relations": relations, "address": address,
+                "scene_pov": pov, "personas": []}
 
     @staticmethod
     def analyze(payload):
@@ -111,18 +122,21 @@ class Client:
         rows = {r["id"]: r for r in payload["segments"]}
         segments = {}
         for sid in payload["target_ids"]:
-            text = rows[sid]["en"]
+            text = rows[sid]["plain"]
             dialogue = text.startswith('"')
             unknown = "a voice asked" in text
             if not dialogue:
-                segments[sid] = {"kind": "scene_break" if rows[sid]["kind_hint"] == "scene_break" else "narration"}
+                segments[sid] = {"kind": "scene_break" if rows[sid]["kind_hint"] == "scene_break" else "narration",
+                                 "span_labels": {s["id"]: "emphasis" for s in rows[sid]["italic_spans"]}}
                 continue
             segments[sid] = {"kind": "dialogue",
                 "speaker": "unknown" if unknown else mira if dialogue else "narrator",
                 "addressee": "unknown" if unknown else ivo if dialogue else "none",
                 "confidence": "low" if unknown else "high", "attitude": "neutral",
                 "register": "neutral", "emotion": "calm", "evidence": [sid], "notes": [],
-                "cue": "inferred" if unknown else "Mira said"}
+                "cue_type": "context" if unknown else "speech_tag",
+                "cue_quote": "" if unknown else "Mira said", "channel": "spoken",
+                "span_labels": {s["id"]: "emphasis" for s in rows[sid]["italic_spans"]}}
         return {"segments": segments, "pov": "narrator"}
 
 
@@ -190,12 +204,12 @@ def test_per_fact_visibility_and_no_retroactive_alias(tmp_path, monkeypatch):
     first = store.visible(index, "c001-s0001", book="school", volume=1)
     assert first["characters"]
     assert not any(f["field"] == "gender" for c in first["characters"] for f in c["facts"])
-    late = store.visible(index, "c001-s0008", book="school", volume=1)
+    late = store.visible(index, "c001-s0013", book="school", volume=1)
     assert any(f["field"] == "gender" for c in late["characters"] for f in c["facts"])
     assert "Night Finch" not in json.dumps(late)
     end = store.visible(index, "c003-s0013", book="school", volume=1)
     assert "Night Finch" in json.dumps(end)
-    assert result["e1"]["window_count"] >= 8
+    assert result["e1"]["window_count"] >= 4
 
 
 def test_explicit_scenes_and_processing_windows_are_distinct():
@@ -424,7 +438,7 @@ def test_approved_pairs_cannot_be_overridden_and_graph_visibility(tmp_path, monk
     assert matching and all(p["status"] == "approved" for p in matching)
     graph = RelationshipStore(series)
     assert not graph.visible_edges(index, "c001-s0001", book="school", volume=1)
-    assert graph.visible_edges(index, "c001-s0008", book="school", volume=1)
+    assert graph.visible_edges(index, "c001-s0013", book="school", volume=1)
 
 
 def test_wrong_context_or_model_is_rejected_before_loading(tmp_path, monkeypatch):

@@ -37,7 +37,8 @@ def test_mentions_are_not_aliases_and_surfaces_are_counted():
     out = enrichment.convert(raw, source, [], book="school", volume=1, series="school-series")
     facts = out["characters"][0]["facts"]
     assert any(f["field"] == "mention" and f["value"] == "Mira" for f in facts)
-    assert [f["value"] for f in facts if f["field"] == "alias"] == ["Night Finch"]
+    assert [f["value"] for f in facts if f["field"] == "alias"
+            and f.get("alias_kind", "explicit") == "explicit"] == ["Night Finch"]
     assert out["rejected"].count("rejected_surface") == 2
     assert not name_like("She wore a dress") and not name_like("A very long five word name")
     assert not name_like("a" * 41)
@@ -149,18 +150,18 @@ def test_compact_rows_unlisted_and_cue_caps():
     source = rows('"Hello," a visitor said.')
     sid = source[0]["id"]
     speech = {"kind": "dialogue", "speaker": "unlisted", "addressee": "unknown",
-              "cue": "inferred", "confidence": "high", "attitude": "neutral", "register": "casual",
-              "emotion": "calm", "evidence": [sid]}
+              "cue_type": "context", "confidence": "high", "attitude": "neutral", "register": "casual",
+              "emotion": "calm", "evidence": [sid], "channel": "spoken", "speaker_description": "visitor"}
     data = {"segments": {sid: speech}, "pov": "unknown"}
     schema = analysis_schema([sid], [sid], [])
     validate_schema(data, schema)
     clean, _ = analysis.sanitize(data, [sid], source, {"characters": []}, book="school", volume=1)
     assert clean[sid]["confidence"] == "medium" and "inferred_cue" in clean[sid]["warnings"]
     assert "unlisted_speaker" in clean[sid]["warnings"]
-    speech["cue"] = "a visitor said"
+    speech["cue_type"], speech["cue_quote"] = "speech_tag", "a visitor said"
     clean, _ = analysis.sanitize(data, [sid], source, {"characters": []}, book="school", volume=1)
     assert clean[sid]["confidence"] == "high"
-    speech["cue"] = "Mira replied"
+    speech["cue_quote"] = "Mira replied"
     clean, _ = analysis.sanitize(data, [sid], source, {"characters": []}, book="school", volume=1)
     assert "invalid_cue" in clean[sid]["warnings"] and clean[sid]["confidence"] == "medium"
     data["segments"][sid] = {"kind": "narration"}
@@ -215,10 +216,10 @@ def test_attribution_ticks_are_preserved_and_scoring_is_explicit(tmp_path, monke
     result = execute(s, root, work, pool)
     path = Path(result["attribution_check"]["path"])
     initial = score_attribution(path)
-    assert initial["accuracy"] is None and initial["samples"] == 6
+    assert initial["accuracy"] is None and initial["samples"] == 9
     path.write_text(path.read_text().replace("- [ ] correct", "- [x] correct", 2))
     ticked = path.read_bytes()
-    assert score_attribution(path, complete=True)["accuracy"] == 2 / 6
+    assert score_attribution(path, complete=True)["accuracy"] == 2 / 9
     execute(s, root, work, pool)
     assert path.read_bytes() == ticked
     cli = CliRunner().invoke(app, ["attribution-score", str(path), "--complete"])

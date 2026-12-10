@@ -449,25 +449,32 @@ def score_attribution(path: Path, *, complete=False):
     return score(path.expanduser().resolve(), complete=complete)
 
 
-def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root: Path, work: Path):
-    """V2.1 one-time private snapshot; old pass directories remain in place."""
+def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root: Path, work: Path, *,
+                                          phase="v2.1"):
+    """Versioned private snapshot; old pass directories remain in place."""
     import json
     import sqlite3
     from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
-        destination = work / "v2.1/before"
+        if phase not in {"v2.1", "v2.2"}:
+            raise ValueError("Unsupported analysis snapshot phase")
+        destination = work / phase / "before"
         manifest_path = destination / "manifest.json"
         if manifest_path.exists():
             manifest = json.loads(manifest_path.read_text())
             if manifest["book_id"] != book_id:
-                raise ArtifactConflict("V2.1 before snapshot belongs to another book")
+                raise ArtifactConflict(f"{phase} before snapshot belongs to another book")
             for name, digest in manifest["old_analysis"].items():
                 if file_hash(ctx.paths.root / name) != digest:
                     raise ArtifactConflict(f"Previous V2 output changed: {name}")
             return str(manifest_path)
         series = work / "series" / ctx.series_id
+        for name in ("attribution-check.md", "attribution-check.json"):
+            path = work / "v2" / name
+            if path.exists() and not (destination / name).exists():
+                atomic_write(destination / name, path.read_bytes())
         archived = {}
         for path in series.rglob("*"):
             if not path.is_file() or path.suffix in {".db", ".db-wal", ".db-shm"}:
@@ -491,3 +498,35 @@ def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root
             "heads": {str(n): ctx.state.head(n) for n in range(1, 11)},
             "jobs": ctx.state.jobs()}))
         return str(manifest_path)
+
+
+def create_attribution_gold(book_id, settings, root, work, corrections, *, exclusions=(), equivalences=None):
+    from lnab.glossary.store import KnowledgeStore
+    from lnab.storage import atomic_write, json_text
+    from lnab.translation import regression
+    import json
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        predictions = regression.load_predictions(ctx.paths.root)
+        sample = json.loads((work / "v2/attribution-check.json").read_text())["ids"]
+        path = work / "v2/attribution-gold.yaml"
+        regression.create(path, predictions, sample, corrections, exclusions, equivalences=equivalences)
+        before = work / "v2.2/before"
+        before.mkdir(parents=True, exist_ok=True)
+        saved = before / "p2-predictions.json"
+        if not saved.exists():
+            atomic_write(saved, json_text(predictions))
+        cards = KnowledgeStore(work / "series" / ctx.series_id).load()["characters"]
+        result = regression.evaluate(path, predictions, cards)
+        regression.save_comparison(work / "v2.2/gold-v2.1.json", result)
+        return result
+
+
+def evaluate_attribution_gold(book_id, settings, root, work, gold):
+    from lnab.glossary.store import KnowledgeStore
+    from lnab.translation import regression
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        predictions = regression.load_predictions(ctx.paths.root)
+        cards = KnowledgeStore(work / "series" / ctx.series_id).load()["characters"]
+        return regression.evaluate(gold, predictions, cards)

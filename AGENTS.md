@@ -2,10 +2,11 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current state: **Translation v2 V2.1 complete — STOP before V3**.
-V1/V5/V2/V2.1 are complete. F1-F6 were implemented and E1/P2 explicitly rerun
-with semantic versions 2, preserving old V2 outputs. The 40-segment attribution
-check awaits user ticks. Do not approve, regenerate or begin V3 without instruction.
+Current authorization: **V2.2 only**, after the user's V2.1 review.
+Step-0 diagnosis was reported before coding. Implement G1-G10, preserve V2/V2.1,
+then explicitly rerun whole-volume E1/E1b and chapter 1-3 P2 with bumped versions.
+Score the private user-corrected regression set, generate a different stratified
+40-item check, validate/commit/report, then STOP. No V3 or approvals.
 V3 requires another "continue". Never translate or generate audio in V2.
 All v2 inference (E1/P2, later P4/P5/P7) uses the accepted 32k text-only profile,
 thinking OFF, from work/v5/context/selection.json. A2 keeps frozen 8k settings.

@@ -7,7 +7,7 @@ from lnab.stages.s3_clean import clean
 from lnab.stages.s4_structure import structure
 from lnab.storage import data_hash
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 SOURCE_VERSION = 1
 TIME_JUMP = re.compile(
     r"(?i)^(?:the (?:next|following) (?:day|morning|afternoon|evening|night)|"
@@ -63,6 +63,7 @@ def split_scenes(rows):
             reason = "chapter_start" if current is None or current["chapter"] != number else (
                 "explicit_scene_break" if explicit else "inferred_time_cue")
             current = {"id": f"scene-{row['id']}", "chapter": number, "segments": [],
+                       "pov": {"character_id": "unknown", "narration": "unknown", "source": "P1_pending_E1"},
                        "boundary": {"reason": reason, "evidence": [row["id"]],
                                     "confidence": "high" if reason != "inferred_time_cue" else "medium"}}
             scenes.append(current)

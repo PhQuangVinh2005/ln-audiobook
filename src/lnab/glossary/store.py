@@ -13,7 +13,8 @@ from pydantic import ValidationError
 from lnab.glossary.relationships import RelationshipStore
 from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text
 from lnab.translation.contracts import Address, Character, Relation
-from lnab.translation.evidence import name_like, normalized, review_reasons, stable_id, visible
+from lnab.translation.evidence import name_like, normalized, position, review_reasons, stable_id, visible
+from lnab.translation.rich import marked
 
 FILES = {"characters": "characters.yaml", "address": "address.yaml", "relations": "graph/relations.json"}
 MODELS = {"characters": Character, "address": Address, "relations": Relation}
@@ -73,17 +74,25 @@ class KnowledgeStore:
         for kind in ("relations", "address"):
             if any(r["from_id"] not in ids or r["to_id"] not in ids for r in result[kind]):
                 raise ArtifactConflict(f"Unknown character IDs in {FILES[kind]}")
+        for card in result["characters"]:
+            if card["identity"] and (card["identity"]["persona_of"] not in ids or any(
+                    k["character_id"] not in ids for k in card["identity"]["known_by"])):
+                raise ArtifactConflict(f"Unknown persona/known_by IDs in characters.yaml: {card['id']}")
         tracker = self.root / "versions/last-engine.json"
         tracking = json.loads(tracker.read_text()) if tracker.exists() else {}
         if not include_retired and tracking.get("retired"):
             active = {}
             for kind, records in result.items():
-                retired = {r["id"]: r for r in tracking["retired"].get(kind, [])}
+                retired = {r["id"]: MODELS[kind].model_validate(r).model_dump()
+                           for r in tracking["retired"].get(kind, [])}
                 active[kind] = [r for r in records if retired.get(r["id"]) != r]
             # A user-directed same_as or retained edge keeps its referenced IDs usable.
             needed = {r[field] for kind in ("address", "relations") for r in active[kind]
                       for field in ("from_id", "to_id")}
             needed |= {r["same_as"] for r in active["characters"] if r["same_as"]}
+            needed |= {r["identity"]["persona_of"] for r in active["characters"] if r["identity"]}
+            needed |= {k["character_id"] for r in active["characters"] if r["identity"]
+                       for k in r["identity"]["known_by"]}
             present = {r["id"] for r in active["characters"]}
             active["characters"] += [r for r in result["characters"] if r["id"] in needed - present]
             return active
@@ -246,6 +255,10 @@ class KnowledgeStore:
         return final
 
     def visible(self, index, target, *, book, volume, names_until=None):
+        if names_until and (index[names_until]["chapter"] != index[target]["chapter"] or (
+                index[names_until].get("scene_id") and index[target].get("scene_id") and
+                index[names_until]["scene_id"] != index[target]["scene_id"])):
+            names_until = target
         knowledge = self.load()
         by_id = {c["id"]: c for c in knowledge["characters"]}
         def canonical(cid):
@@ -269,8 +282,10 @@ class KnowledgeStore:
                 f, index, target, book=book, volume=volume, trusted=trusted)]
             names = [f for f in card["facts"] if f["field"] in {"name", "alias"}
                      and name_like(f["value"]) and (f["field"] == "name" or trusted or
-                     f["origin"] == "manual" or f["confidence"] == "high") and visible(
-                         f, index, names_until or target, book=book, volume=volume, trusted=trusted)]
+                      f["origin"] == "manual" or f["confidence"] == "high" or
+                      f["alias_kind"] in {"nickname", "vocative"}) and visible(
+                          f, index, target if f["reveal"] else names_until or target,
+                          book=book, volume=volume, trusted=trusted)]
             if (trusted or card["origin"] == "manual" or card["id"] in authorized_ids) and visible(
                     card, index, names_until or target, book=book, volume=volume, trusted=True):
                 names = [{"value": card["label"], "known_at": "", "evidence": []}, *names]
@@ -291,13 +306,34 @@ class KnowledgeStore:
             cid = canonical(card["id"])
             view = cards.setdefault(cid, {"id": cid, "label": by_id[cid]["label"], "status": by_id[cid]["status"],
                            "context_label": "APPROVED" if by_id[cid]["status"] == "approved" else "PROVISIONAL",
+                           "entity_kind": by_id[cid]["entity_kind"], "persona_kind": by_id[cid]["persona_kind"],
                            "names": [], "facts": []})
             view["names"].extend({
                 "value": f["value"], "evidence": f["evidence"],
                 "known_at": "" if trusted or f.get("origin") == "manual" or
-                f.get("valid_from", {}).get("volume", volume) < volume else f["known_at"]}
+                f.get("valid_from", {}).get("volume", volume) < volume else f["known_at"],
+                "reveal": f.get("reveal", False), "alias_kind": f.get("alias_kind", "explicit"),
+                "confidence": f.get("confidence", "high")}
                 for f in names)
             view["facts"].extend(compact)
+            # A persona is distinct from its person. Reader revelations and
+            # character knowledge are independently gated; neither auto-merges IDs.
+            identity = card["identity"]
+            identity_cutoff = target if not identity or identity["is_reveal"] else names_until or target
+            if identity and visible(identity, index, identity_cutoff, book=book, volume=volume) and (
+                    identity["valid_from"]["volume"] < volume or identity["revealed_at"] in index
+                    and position(index, identity["revealed_at"]) <= position(index, identity_cutoff)):
+                view["identity"] = {**identity, "known_by": [
+                    k for k in identity["known_by"] if identity["valid_from"]["volume"] < volume or
+                    k["from_when"] in index and (
+                        index[k["from_when"]]["chapter"], index[k["from_when"]]["ordinal"]) <= (
+                            index[target]["chapter"], index[target]["ordinal"])]}
+        for card in cards.values():
+            names = {}
+            for name in sorted(card["names"], key=lambda n: position(index, n["known_at"])
+                               if n["known_at"] in index else (-1, -1)):
+                names.setdefault(normalized(name["value"]), name)
+            card["names"] = list(names.values())
         ids = set(cards)
         def edges(kind):
             return [{**r, "from_id": canonical(r["from_id"]), "to_id": canonical(r["to_id"]),
@@ -305,9 +341,12 @@ class KnowledgeStore:
                     for r in knowledge[kind] if canonical(r["from_id"]) in ids and canonical(r["to_id"]) in ids
                     and visible(r, index, target, book=book, volume=volume)]
         address = edges("address")
-        approved = {(r["from_id"], r["to_id"]) for r in address if r["status"] == "approved"}
+        def pair_key(r):
+            return (r["from_id"], r["to_id"], normalized(r["condition"]),
+                    r["persona_id"], r["knowledge_condition"])
+        approved = {pair_key(r) for r in address if r["status"] == "approved"}
         address = [r for r in address if r["status"] == "approved" or (
-            r["from_id"], r["to_id"]) not in approved]
+            pair_key(r)) not in approved]
         return {"characters": list(cards.values()), "address": address, "relations": edges("relations")}
 
     def hash_mismatches(self, index, *, book):
@@ -357,7 +396,7 @@ class KnowledgeStore:
                                   if f["field"] in {"name", "alias"} for sid in f["evidence"][:1])]))[:6]})
         return result
 
-    def review(self, index, *, book, volume):
+    def review(self, index, *, book, volume, identity_proposals=()):
         knowledge = self.load()
         lines = ["# Character review", "",
                  "Whole extracted-volume review; may contain later revelations. "
@@ -379,6 +418,24 @@ class KnowledgeStore:
         lines += ["", "## Source hash review flags"]
         lines += [f"- `{item['id']}`: {item['reason']}" for item in mismatches] or ["- None."]
         lines.append("")
+        lines += ["## E1b volume consolidation — proposals only",
+                  "These suggestions are NOT applied. Review evidence before editing same_as or aliases."]
+        for proposal in identity_proposals:
+            lines.append(f"- {proposal['kind']}: `{proposal['from_id']}` → `{proposal['to_id']}` "
+                         f"{html.escape(proposal['value'])}; {html.escape(proposal['reason'])}; "
+                         f"evidence: {', '.join(proposal['evidence'])}")
+        if not identity_proposals:
+            lines.append("- No supported consolidation proposals.")
+        lines += ["", "## Personas — provisional identity links"]
+        for card in knowledge["characters"]:
+            if card["entity_kind"] == "persona":
+                identity = card["identity"] or {}
+                lines.append(f"- `{card['id']}` {html.escape(card['label'])} ({card['persona_kind']}): "
+                             f"persona_of `{identity.get('persona_of', 'unknown')}`; "
+                             f"revealed_at {identity.get('revealed_at', 'unknown')}; "
+                             f"known_by {html.escape(json.dumps(identity.get('known_by', [])))}; "
+                             f"evidence {', '.join(identity.get('evidence', []))}")
+        lines.append("")
         scored = []
         for card in knowledge["characters"]:
             names = {f["value"] for f in card["facts"] if f["field"] in {"name", "alias"}
@@ -398,10 +455,17 @@ class KnowledgeStore:
         labels = {card["id"]: card["label"] for card in knowledge["characters"]}
         def esc(value):
             return html.escape(str(value)).replace("\n", " ")
-        for count, card in sorted(scored, key=lambda pair: (-pair[0], pair[1]["id"]))[:25]:
+        for count, card in sorted(scored, key=lambda pair: (-pair[0], pair[1]["id"])):
             facts = card["facts"]
             lines += [f"## {esc(card['label'])} — {count} name mentions",
-                      f"`{card['id']}` · **{card['status']}** · same_as: {card['same_as'] or 'null'}"]
+                       f"`{card['id']}` · **{card['status']}** · same_as: {card['same_as'] or 'null'}"]
+            evidence_ids = list(dict.fromkeys([*card["mentions"],
+                *(sid for fact in facts for sid in fact["evidence"])]))
+            excerpts = [index[sid] for sid in evidence_ids if sid in index]
+            if excerpts:
+                excerpt = next((r for r in excerpts if r.get("styles")), excerpts[0])
+                lines += [f"- **Inline source evidence ({excerpt['id']}):**",
+                          "> " + html.escape(marked(excerpt)).replace("\n", "\n> ")]
             for label, fields in (
                     ("Aliases / possible typos", {"alias", "possible_typo"}),
                     ("Gender / age / role / POV", {"gender", "age", "role", "pov"}),
@@ -445,5 +509,13 @@ class KnowledgeStore:
         return {"path": str(path), "characters": len(knowledge["characters"]),
                 "duplicate_candidates": len(duplicates), "hash_mismatch_review": len(mismatches),
                 "address_pairs": len(knowledge["address"]),
+                "aliases": len({(c["id"], f["value"]) for c in knowledge["characters"]
+                                for f in c["facts"] if f["field"] == "alias"}),
+                "zero_alias_characters": sum(not any(f["field"] == "alias" for f in c["facts"])
+                                              for c in knowledge["characters"]),
+                "personas": sum(c["entity_kind"] == "persona" for c in knowledge["characters"]),
+                "groups": sum(c["entity_kind"] == "group" for c in knowledge["characters"]),
+                "persona_links": [{"id": c["id"], "label": c["label"], **c["identity"]}
+                                  for c in knowledge["characters"] if c["identity"]],
                 "proposed_characters": sum(c["status"] == "proposed" for c in knowledge["characters"]),
                 "proposed_address_pairs": sum(c["status"] == "proposed" for c in knowledge["address"])}
