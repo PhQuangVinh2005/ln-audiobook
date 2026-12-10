@@ -255,3 +255,83 @@ def test_explicit_resume_retains_exhausted_validation_batch(tmp_path, monkeypatc
     monkeypatch.setattr(pool.client, "request", recover)
     execute(s, root, work, pool, action="enrich", explicit=True)
     assert saved == {p: (file_hash(p), p.stat().st_mtime_ns) for p in saved}
+
+
+def test_dialogue_channel_is_required_by_generation_schema_not_only_sanitize():
+    from lnab.translation.contracts import analysis_schema
+    from lnab.translation.inference import validate_schema
+    sid = "c001-s0001"
+    row = {"kind": "dialogue", "speaker": "unknown", "addressee": "none", "cue_type": "context",
+           "confidence": "medium", "attitude": "", "register": "neutral", "emotion": "", "evidence": [sid]}
+    data = {"segments": {sid: row}, "pov": "unknown"}
+    schema = analysis_schema([sid], [sid], [])
+    with pytest.raises(ValueError, match="No allowed row shape"):
+        validate_schema(data, schema)
+    row["channel"] = "spoken"
+    validate_schema(data, schema)
+    row["kind"] = "thought"
+    row.pop("channel")
+    validate_schema(data, schema)
+    assert analysis.PLANNED_INPUT_TOKENS + 1024 == 23552
+
+
+@pytest.mark.parametrize("interrupt", ["outcome", "child"])
+def test_schema_fix_resume_preserves_failure_reason_and_existing_split(tmp_path, monkeypatch, interrupt):
+    from lnab.storage import file_hash
+    from lnab.translation.pass_state import PassState
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    execute(s, root, work, pool, action="enrich")
+    original_schema, original_request = analysis.analysis_schema, pool.client.request
+    original_tokens, original_save = pool.client.prompt_tokens, PassState.save
+    parent_targets = None
+    injected = False
+
+    def legacy_schema(*args, **kwargs):
+        schema = original_schema(*args, **kwargs)
+        for row in schema["properties"]["segments"]["properties"].values():
+            row["anyOf"][-1]["required"].remove("channel")
+        return schema
+
+    def omit_channel_once(prompt, text, **kwargs):
+        nonlocal injected, parent_targets
+        result = original_request(prompt, text, **kwargs)
+        payload = json.loads(text)
+        if not injected and "target_ids" in payload:
+            parent_targets = payload["target_ids"]
+            data = json.loads(result["content"])
+            next(r for r in data["segments"].values() if r["kind"] == "dialogue").pop("channel")
+            result["content"] = json.dumps(data)
+            injected = True
+        return result
+
+    def tokens(prompt, text):
+        if interrupt == "child" and "previous response failed validation" in prompt:
+            return 24000  # Reproduce pre-fix feedback overflow and recursive splitting.
+        return original_tokens(prompt, text)
+
+    def crash(self, name, data):
+        if interrupt == "child" and self.stage == "p2_analysis" and name == "splits/w0001.json":
+            return  # Legacy runs did not persist the parent split decision.
+        original_save(self, name, data)
+        if self.stage == "p2_analysis" and (
+                interrupt == "outcome" and name == "outcomes/w0001-0.json" or
+                interrupt == "child" and name == "windows/w0001a.json"):
+            raise KeyboardInterrupt("synthetic schema-fix interruption")
+
+    with monkeypatch.context() as m:
+        m.setattr(analysis, "analysis_schema", legacy_schema)
+        m.setattr(pool.client, "request", omit_channel_once)
+        m.setattr(pool.client, "prompt_tokens", tokens)
+        m.setattr(PassState, "save", crash)
+        with pytest.raises(KeyboardInterrupt):
+            execute(s, root, work, pool, action="analyze", chapters="1")
+    outcomes = list(ctx.paths.path("analysis/v2/p2_analysis/ch001").glob("*/outcomes/w0001-0.json"))
+    assert len(outcomes) == 1
+    saved = {p: (file_hash(p), p.stat().st_mtime_ns) for p in outcomes}
+    if interrupt == "child":
+        assert not list(ctx.paths.path("analysis/v2/p2_analysis/ch001").glob("*/splits/w0001.json"))
+    result = execute(s, root, work, pool, action="analyze", chapters="1", explicit=True)
+    assert result["p2"]["1"]["coverage"] == 13
+    assert saved == {p: (file_hash(p), p.stat().st_mtime_ns) for p in saved}
+    if interrupt == "child":
+        assert sum(r.get("target_ids") == parent_targets for r in pool.client.calls) == 1

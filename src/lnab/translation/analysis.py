@@ -14,6 +14,7 @@ from lnab.translation import cues, rich
 STAGE_VERSION = 3
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
+PLANNED_INPUT_TOKENS = 22528  # Leave 1,024 of the 23,552 input budget for feedback.
 SPEECH = {"dialogue", "thought", "message"}
 
 
@@ -173,6 +174,24 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             observe(old)
             return
         targets = window["targets"]
+        split = pass_state.read(f"splits/{name}.json")
+        if not split:
+            # Recover pre-fix split decisions from durable child checkpoints.
+            base = pass_state.ctx.paths.path(pass_state.base)
+            children = any(list((base / folder).glob(name + suffix + "*.json"))
+                           for folder in ("windows", "calls") for suffix in ("a", "b"))
+            if children:
+                split = {"targets": targets, "reason": "existing_child_checkpoints"}
+                pass_state.save(f"splits/{name}.json", split)
+        if split:
+            if split["targets"] != targets:
+                raise ValueError("Saved split targets differ; refusing to mix processing plans")
+            split_count += 1
+            middle = len(targets) // 2
+            analyze({**window, "targets": targets[:middle]}, name + "a")
+            analyze({**window, "targets": targets[middle:],
+                     "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
+            return
         knowledge = context_for(store, index, window["scene_ids"], targets, book=book, volume=volume)
         knowledge["earlier_name_ids"] = [n["known_at"] for c in knowledge["characters"]
                                        for n in c["names"] if n["known_at"] not in index or
@@ -208,18 +227,27 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
 
         radius = len(scene_ids)
         payload, ids = payload_for(radius)
-        if client.prompt_tokens(prompt, json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) > 23552:
+        if client.prompt_tokens(prompt, json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"))) > PLANNED_INPUT_TOKENS:
             lo, hi, radius = 0, len(scene_ids), -1
             while lo <= hi:
                 middle = (lo + hi) // 2
                 trial, _ = payload_for(middle)
                 if client.prompt_tokens(prompt, json.dumps(
-                        trial, ensure_ascii=False, separators=(",", ":"))) <= 23552:
+                        trial, ensure_ascii=False, separators=(",", ":"))) <= PLANNED_INPUT_TOKENS:
                     radius, lo = middle, middle + 1
                 else:
                     hi = middle - 1
             if radius < 0:
-                raise OutputOverflow("Targets and cast exceed input ceiling")
+                if len(targets) <= 1:
+                    raise OutputOverflow("One target and cast exceed planned input ceiling")
+                split_count += 1
+                pass_state.save(f"splits/{name}.json", {"targets": targets, "reason": "input_budget"})
+                middle = len(targets) // 2
+                analyze({**window, "targets": targets[:middle]}, name + "a")
+                analyze({**window, "targets": targets[middle:],
+                         "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
+                return
             payload, ids = payload_for(radius)
         rows = [index[sid] for sid in ids]
         italic_ids = [s["id"] for sid in targets for s in rich.spans(index[sid])]
@@ -236,6 +264,7 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
                        "cast_size": knowledge["cast_size"],
                        "read_only_context_segments": len(ids) - len(targets),
                        "whole_scene_context": len(ids) == len(scene_ids),
+                       "planned_input_ceiling": PLANNED_INPUT_TOKENS,
                       "scope": "whole_scene_window_not_scene_so_far"}
             tokens = called["stats"].get("usage", {}).get("completion_tokens", 0)
             client = pass_state.ctx.services.ensure("llm", profile=profile)
@@ -254,6 +283,7 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             if len(targets) <= 1:
                 raise
             split_count += 1
+            pass_state.save(f"splits/{name}.json", {"targets": targets, "reason": "budget_overflow"})
             middle = len(targets) // 2
             analyze({**window, "targets": targets[:middle]}, name + "a")
             analyze({**window, "targets": targets[middle:],

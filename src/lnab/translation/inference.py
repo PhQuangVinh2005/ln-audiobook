@@ -97,6 +97,15 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
                 response = {"transport_error": f"{type(exc).__name__}: {exc}",
                             "seconds": perf_counter() - start}
             pass_state.save(checkpoint, response)
+        recorded = pass_state.read(f"outcomes/{name}-{attempt}.json")
+        if recorded and not recorded["passed"]:
+            # A failed historical response is immutable evidence. Do not
+            # revalidate it under a corrected schema and rewrite its reason.
+            if recorded["reason"] == "length":
+                raise OutputOverflow("Recorded output exhaustion; retain the split")
+            if offset == 2:
+                raise ValueError(f"{name}: failed after 3 attempts ({recorded['reason']})")
+            continue
         outcome = {"seconds": response.get("seconds", 0), "retry": attempt > 0}
         if response.get("finish_reason") == "length":
             pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": False, "reason": "length"})

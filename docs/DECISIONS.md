@@ -1007,3 +1007,20 @@ failed request/attempt evidence. Retry temperature is now 0.15 (first attempt
 still 0), with the failure reason and registry reminder repeated after source
 data. Explicit resume may create one new bounded three-attempt batch while
 preserving the old exhausted batch. No automatic ref repair/identity merge.
+
+### V2.2 channel/schema and retry-headroom correction
+
+E1 extraction, merge and E1b completed; P2 chapters 1/2 completed and chapter 3
+stopped at a missing dialogue channel after three attempts. This was an
+implementation error: semantic validation required channel while the generation
+schema still made it optional. All inspected P2 failed attempts were missing
+channels, not output exhaustion. Near-capacity context then left insufficient
+room for feedback and caused unnecessary recursive splits.
+
+Dialogue now has its own required-channel schema branch. New P2 input planning
+reserves 1,024 tokens for feedback within the unchanged 23,552 accepted ceiling.
+Legacy split decisions are recovered from child checkpoints; prior failed
+responses/outcome reasons are immutable and are not rewritten under corrected
+schemas. Successful E1/E1b and chapter 1/2 P2 remain cached; resume only unfinished
+chapter-3 work. Regression tests reproduce both a partial failed batch and the
+legacy child-only split history. **172 tests pass**, pinned Ruff 0.14.2 passes.

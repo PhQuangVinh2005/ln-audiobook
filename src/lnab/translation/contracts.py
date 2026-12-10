@@ -166,7 +166,7 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
         "kind": enum_schema(("narration", "sfx", "heading", "scene_break", "unknown")),
         "notes": array_schema(note, 2), "span_labels": labels}, required=["kind"])
     speech = object_schema({
-        "kind": enum_schema(("dialogue", "thought", "message")),
+        "kind": enum_schema(("thought", "message")),
         "speaker": enum_schema(["unknown", "unlisted", *character_ids]),
         "addressee": enum_schema(["none", "unknown", "unlisted", *character_ids,
                                  *(f"group:{cid}" for cid in group_ids)]),
@@ -179,13 +179,15 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
         "emotion": STRING, "evidence": {**array_schema(enum_schema(evidence_ids), 3), "minItems": 1},
         "notes": array_schema(note, 2), "span_labels": labels}, required=[
             "kind", "speaker", "addressee", "cue_type", "confidence", "attitude",
-            "register", "emotion", "evidence"])
+             "register", "emotion", "evidence"])
+    dialogue = {**speech, "properties": {**speech["properties"], "kind": enum_schema(("dialogue",))},
+                "required": [*speech["required"], "channel"]}
     rows = {}
     for sid in targets:
         span_schema = object_schema({span_id: enum_schema(SPAN_TYPES) for span_id in
                                      (italic_ids or ()) if span_id.startswith(sid + "-")})
         branches = []
-        for row in (compact, speech):
+        for row in (compact, speech, dialogue):
             copy = {**row, "properties": {**row["properties"], "span_labels": span_schema},
                     "required": [*row["required"], *(["span_labels"] if span_schema["properties"] else [])]}
             branches.append(copy)
