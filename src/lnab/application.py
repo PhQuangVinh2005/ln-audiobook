@@ -193,8 +193,9 @@ def book_context(book_id: str, settings: Settings, root: Path, work: Path, *,
 
 
 def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
-                 chapters: str = "1", action: str = "translate", explicit: bool = False,
-                 services=None, cancel_check=None) -> dict:
+                  chapters: str = "1", action: str = "translate", explicit: bool = False,
+                  services=None, cancel_check=None, model_roles=(), model_windows=(),
+                  model_run_id=None, model_cost_cap=None) -> dict:
     """Shared synchronous dispatch; the queue worker will call this same function."""
     from contextlib import nullcontext
     from lnab.services.factory import ServicePool
@@ -212,6 +213,9 @@ def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
         results = {}
         with (nullcontext(services) if services is not None else ServicePool(settings, root, work)) as pool:
             ctx.services = pool
+            from lnab.providers.router import ModelRouter
+            ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
+                window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap, legacy=True)
             if action not in ("translate", "tts", "export", "run", "resume"):
                 raise ValueError("Unknown processing action")
             for index, number in enumerate(numbers):
@@ -418,7 +422,8 @@ def selected_context_profile(work):
 
 
 def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
-                 chapters="1-3", action="run", explicit=False, services=None, cancel_check=None):
+                 chapters="1-3", action="run", explicit=False, services=None, cancel_check=None,
+                 model_roles=(), model_windows=(), model_run_id=None, model_cost_cap=None):
     """V2 only: English P1/E1/P2. No translation, approval or audio."""
     from contextlib import nullcontext
     from datetime import datetime, timezone
@@ -435,6 +440,9 @@ def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
         try:
             with nullcontext(services) if services is not None else ServicePool(settings, root, logs) as pool:
                 ctx.services = pool
+                from lnab.providers.router import ModelRouter
+                ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
+                    window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap)
                 result = run(ctx, chapter_numbers(chapters), selection, work, action=action, explicit=explicit)
                 return {**result, "model_calls_this_run": ctx.v2_calls, "service_logs": str(logs)}
         except BaseException as exc:
@@ -458,7 +466,7 @@ def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
-        if phase not in {"v2.1", "v2.2"}:
+        if phase not in {"v2.1", "v2.2", "v2.4"}:
             raise ValueError("Unsupported analysis snapshot phase")
         destination = work / phase / "before"
         manifest_path = destination / "manifest.json"
@@ -516,7 +524,7 @@ def create_attribution_gold(book_id, settings, root, work, corrections, *, exclu
         saved = before / "p2-predictions.json"
         if not saved.exists():
             atomic_write(saved, json_text(predictions))
-        cards = KnowledgeStore(work / "series" / ctx.series_id).load()["characters"]
+        cards = KnowledgeStore(work / "series" / ctx.series_id).load(include_retired=True)["characters"]
         result = regression.evaluate(path, predictions, cards)
         regression.save_comparison(work / "v2.2/gold-v2.1.json", result)
         return result
@@ -528,5 +536,18 @@ def evaluate_attribution_gold(book_id, settings, root, work, gold):
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
         predictions = regression.load_predictions(ctx.paths.root)
-        cards = KnowledgeStore(work / "series" / ctx.series_id).load()["characters"]
+        cards = KnowledgeStore(work / "series" / ctx.series_id).load(include_retired=True)["characters"]
         return regression.evaluate(gold, predictions, cards)
+
+
+def authorize_model_provider(settings, root, work, model_id, *, confirm_paid=False, confirm_data_policy=False):
+    """Only invoked after explicit user authorization; never run by inference."""
+    from lnab.providers.registry import load_registry
+    from lnab.providers.safety import authorize
+    if not confirm_paid or not confirm_data_policy:
+        raise ValueError("Ask the user first; both paid-call and book-data-policy consent are required")
+    registry = load_registry(root / settings.models_registry)
+    model = registry.entry(model_id)
+    with library_lock(work):
+        authorize(work / "model-permissions.json", model)
+    return {"provider": model.provider, "consent_recorded": True, "inference_calls": 0}

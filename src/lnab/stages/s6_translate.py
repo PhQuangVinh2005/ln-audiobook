@@ -12,6 +12,8 @@ from lnab.config import resolve
 from lnab.models import StageResult
 from lnab.revisions import load_chapter, save_revision
 from lnab.storage import data_hash, file_hash
+from lnab.providers.router import provider_for
+from lnab.providers.safety import CostCapExceeded, ProviderApprovalRequired
 
 STAGE_VERSION = 1
 SUMMARY_VERSION = 1
@@ -51,10 +53,11 @@ def previous_context(ctx, number):
 
 def translation_identity(ctx, chapter, previous, style_hash, glossary):
     llm, options = ctx.settings.llm, ctx.settings.translate
+    provider = provider_for(ctx, role="translation")
     return CacheIdentity(
         stage_version=STAGE_VERSION,
         model={"id": llm.model_id, "revision": llm.revision, "quant": llm.quant,
-               "runtime": llm.runtime_revision},
+               "runtime": llm.runtime_revision, "provider": provider.router.fingerprint("translation")},
         prompts={"translate": file_hash(ctx.root / "config/prompts/translate.md"), "style": style_hash},
         settings={**options.model_dump(exclude={"glossary"}), "temperature": llm.temperature,
                   "context": llm.context, "thinking": False},
@@ -180,7 +183,9 @@ def translate_chapter(ctx, number, *, explicit=False):
                     continue
                 if not explicit:
                     raise StaleWork(f"Chunk {chunk_index}: read-only context segment hashes changed")
-            client = ctx.services.ensure("llm")
+            client = provider_for(ctx, role="translation")
+            scope = f"{unit}/chunk{chunk_index:04d}"
+            budget = client.budget_for(scope)
             selected = []
             source_tokens = 0
             for segment in chapter.segments[offset:]:
@@ -196,9 +201,9 @@ def translate_chapter(ctx, number, *, explicit=False):
                 text = json.dumps(request, ensure_ascii=False)
                 prompt_tokens = client.prompt_tokens(prompt, text)
                 source_tokens = client.token_count(json.dumps(request["segments"], ensure_ascii=False))
-                max_output = min(options.max_output_tokens,
-                                 max(512, math.ceil(source_tokens * options.output_expansion) + 256))
-                if prompt_tokens + max_output + options.safety_tokens <= ctx.settings.llm.context:
+                max_output = min(options.max_output_tokens, budget.output,
+                                  max(512, math.ceil(source_tokens * options.output_expansion) + 256))
+                if prompt_tokens <= budget.input and prompt_tokens + max_output + options.safety_tokens <= budget.context:
                     break
                 if len(selected) == 1:
                     raise ValueError("A single segment/context exceeds the measured token budget")
@@ -209,15 +214,20 @@ def translate_chapter(ctx, number, *, explicit=False):
                 ctx.cancel_check()
                 request["retry_reason"] = error[:700]
                 attempt_text = json.dumps(request, ensure_ascii=False)
-                measured = client.prompt_tokens(prompt, attempt_text)
-                if measured + max_output + options.safety_tokens > ctx.settings.llm.context:
+                budget = client.budget_for(scope, attempt)
+                measured = client.prompt_tokens(prompt, attempt_text, scope=scope, attempt=attempt)
+                if measured > budget.input or measured + max_output + options.safety_tokens > budget.context:
                     raise ValueError("Retry would exceed context budget")
                 try:
                     calls += 1
                     result = client.chat(prompt, attempt_text, temperature=ctx.settings.llm.temperature,
-                                         max_tokens=max_output, seed=options.seed + attempt)
+                                          max_tokens=max_output, seed=options.seed + attempt,
+                                          scope=scope, attempt=attempt,
+                                          call_id=data_hash([identity.key, scope, attempt]))
                     values = validate_output(result["output"], ids)
                     break
+                except (CostCapExceeded, ProviderApprovalRequired):
+                    raise
                 except (ValueError, RuntimeError, httpx.HTTPError) as exc:
                     error = str(exc)
                     failures.append(error)
@@ -233,7 +243,7 @@ def translate_chapter(ctx, number, *, explicit=False):
                      "stats": {k: v for k, v in result.items() if k != "output"},
                      "budget": {"prompt_tokens": measured, "source_tokens": source_tokens,
                                 "max_output_tokens": max_output, "safety_tokens": options.safety_tokens,
-                                "context_limit": ctx.settings.llm.context}}
+                                 "context_limit": budget.context}}
             writer.write_json(path, saved)
             stats.append(saved)
             output.update(values)
@@ -281,7 +291,8 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
     prompt_path = ctx.root / "config/prompts/summarize.md"
     identity = CacheIdentity(SUMMARY_VERSION,
                              {"id": ctx.settings.llm.model_id, "revision": ctx.settings.llm.revision,
-                              "quant": ctx.settings.llm.quant, "runtime": ctx.settings.llm.runtime_revision},
+                               "quant": ctx.settings.llm.quant, "runtime": ctx.settings.llm.runtime_revision,
+                               "provider": provider_for(ctx, role="translation").router.fingerprint("translation")},
                              {"summary": file_hash(prompt_path)},
                              {"temperature": 0.1, "max_tokens": 512, "seed": 42},
                              "", {}, {"revision": head["revision"],
@@ -295,7 +306,7 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
     published = ctx.paths.path(f"summaries/{unit}.md")
     old_summary = published.read_text().strip() if published.is_file() else None
     try:
-        client = ctx.services.ensure("llm")
+        client = provider_for(ctx, role="translation")
         # Rolling compression: never put an entire long chapter into an 8192-token request.
         summary, excerpts, index, calls = "", [], 0, 0
         parts = []
@@ -319,13 +330,15 @@ def summarize_chapter(ctx, chapter, *, explicit=False):
             request = json.dumps({"previous_partial_summary": summary, "excerpts": excerpts},
                                  ensure_ascii=False)
             measured = client.prompt_tokens(prompt, request)
-            if measured + 512 + ctx.settings.translate.safety_tokens > ctx.settings.llm.context:
+            if measured > client.budget.input or measured + 512 + ctx.settings.translate.safety_tokens > client.budget.context:
                 raise ValueError("Summary exceeds measured context budget")
             error = ""
             for attempt in range(ctx.settings.translate.retries + 1):
                 ctx.cancel_check()
                 try:
-                    result = client.chat(prompt, request, temperature=.1, max_tokens=512, seed=42 + attempt)
+                    result = client.chat(prompt, request, temperature=.1, max_tokens=512, seed=42 + attempt,
+                        scope=f"{unit}/summary{index:03d}", attempt=attempt,
+                        call_id=data_hash([identity.key, index, attempt]))
                     calls += 1
                     if set(result["output"]) != {"summary"} or not isinstance(result["output"]["summary"], str):
                         raise ValueError("Summary must be a single nonempty string")

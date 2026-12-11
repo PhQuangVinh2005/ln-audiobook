@@ -59,6 +59,8 @@ class PassState:
         self.writer.write_json(self.path(name), data)
 
     def finish(self, result, *, counts=None, seconds=0):
+        if self.stage in {"p2_analysis", "e1_extract", "e1_consolidate"} and hasattr(self.ctx, "models"):
+            result = {**result, "provenance": self.ctx.models.fingerprint("analysis")}
         self.save("result.json", result)
         self.ctx.state.finish(self.unit, self.stage, StageResult(
             outputs=dict(self.writer.outputs), counts=counts or {}, seconds=seconds))

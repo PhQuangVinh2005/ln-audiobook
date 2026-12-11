@@ -44,6 +44,40 @@ def payload(row):
             "italic_spans": spans(row)}
 
 
+def quotes(row):
+    """Stable segment-local quote inventory, including nested/unfinished quotations.
+
+    Apostrophes inside words are not quote delimiters. An unmatched opening
+    quote covers the rest of the segment, as PDF segmentation may cut a turn.
+    """
+    text, stack, ranges = row["text"], [], []
+    opening = {"“": "”", "‘": "’", "«": "»", "「": "」", "『": "』"}
+    for offset, char in enumerate(text):
+        slashes = len(text[:offset]) - len(text[:offset].rstrip("\\"))
+        if slashes % 2:
+            continue
+        if char in {"'", "’", "‘"}:
+            before = text[offset - 1] if offset else ""
+            after = text[offset + 1] if offset + 1 < len(text) else ""
+            if before.isalnum() and (after.isalnum() or not stack or stack[-1][1] not in {"'", "’"}):
+                continue
+        if stack and char == stack[-1][1]:
+            start, _ = stack.pop()
+            if offset > start + 1:
+                ranges.append((start, offset + 1, False, False))
+        elif char in set(opening.values()) or (
+                char == '"' and not stack and offset and not text[offset + 1:].strip()):
+            # A PDF segment can contain only the end of a quoted turn.
+            if offset:
+                ranges.append((0, offset + 1, False, True))
+        elif char in opening or char in {'"', "'"}:
+            stack.append((offset, opening.get(char, char)))
+    ranges += [(start, len(text), True, False) for start, _ in stack if start + 1 < len(text)]
+    return [{"id": f"{row['id']}-q{number:03d}", "start": start, "end": end,
+             "text": text[start:end], "open_ended": incomplete, "open_start": open_start}
+            for number, (start, end, incomplete, open_start) in enumerate(sorted(ranges), 1)]
+
+
 def cue_normalized(text):
     text = str(text).translate(str.maketrans({
         "“": '"', "”": '"', "‘": "'", "’": "'", "…": "...",

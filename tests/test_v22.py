@@ -272,7 +272,10 @@ def test_dialogue_channel_is_required_by_generation_schema_not_only_sanitize():
     row["kind"] = "thought"
     row.pop("channel")
     validate_schema(data, schema)
-    assert analysis.PLANNED_INPUT_TOKENS + 1024 == 23552
+    from lnab.providers.registry import Budget, load_registry
+    registry = load_registry(Path(__file__).resolve().parents[1] / "config/models.yaml")
+    budget = Budget.from_model(registry.entry("qwen-local"))
+    assert budget.planned_input + 1024 == budget.input
 
 
 @pytest.mark.parametrize("interrupt", ["outcome", "child"])

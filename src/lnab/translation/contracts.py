@@ -158,7 +158,7 @@ def enrichment_schema(ids, registry_ids=(), scene_ids=()):
                          required=["characters", "relations", "address", "personas", "scene_pov"])
 
 
-def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group_ids=()):
+def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group_ids=(), quote_ids=()):
     note = object_schema({"kind": enum_schema(("idiom", "wordplay", "culture", "sfx")),
                            "text": STRING, "approach": STRING, **claim_schema(evidence_ids)})
     labels = object_schema({span_id: enum_schema(SPAN_TYPES) for span_id in (italic_ids or ())})
@@ -188,8 +188,19 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
                                      (italic_ids or ()) if span_id.startswith(sid + "-")})
         branches = []
         for row in (compact, speech, dialogue):
+            quote_schema = object_schema({qid: object_schema({
+                "speaker": enum_schema(["unknown", "unlisted", *character_ids]),
+                "addressee": enum_schema(["none", "unknown", "unlisted", *character_ids,
+                                         *(f"group:{cid}" for cid in group_ids)]),
+                "channel": enum_schema(CHANNELS), "confidence": CONFIDENCE,
+                "cue_type": enum_schema(CUE_TYPES), "cue_quote": STRING},
+                required=["speaker", "addressee", "channel", "confidence", "cue_type"])
+                for qid in quote_ids if qid.startswith(sid + "-")})
             copy = {**row, "properties": {**row["properties"], "span_labels": span_schema},
                     "required": [*row["required"], *(["span_labels"] if span_schema["properties"] else [])]}
+            copy["properties"]["quote_attribution"] = quote_schema
+            if quote_schema["properties"]:
+                copy["required"].append("quote_attribution")
             branches.append(copy)
         rows[sid] = {"anyOf": branches}
     return object_schema({

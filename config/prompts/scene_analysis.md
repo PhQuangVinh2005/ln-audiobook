@@ -25,8 +25,11 @@ speech kind only when they actually contain direct speech.
 Prefer the explicit speech_candidates pre-pass for literal name/alias tags.
 In a two-party exchange, untagged turns normally alternate unless the text
 signals continuation or interruption. Use the surrounding whole-scene context.
-Untagged inner speech in a third-person limited scene belongs to scene_pov;
-use cue_type pov_inner_voice and medium confidence.
+Untagged inner speech in a third-person limited scene may default to scene_pov
+ONLY when its speaker is unknown; use cue_type pov_inner_voice and medium
+confidence. NEVER replace a named speaker with POV. Dream voices, recalled
+speech and recorded messages do not default to POV. The proportion of italic
+text never changes a recorded_message/neurospeak/dream/recalled span into thought.
 Use unknown ONLY if two or more candidates are equally plausible. Otherwise
 give the best guess with medium/low confidence. Use none for no addressee.
 Use unlisted, with speaker_description/addressee_description, for a person NOT
@@ -45,3 +48,11 @@ or future in-story identity knowledge. A persona is NOT automatically its
 person: respect revealed_at and known_by; use the persona ID when appropriate.
 Knowledge is PROVISIONAL unless approved. Do not approve or merge entries.
 Return only segments and pov at top level; no plot summary.
+
+Every target supplies quoted_spans, including nonitalic and incomplete quotes.
+Return quote_attribution with EXACTLY these quote IDs. Each quote requires its
+own speaker, addressee, channel, confidence and cue_type (cue_quote optional).
+A mixed narration/dialogue segment keeps these attributions even if the segment
+kind is narration. Different quotations may have different speakers. Preserve
+all individual labels; never assign a remembered/dream/recorded speaker to the
+POV merely because their quotation appears in a focal character's segment.

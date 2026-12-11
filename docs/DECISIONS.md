@@ -1185,3 +1185,52 @@ pass in lnab/lnab-llm/lnab-tts. The **121-file staged privacy/phrase audit**
 passes; book-derived output, gold, knowledge, models and work/ stay uncommitted.
 Implementation/recovery commits precede this final acceptance/report commit.
 **Stop V2.2 here with unresolved semantic gaps; do not begin V3.**
+
+## V2.4 authorization — 2026-12-11
+
+The user authorizes attribution fixes A1-A4, configuration-swappable model roles
+and a common provider interface, then a Qwen-only chapter 1-3 P2 rerun with a
+bumped semantic version. Qwen3.5-9B Q4_K_M remains the default for every role.
+API fallback is optional and OFF; no paid calls, translation, audio or approvals
+are authorized. Provider first use must require consent and cost limits.
+Preserve prior results, test synthetically, commit at checkpoints and STOP.
+
+A4 initial inspection: one cited regression is only a short/full-name ID
+mismatch, supported by the full card's high-confidence nickname evidence.
+The other cited case is an actual kind/attribution error, not an ID mismatch.
+Canonical evaluation will correct the former without changing inference,
+manually merging knowledge or editing the frozen gold.
+
+### V2.4 implementation checkpoint
+
+P2 is version 4; E1/merge remain 3, E1b 1 and P1 2. Named model speakers are
+retained, POV filling is unknown-only and excludes protected voice types, italic
+proportion no longer changes kind, and all detected quotations require separate
+speaker/addressee/channel labels, including nonitalic/mixed segments. The new
+review also samples mixed quotation segments. Quote coverage is structural, not
+proof of semantic correctness.
+
+All production text calls use the role/provider interface. Every role defaults
+to local Qwen; fallback is off. Registry-derived budgets, capability adaptation,
+provider/model/version/profile/route identities and actual call provenance are
+implemented. Old unchanged E1/E1b can use a tightly checked compatibility bridge;
+new P2 always uses provider-aware identities. A2 keeps its 8k runtime/default
+generation, but its new provider-aware identity requires explicit regeneration
+if an older identity is inspected. V2.4 never executes that translation path.
+
+API adapters are tested with mock HTTP only, not live-provider certification.
+They require environment-only keys, explicit provider/data-policy consent,
+verified metadata/prices and a durable run cap. Reservations precede requests,
+uncertain charges remain reserved, changing the stored cap is rejected and
+inconsistent usage blocks the run. Automatic fallback additionally requires
+an explicit cumulative allowance. No API provider has been authorized or called.
+
+Canonical evaluation changes exactly one old V2.2 item: an evidence-backed
+short/full-name ID mismatch. Corrected V2.2: **27/39 joint attribution**,
+**26/39 including kind/channel**, chapters **8/13, 10/13, 9/13**.
+Original V2.2 reports and gold are preserved. The separate real regression is
+not relabelled as an ID-only mismatch. This correction does not merge identities.
+
+Pre-acceptance full suite: **210 synthetic tests pass**; pinned Ruff 0.14.2 and
+all three environment dependency checks pass. Private snapshots and corrected
+baseline are prepared under `work/v2.4/`; live P2 execution/results follow.

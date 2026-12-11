@@ -41,7 +41,8 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
         if manifest_path.exists():
             excluded = set(json.loads(manifest_path.read_text())["ids"])
         candidates = [r for result in results.values() for r in result["segments"]
-                      if r["id"] not in excluded and (r["kind"] in SPEECH or spans(index[r["id"]]))]
+                       if r["id"] not in excluded and (
+                           r["kind"] in SPEECH or spans(index[r["id"]]) or r.get("quote_attribution"))]
         personae = {c["id"] for c in characters if c["entity_kind"] == "persona"}
         def italic(row):
             return bool(spans(index[row["id"]]))
@@ -53,6 +54,9 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
         def untagged(row):
             return row["kind"] == "dialogue" and row.get("cue_type") in {
                 "turn_taking", "context", "quote_boundary", "formatting"}
+        def mixed(row):
+            quotes = row.get("quote_attribution", {})
+            return bool(quotes) and (row["kind"] == "narration" or len(quotes) > 1)
         chosen = []
         def take(pool, count):
             for row in pool:
@@ -64,6 +68,7 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
         # Rarest required categories first; one italic example of every available type.
         take([r for r in candidates if neuro(r)], 5)
         take([r for r in candidates if persona(r)], max(0, 5 - sum(persona(r) for r in chosen)))
+        take([r for r in candidates if mixed(r)], max(0, 5 - sum(mixed(r) for r in chosen)))
         for kind in sorted({v for r in candidates for v in r.get("span_labels", {}).values()}):
             take([r for r in candidates if kind in r.get("span_labels", {}).values()], 1)
         take([r for r in candidates if italic(r)], max(0, 10 - sum(italic(r) for r in chosen)))
@@ -78,7 +83,10 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
                      "italic_items": sum(italic(r) for r in chosen),
                      "italic_types": sorted({v for r in chosen for v in r.get("span_labels", {}).values()}),
                      "neurospeak_items": sum(neuro(r) for r in chosen),
-                     "persona_items": sum(persona(r) for r in chosen),
+                      "persona_items": sum(persona(r) for r in chosen),
+                      "mixed_quote_items": sum(mixed(r) for r in chosen),
+                      "quoted_items": sum(bool(r.get("quote_attribution")) for r in chosen),
+                      "nonitalic_quoted_items": sum(bool(r.get("quote_attribution")) and not italic(r) for r in chosen),
                      "untagged_dialogue_items": sum(untagged(r) for r in chosen)}
         selection["requirements_met"] = (selection["italic_items"] >= 10 and
             selection["neurospeak_items"] >= 5 and selection["persona_items"] >= 5 and
@@ -100,6 +108,7 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
                   f"- cue: {html.escape(row.get('cue_quote', row.get('cue', '')))}",
                   f"- italic spans: {html.escape(json.dumps(row.get('span_labels', {})))}",
                   f"- span speakers: {html.escape(json.dumps(row.get('span_speakers', {})))}",
+                  f"- quote attributions: {html.escape(json.dumps(row.get('quote_attribution', {})))}",
                   f"- warnings: {', '.join(row['warnings']) or 'none'}",
                   "- [ ] correct", ""]
     payload = "\n".join(lines)

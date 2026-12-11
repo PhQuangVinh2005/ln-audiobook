@@ -94,6 +94,7 @@ class Settings(StrictModel):
     text: TextPipeline = TextPipeline()
     translate: Translation = Translation()
     audio: Audio = Audio()
+    models_registry: str = "config/models.yaml"
 
 
 def load_config(path: Path) -> tuple[Settings, Path]:

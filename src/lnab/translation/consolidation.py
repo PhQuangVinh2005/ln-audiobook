@@ -7,6 +7,7 @@ from lnab.translation.contracts import array_schema, claim_schema, enum_schema, 
 from lnab.translation.evidence import appears, bind, normalized
 from lnab.translation.inference import call, metrics, OutputOverflow
 from lnab.translation.rich import marked
+from lnab.providers.router import provider_for
 
 STAGE_VERSION = 1
 IDENTITY_CUES = re.compile(r"\b(?:was|real|avatar|true identity|all along|called|nickname|known as)\b", re.I)
@@ -31,12 +32,13 @@ def run(state, candidates, source, profile, prompt, *, book, volume):
             evidence.append({"id": row["id"], "names": present, "en": marked(row), "plain": row["text"]})
     # All registry IDs are supplied on every bounded volume-level evidence shard.
     chunks, offset = [], 0
-    client = state.ctx.services.ensure("llm", profile=profile)
+    client = provider_for(state.ctx, profile)
     while offset < len(evidence) or not chunks:
         end, selected = offset, []
         while end < len(evidence):
             trial = {"registry": registry, "identity_evidence": [*selected, evidence[end]]}
-            if client.prompt_tokens(prompt, json.dumps(trial, ensure_ascii=False, separators=(",", ":"))) > 23552:
+            if client.prompt_tokens(prompt, json.dumps(
+                    trial, ensure_ascii=False, separators=(",", ":"))) > client.budget.input:
                 break
             selected.append(evidence[end])
             end += 1

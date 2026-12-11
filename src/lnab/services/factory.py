@@ -33,16 +33,27 @@ class ServicePool:
     def __exit__(self, *_):
         self.close()
 
-    def ensure(self, kind, *, profile=None):
+    def ensure_model(self, model):
+        return self.ensure("llm", profile=model.runtime_profile(), model=model)
+
+    def ensure(self, kind, *, profile=None, model=None):
         if profile is not None and kind != "llm":
             raise ValueError("Text profiles apply only to LLM services")
         key = profile.key if profile is not None else None
+        if model is not None:
+            from lnab.storage import data_hash
+            key = data_hash([key, model.model, model.model_name, model.version])
         if kind == self.kind and key == self.profile_key:
             return self.client if kind == "llm" else self.service.url
         self.close()
         self.stack = ExitStack()
         self.stack.enter_context(gpu_lock())
         settings, root = self.settings, self.root
+        if model is not None:
+            settings = settings.model_copy(deep=True)
+            settings.llm.model = model.model
+            settings.llm.model_id = model.model_name
+            settings.llm.revision = model.version
         log = self.work / "services" / f"{kind}.log"
         try:
             if kind == "llm":

@@ -10,11 +10,11 @@ from lnab.translation.enrichment import segment_payload
 from lnab.translation.evidence import appears, bind, position
 from lnab.translation.inference import OutputOverflow, call, metrics
 from lnab.translation import cues, rich
+from lnab.providers.router import provider_for
 
-STAGE_VERSION = 3
+STAGE_VERSION = 4
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
-PLANNED_INPUT_TOKENS = 22528  # Leave 1,024 of the 23,552 input budget for feedback.
 SPEECH = {"dialogue", "thought", "message"}
 
 
@@ -99,16 +99,14 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                 row["warnings"].append("unknown_repaired_from_literal_tag")
         pov = knowledge.get("scene_pov", {}).get("character_id", "unknown")
         thought_spans = [key for key, label in row["span_labels"].items() if label == "thought"]
-        row["span_speakers"] = {key: pov for key in thought_spans}
-        if thought_spans:
-            italic_chars = sum(s["end"] - s["start"] for s in rich.spans(index[sid]))
-            if not speech and italic_chars >= len(index[sid]["text"].strip()) * .9:
-                row["kind"], speech = "thought", True
-                row["addressee"] = "none"
-        if speech and row["kind"] == "thought" and (
+        # Span labels do not reclassify the model's segment kind. In particular
+        # mostly italic messages/dreams/neurospeech must not turn into thoughts.
+        protected_voice = any(label in {"dream_voice", "recalled_speech", "recorded_message"}
+                              for label in row["span_labels"].values())
+        row["span_speakers"] = {key: row["speaker"] if raw.get("speaker", "unknown") != "unknown"
+                                else pov if not protected_voice else "unknown" for key in thought_spans}
+        if speech and row["kind"] == "thought" and row["speaker"] == "unknown" and not protected_voice and (
                 pov in characters and not any(c["field"] == "speaker" for c in candidates)):
-            if row["speaker"] != pov:
-                row["warnings"].append("speaker_reassigned_to_scene_pov")
             row.update(speaker=pov, confidence="medium", cue_type="pov_inner_voice", cue_quote="")
             row["warnings"].append("pov_inner_voice_default")
         for field in ("speaker", "addressee"):
@@ -122,7 +120,8 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                            and (n["known_at"] in knowledge.get("earlier_name_ids", []) or
                                 n["known_at"] in knowledge.get("same_scene_name_ids", []))]
                 if not names:
-                    row[field] = "unknown"
+                    if field != "speaker":
+                        row[field] = "unknown"
                     row["confidence"] = "low"
                     row["warnings"].append(f"{field}_identity_not_yet_visible")
         if position(index, known) > position(index, sid):
@@ -144,6 +143,21 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                     if not row.get(f"{field}_description", "").strip():
                         raise ValueError(f"{sid}: unlisted {field} needs a short description")
         row["cue"] = row["cue_quote"] or row["cue_type"]
+        quote_inventory = {q["id"]: q for q in rich.quotes(index[sid])}
+        quote_rows = raw.get("quote_attribution", {})
+        if (knowledge.get("require_quote_labels") or "quote_attribution" in raw) and (
+                set(quote_rows) != set(quote_inventory)):
+            raise ValueError(f"{sid}: require exact quote-span speaker/addressee coverage")
+        for qid, quote in quote_rows.items():
+            for field in ("speaker", "addressee"):
+                cid = quote[field]
+                valid = {"unknown", "unlisted", *(["none"] if field == "addressee" else []),
+                         *characters, *(f"group:{c}" for c in characters)}
+                if cid not in valid:
+                    raise ValueError(f"{qid}: invalid quote {field}")
+            if not rich.literal_cue(quote.get("cue_quote", ""), [index[e]["text"] for e in row["evidence"]]):
+                row["warnings"].append(f"{qid}:invalid_cue")
+        row["quote_attribution"] = quote_rows
         for note in raw.get("notes", []):
             try:
                 bound = bind(note, index, book=book, volume=volume)
@@ -159,6 +173,8 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
     if pass_state.cached:
         return pass_state.result()
     index = {r["id"]: r for r in source["segments"]}
+    provider = provider_for(pass_state.ctx, profile)
+    planned_input = provider.budget.planned_input
     start = perf_counter()
     output, windows, warnings = {}, [], []
     split_count = 0
@@ -200,9 +216,10 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             for n in c["names"] if not n.get("reveal") and n["known_at"] in window["scene_ids"]]
         knowledge["speech_candidates"] = {
             sid: cues.candidates(index[sid], knowledge["characters"]) for sid in targets}
+        knowledge["require_quote_labels"] = True
         prior = [{key: r[key] for key in ("id", "kind", "speaker", "addressee", "channel", "cue_type")}
                  for r in list(output.values())[-10:]]
-        client = pass_state.ctx.services.ensure("llm", profile=profile)
+        client = provider
         scene_ids = window["scene_ids"]
         first, last = scene_ids.index(targets[0]), scene_ids.index(targets[-1]) + 1
         protected = {sid for card in store.load()["characters"] for f in card["facts"]
@@ -223,18 +240,19 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
                     read_only.append(segment_payload(index[sid]))
             return {"scene_id": window["scene"], "target_ids": targets, "knowledge": knowledge,
                     "already_labelled": prior, "read_only_scene": read_only,
-                    "segments": [segment_payload(index[sid]) for sid in targets]}, chosen
+                    "segments": [{**segment_payload(index[sid]), "quoted_spans": rich.quotes(index[sid])}
+                                 for sid in targets]}, chosen
 
         radius = len(scene_ids)
         payload, ids = payload_for(radius)
         if client.prompt_tokens(prompt, json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"))) > PLANNED_INPUT_TOKENS:
+                payload, ensure_ascii=False, separators=(",", ":"))) > planned_input:
             lo, hi, radius = 0, len(scene_ids), -1
             while lo <= hi:
                 middle = (lo + hi) // 2
                 trial, _ = payload_for(middle)
                 if client.prompt_tokens(prompt, json.dumps(
-                        trial, ensure_ascii=False, separators=(",", ":"))) <= PLANNED_INPUT_TOKENS:
+                        trial, ensure_ascii=False, separators=(",", ":"))) <= planned_input:
                     radius, lo = middle, middle + 1
                 else:
                     hi = middle - 1
@@ -251,11 +269,12 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             payload, ids = payload_for(radius)
         rows = [index[sid] for sid in ids]
         italic_ids = [s["id"] for sid in targets for s in rich.spans(index[sid])]
+        quote_ids = [q["id"] for sid in targets for q in rich.quotes(index[sid])]
         try:
             called = call(pass_state, name, prompt, payload,
                           analysis_schema(targets, ids, [c["id"] for c in knowledge["characters"]],
                                           italic_ids, [c["id"] for c in knowledge["characters"]
-                                                       if c["entity_kind"] == "group"]),
+                                                       if c["entity_kind"] == "group"], quote_ids),
                            profile=profile, validator=lambda data: sanitize(
                                data, targets, rows, knowledge, book=book, volume=volume))
             segments, notes = sanitize(called["data"], targets, rows, knowledge, book=book, volume=volume)
@@ -264,15 +283,16 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
                        "cast_size": knowledge["cast_size"],
                        "read_only_context_segments": len(ids) - len(targets),
                        "whole_scene_context": len(ids) == len(scene_ids),
-                       "planned_input_ceiling": PLANNED_INPUT_TOKENS,
+                       "planned_input_ceiling": planned_input,
                       "scope": "whole_scene_window_not_scene_so_far"}
             tokens = called["stats"].get("usage", {}).get("completion_tokens", 0)
-            client = pass_state.ctx.services.ensure("llm", profile=profile)
+            client = provider
             costs = [client.token_count(json.dumps(raw, ensure_ascii=False)) if hasattr(client, "token_count")
                      else math.ceil(len(json.dumps(raw, ensure_ascii=False)) / 3)
                      for raw in called["data"]["segments"].values() if raw["kind"] in SPEECH]
             saved = {"segments": segments, "window": record, "warnings": notes,
-                     "output_tokens": tokens, "speech_tokens": max(costs, default=0)}
+                     "output_tokens": tokens, "speech_tokens": max(costs, default=0),
+                     "provenance": called.get("provenance", {})}
             pass_state.save(f"windows/{name}.json", saved)
             observe(saved)
             output.update(segments)
@@ -302,7 +322,7 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             # must not select an unsafe huge window for the next conversation.
             cost = max(160, max(speech_costs, default=0) * 1.25,
                        max(measured_rates, default=0) * 1.25)
-            size = max(24, min(32, int(7168 * .75 / cost))) if measured_rates else WINDOW_SEGMENTS
+            size = max(24, min(32, int(provider.budget.output * .75 / cost))) if measured_rates else WINDOW_SEGMENTS
             stop = min(len(ids), offset + size)
             window = {"scene": scene["id"], "scene_ids": ids, "targets": ids[offset:stop],
                       "context_ids": ids[max(0, offset - OVERLAP):offset]}
@@ -320,6 +340,10 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
     span_labels = {key: value for row in rows for key, value in row["span_labels"].items()}
     if set(span_labels) != span_inventory:
         raise ValueError("Italic span coverage must be 100%")
+    quote_inventory = {q["id"] for sid in expected for q in rich.quotes(index[sid])}
+    quote_labels = {qid for row in rows for qid in row["quote_attribution"]}
+    if quote_labels != quote_inventory:
+        raise ValueError("Quote-span coverage must be 100%")
     from collections import Counter
     measured = metrics(pass_state)
     addressed = [r for r in rows if r["kind"] in {"dialogue", "message"}]
@@ -345,6 +369,10 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
                "window_plan": plan,
                "span_inventory": len(span_inventory), "span_labelled": len(span_labels),
                "span_coverage": 1.0, "span_type_counts": dict(Counter(span_labels.values())),
+               "quote_inventory": len(quote_inventory), "quotes_labelled": len(quote_labels),
+               "quote_coverage": 1.0,
+               "mixed_segments": sum(bool(row["quote_attribution"]) and (
+                   row["kind"] == "narration" or len(row["quote_attribution"]) > 1) for row in rows),
                "channel_counts": dict(Counter(r["channel"] for r in rows if r["kind"] == "dialogue")),
               "low_confidence": sum(r["confidence"] == "low" for r in rows), "warnings": warnings}
     return pass_state.finish(result, counts={"segments": len(rows), "low_confidence": result["low_confidence"]},
@@ -389,6 +417,7 @@ def audit(results, source, labels):
                   f"- attitude/register/emotion: {html.escape(row['attitude'])} / "
                   f"{row['register']} / {html.escape(row['emotion'])}",
                   f"- evidence: {', '.join(row['evidence'])}; available from: {row['available_from']}",
+                  f"- quote spans: {html.escape(json.dumps(row.get('quote_attribution', {})))}",
                   f"- warnings: {', '.join(row['warnings']) or 'none'}", ""]
     return "\n".join(lines), len(selected)
 
@@ -405,4 +434,19 @@ def span_audit(results, source):
                           f"> *{html.escape(span['text'])}*", "",
                           f"- segment: {row['id']}; span speaker: "
                           f"{row['span_speakers'].get(span['id'], row['speaker'])}", ""]
+    return "\n".join(lines)
+
+
+def quote_audit(results, source, labels):
+    index = {r["id"]: r for r in source["segments"]}
+    lines = ["# Complete quoted-span attributions", "", "Proposals, not approvals.", ""]
+    for chapter, result in sorted(results.items()):
+        lines += [f"## Chapter {chapter}: {result['quotes_labelled']}/{result['quote_inventory']}", ""]
+        for row in result["segments"]:
+            for quote in rich.quotes(index[row["id"]]):
+                prediction = row["quote_attribution"][quote["id"]]
+                lines += [f"### {quote['id']}", "> " + html.escape(quote["text"]), "",
+                    f"- speaker: {html.escape(labels.get(prediction['speaker'], prediction['speaker']))}",
+                    f"- addressee: {html.escape(labels.get(prediction['addressee'], prediction['addressee']))}",
+                    f"- channel: {prediction['channel']}; confidence: {prediction['confidence']}", ""]
     return "\n".join(lines)

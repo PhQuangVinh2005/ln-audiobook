@@ -1,0 +1,160 @@
+"""Strict model/role registry. Credentials are never configuration values."""
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, model_validator
+import yaml
+
+from lnab.config import StrictModel
+from lnab.storage import data_hash, file_hash
+from lnab.services.profiles import LLMProfile
+
+
+class Sampling(StrictModel):
+    temperature: float = Field(0, ge=0, le=2)
+    retry_temperature: float = Field(.15, ge=0, le=2)
+    seed: int = 42
+
+
+class Price(StrictModel):
+    input: Decimal = Field(ge=0, allow_inf_nan=False)
+    output: Decimal = Field(ge=0, allow_inf_nan=False)
+
+
+class Model(StrictModel):
+    id: str
+    provider: Literal["llamacpp", "openai_compatible", "anthropic", "gemini"]
+    model: str
+    model_name: str
+    version: str
+    context_size: int = Field(ge=2048)
+    max_output: int = Field(ge=128)
+    structured_output: Literal["json_schema", "json_mode", "prompt_only"]
+    thinking_support: bool = False
+    thinking: bool = False
+    sampling: Sampling = Field(default_factory=Sampling)
+    profile: dict = Field(default_factory=dict)
+    overlay: str | None = None
+    base_url: str | None = None
+    key_env: str | None = None
+    cost_per_million: Price | None = None
+    data_policy: str | None = None
+    verified: bool = False
+
+    @model_validator(mode="after")
+    def safe(self):
+        if self.thinking and not self.thinking_support:
+            raise ValueError("Thinking requested on a model without thinking support")
+        if self.max_output + max(256, self.context_size // 16) >= self.context_size:
+            raise ValueError("Model output/reserve leave no input budget")
+        if self.provider != "llamacpp":
+            if not all((self.base_url, self.key_env, self.cost_per_million, self.data_policy)):
+                raise ValueError("API models require endpoint, key_env, verified prices and data_policy")
+            url = urlsplit(self.base_url)
+            if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+                raise ValueError("API endpoint must be HTTPS without embedded credentials/query")
+            if not self.key_env.isidentifier():
+                raise ValueError("key_env must name an environment variable, never contain a key")
+        return self
+
+    def runtime_profile(self):
+        return LLMProfile(context=self.context_size, purpose="analysis" if self.thinking else "translation",
+                          thinking=self.thinking, **self.profile)
+
+    def provenance(self, root):
+        result = {"registry_id": self.id, "provider": self.provider, "model": self.model,
+                  "model_name": self.model_name, "model_version": self.version,
+                  "profile": self.runtime_profile().model_dump(), "structured_output": self.structured_output,
+                  "sampling": self.sampling.model_dump(), "max_output": self.max_output}
+        if self.provider != "llamacpp":
+            result.update(base_url=self.base_url, data_policy=self.data_policy, verified=self.verified,
+                          cost_per_million=self.cost_per_million.model_dump(mode="json"))
+        if self.provider == "llamacpp" and (root / self.model).is_file():
+            result["model_sha256"] = file_hash(root / self.model)
+        if self.overlay:
+            result["overlay_sha256"] = file_hash(root / self.overlay)
+        return result
+
+
+class Fallback(StrictModel):
+    mode: Literal["off", "manual", "on_failure"] = "off"
+    model: str | None = None
+    after_failures: int = Field(3, ge=1, le=20)
+    cost_cap: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def yaml_off(cls, data):
+        if isinstance(data, dict) and data.get("mode") is False:
+            return {**data, "mode": "off"}  # PyYAML's YAML-1.1 "off" scalar.
+        return data
+
+    @model_validator(mode="after")
+    def enabled(self):
+        if self.mode == "on_failure" and (not self.model or self.cost_cap is None):
+            raise ValueError("on_failure requires a fallback model AND explicit cost cap")
+        return self
+
+
+class Role(StrictModel):
+    model: str
+    fallback: Fallback = Field(default_factory=Fallback)
+
+
+class Registry(StrictModel):
+    models: list[Model]
+    roles: dict[str, Role]
+
+    @model_validator(mode="after")
+    def references(self):
+        ids = {m.id for m in self.models}
+        if len(ids) != len(self.models):
+            raise ValueError("Duplicate model registry ID")
+        if set(self.roles) != {"analysis", "translation", "refine", "review"}:
+            raise ValueError("Registry must map analysis/translation/refine/review roles")
+        if any(r.model not in ids or r.fallback.model and r.fallback.model not in ids
+               for r in self.roles.values()):
+            raise ValueError("Role references an unknown model ID")
+        return self
+
+    def entry(self, model_id):
+        return next(m for m in self.models if m.id == model_id)
+
+    def fingerprint(self, role, root):
+        selected = self.roles[role]
+        return {"primary": self.entry(selected.model).provenance(root),
+                "fallback_policy": selected.fallback.model_dump(mode="json"),
+                "fallback": self.entry(selected.fallback.model).provenance(root)
+                if selected.fallback.mode != "off" and selected.fallback.model else None}
+
+
+@dataclass(frozen=True)
+class Budget:
+    context: int
+    input: int
+    output: int
+    reserve: int
+    planned_input: int
+
+    @classmethod
+    def from_model(cls, model):
+        reserve = max(256, model.context_size // 16)
+        input_tokens = model.context_size - model.max_output - reserve
+        feedback = min(1024, input_tokens // 16)
+        return cls(model.context_size, input_tokens, model.max_output, reserve, input_tokens - feedback)
+
+
+def load_registry(path, overrides=()):
+    registry = Registry.model_validate(yaml.safe_load(path.read_text()))
+    for override in overrides:
+        role, separator, model = override.partition("=")
+        if not separator or role not in registry.roles or model not in {m.id for m in registry.models}:
+            raise ValueError("Model override must be ROLE=known-model-id")
+        registry.roles[role].model = model
+    return registry
+
+
+def registry_key(registry, role, root):
+    return data_hash(registry.fingerprint(role, root))

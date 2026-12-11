@@ -14,9 +14,14 @@ from lnab.translation.pass_state import PassState, identity
 
 
 def accepted_model(ctx, selection, work):
-    """Fail closed on a different model/profile; no comparison/training path."""
+    """Verify the measured default, or use the explicitly selected registry profile."""
     import json
     from lnab.config import resolve
+    if hasattr(ctx, "models"):
+        selected = ctx.models.registry.entry(ctx.models.registry.roles["analysis"].model)
+        if selected.id != "qwen-local":
+            ctx.v2_model = ctx.models.fingerprint("analysis")
+            return selected.runtime_profile()
     raw = selection["selection"]
     profile = LLMProfile.model_validate(raw["profile"])
     if profile.context != 32768 or profile.thinking or raw["analysis_thinking"]:
@@ -101,6 +106,25 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     if action == "scenes":
         return result
     profile = accepted_model(ctx, selection, work)
+    # Compatibility bridge: unchanged cached E1/E1b retain their exact V2.2
+    # identity. They are only reused after normal source/prompt/profile validation.
+    # P2 and all newly executed calls include complete provider provenance.
+    legacy_model = ctx.v2_model
+    routed_model = ctx.models.fingerprint("analysis") if hasattr(ctx, "models") else legacy_model
+    bridge = False
+    if action == "analyze" and hasattr(ctx, "models"):
+        spec = ctx.models.registry.entry(ctx.models.registry.roles["analysis"].model)
+        policy = ctx.models.registry.roles["analysis"].fallback
+        with connect(ctx.state.path) as db:
+            old = db.execute("SELECT payload FROM identities WHERE stage='e1_extract' AND unit='v2-e1'").fetchone()
+        bridge = bool(old and json.loads(old["payload"])["model"] == legacy_model and
+            spec.id == "qwen-local" and spec.provider == "llamacpp" and spec.model == ctx.settings.llm.model and
+            spec.version == ctx.settings.llm.revision and spec.runtime_profile() == profile and
+            spec.structured_output == "json_schema" and spec.max_output == selection.get(
+                "selection", {}).get("budgets", {}).get("E1", {}).get("output") and
+            spec.sampling.model_dump() == {"temperature": 0, "retry_temperature": .15, "seed": 42} and
+            not spec.overlay and policy.mode == "off" and not ctx.models.window_overrides)
+    ctx.v2_model = legacy_model if bridge else routed_model
     series = work / "series" / ctx.series_id
     store = KnowledgeStore(series)
     old_merge = ctx.state.job("v2-merge", "e1_merge")
@@ -177,6 +201,7 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
                          **review})
     if action == "enrich":
         return result
+    ctx.v2_model = routed_model
     p2_prompt = (root / "config/prompts/scene_analysis.md").read_text() + "\n" + style + "\n" + rubric
     results = {}
     for number in numbers:
@@ -224,5 +249,9 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     span_relative = f"analysis/v2/audits/{audit_key}/italic-spans.md"
     audit_writer.write(span_relative, span_review)
     result["span_review"] = str(ctx.paths.path(span_relative))
+    quote_relative = f"analysis/v2/audits/{audit_key}/quoted-spans.md"
+    audit_writer.write(quote_relative, analysis.quote_audit(
+        results, source, {c["id"]: c["label"] for c in published["characters"]}))
+    result["quote_review"] = str(ctx.paths.path(quote_relative))
     result["knowledge_hash_mismatch_review"] = len(store.hash_mismatches(index, book=ctx.paths.root.name))
     return result

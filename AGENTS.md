@@ -2,16 +2,17 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current state: **V2.2 run complete — STOP before V3**.
-Step-0 diagnosis, G1-G10 implementation, whole-volume E1/E1b and chapter 1-3 P2
-regeneration are recorded. Old V2/V2.1 outputs are preserved. User regression:
-25/39 -> 26/39 attribution; semantic gaps remain, including persona extraction.
-The different stratified 40-item check awaits user review. No further inference,
-V3, translation, audio, merges or approvals without explicit instruction.
+Current authorization: **V2.4 only**, after the user's V2.2 review.
+Fix A1-A4, add safe configurable providers/roles/fallbacks with Qwen default
+for ALL passes and fallback OFF, then explicitly rerun chapter 1-3 P2 with Qwen
+only. Reuse E1/E1b if unchanged. Preserve earlier results. Validate/commit/report,
+then STOP. No paid calls, translation, audio, knowledge/chapter approvals or V3.
 V3 requires another "continue". Never translate or generate audio in V2.
 All v2 inference (E1/P2, later P4/P5/P7) uses the accepted 32k text-only profile,
 thinking OFF, from work/v5/context/selection.json. A2 keeps frozen 8k settings.
-Model is FIXED: Qwen3.5-9B Q4_K_M. No model-comparison phase or other model.
+Default model for every role: Qwen3.5-9B Q4_K_M. Other configured models are
+optional, never automatic by default. Paid provider first use needs user consent,
+explicit enabling and a hard cost cap. V2.4 acceptance uses local Qwen only.
 Drop fine-tuning, DPO/CPO and all training tracks. V4 edit learning is approved-
 chapter in-context example retrieval only, not training.
 Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->

@@ -8,7 +8,7 @@ from rich.table import Table
 import typer
 
 from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
-                              evaluate_attribution_gold, list_jobs, migrate_book, process_book, review_book, score_attribution,
+                              authorize_model_provider, evaluate_attribution_gold, list_jobs, migrate_book, process_book, review_book, score_attribution,
                               submit_job, work_jobs)
 from lnab.config import load_config, resolve
 
@@ -147,15 +147,40 @@ def analyze(
     regenerate: Annotated[bool, typer.Option(help="Explicitly regenerate STALE v2 analysis only")] = False,
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
+    model_role: Annotated[list[str] | None, typer.Option(help="ROLE=registry-id; repeatable")] = None,
+    model_window: Annotated[list[str] | None, typer.Option(help="Manual UNIT/WINDOW=registry-id")] = None,
+    model_run_id: Annotated[str | None, typer.Option(help="Stable cost-ledger ID for API stop/resume")] = None,
+    model_cost_cap: Annotated[str | None, typer.Option(help="Explicit maximum API cost in USD")] = None,
 ):
     """P1 -> whole-volume English E1 -> chapter P2; never translate, approve or generate audio."""
     try:
         settings, root = load_config(config)
         result = analyze_book(book, settings, root, work or resolve(root, settings.paths.work),
-                              chapters=chapters, action=action, explicit=regenerate)
+                               chapters=chapters, action=action, explicit=regenerate,
+                               model_roles=model_role or (), model_windows=model_window or (),
+                               model_run_id=model_run_id, model_cost_cap=model_cost_cap)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"analysis failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def models_authorize_provider(
+    model: str,
+    confirm_paid: Annotated[bool, typer.Option(help="Explicit user consent for paid provider calls")] = False,
+    confirm_data_policy: Annotated[bool, typer.Option(help="User accepts sending private book data under provider policy")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Record provider consent only after asking the user. Does not send a request."""
+    try:
+        settings, root = load_config(config)
+        result = authorize_model_provider(settings, root, work or resolve(root, settings.paths.work), model,
+            confirm_paid=confirm_paid, confirm_data_policy=confirm_data_policy)
+        typer.echo(json.dumps(result))
+    except Exception as exc:
+        typer.echo(f"provider consent not recorded: {exc}")
         raise typer.Exit(1)
 
 
@@ -237,16 +262,21 @@ def status(
         raise typer.Exit(1)
 
 
-def process_command(book, chapters, config, work, action, explicit, queued=False, request_id=None):
+def process_command(book, chapters, config, work, action, explicit, queued=False, request_id=None,
+                    model_roles=(), model_run_id=None, model_cost_cap=None):
     try:
         settings, root = load_config(config)
         work = work or resolve(root, settings.paths.work)
         if queued:
+            if model_roles or model_run_id or model_cost_cap:
+                raise ValueError("Per-run model overrides require synchronous execution; use registry roles for queue")
             result = submit_job(book, settings, root, work, chapters=chapters, action=action,
                                 explicit=explicit, idempotency_key=request_id)
         else:
             result = process_book(book, settings, root, work,
-                                  chapters=chapters, action=action, explicit=explicit)
+                                  chapters=chapters, action=action, explicit=explicit,
+                                  model_roles=model_roles or (), model_run_id=model_run_id,
+                                  model_cost_cap=model_cost_cap)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"{action} failed: {exc}")
@@ -261,9 +291,13 @@ def translate(
     work: Annotated[Path | None, typer.Option()] = None,
     queue: Annotated[bool, typer.Option("--queue", help="Submit durable job; run a separate worker")] = False,
     request_id: Annotated[str | None, typer.Option(help="Optional idempotency key")] = None,
+    model_role: Annotated[list[str] | None, typer.Option(help="ROLE=registry-id; synchronous only")] = None,
+    model_run_id: Annotated[str | None, typer.Option()] = None,
+    model_cost_cap: Annotated[str | None, typer.Option()] = None,
 ):
     """Explicitly translate selected chapters; unchanged valid work is reused."""
-    process_command(book, chapters, config, work, "translate", True, queue, request_id)
+    process_command(book, chapters, config, work, "translate", True, queue, request_id,
+                    model_role, model_run_id, model_cost_cap)
 
 
 @app.command()
@@ -274,9 +308,13 @@ def resume(
     work: Annotated[Path | None, typer.Option()] = None,
     queue: Annotated[bool, typer.Option("--queue")] = False,
     request_id: Annotated[str | None, typer.Option()] = None,
+    model_role: Annotated[list[str] | None, typer.Option(help="ROLE=registry-id; synchronous only")] = None,
+    model_run_id: Annotated[str | None, typer.Option()] = None,
+    model_cost_cap: Annotated[str | None, typer.Option()] = None,
 ):
     """Resume interrupted work, but never regenerate STALE output automatically."""
-    process_command(book, chapters, config, work, "resume", False, queue, request_id)
+    process_command(book, chapters, config, work, "resume", False, queue, request_id,
+                    model_role, model_run_id, model_cost_cap)
 
 
 @app.command()
@@ -288,9 +326,13 @@ def run(
     work: Annotated[Path | None, typer.Option()] = None,
     queue: Annotated[bool, typer.Option("--queue")] = False,
     request_id: Annotated[str | None, typer.Option()] = None,
+    model_role: Annotated[list[str] | None, typer.Option(help="ROLE=registry-id; synchronous only")] = None,
+    model_run_id: Annotated[str | None, typer.Option()] = None,
+    model_cost_cap: Annotated[str | None, typer.Option()] = None,
 ):
     """Run translation then approved audio/export; pause at the human approval gate."""
-    process_command(book, chapters, config, work, "run", regenerate, queue, request_id)
+    process_command(book, chapters, config, work, "run", regenerate, queue, request_id,
+                    model_role, model_run_id, model_cost_cap)
 
 
 @app.command()

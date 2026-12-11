@@ -16,7 +16,7 @@ STAGE_VERSION = 1
 class LLMProfile(StrictModel):
     model_config = {"frozen": True}
 
-    context: int = Field(8192, ge=2048, le=32768)
+    context: int = Field(8192, ge=2048, le=2097152)
     purpose: Literal["translation", "analysis", "benchmark"] = "translation"
     thinking: bool = False
     reasoning_budget: int = Field(256, ge=1, le=1024)

@@ -1,0 +1,46 @@
+# Local Qwen is the default for EVERY role. No API credentials belong here.
+models:
+  - id: qwen-local
+    provider: llamacpp
+    model: models/qwen3.5-9b/Qwen3.5-9B-Q4_K_M.gguf
+    model_name: qwen3.5-9b
+    version: 3885219b6810b007914f3a7950a8d1b469d598a5
+    context_size: 32768
+    max_output: 7168
+    structured_output: json_schema
+    thinking_support: true
+    thinking: false
+    sampling: {temperature: 0, retry_temperature: 0.15, seed: 42}
+    profile: {batch: 2048, ubatch: 512, threads: 8, cache_k: f16, cache_v: f16, flash_attention: "on"}
+
+roles:
+  analysis: {model: qwen-local, fallback: {mode: off}}
+  translation: {model: qwen-local, fallback: {mode: off}}
+  refine: {model: qwen-local, fallback: {mode: off}}
+  review: {model: qwen-local, fallback: {mode: off}}
+
+# Examples ONLY — verify model IDs/limits/capabilities/prices/data terms before use.
+# Add an entry under models, verify it, obtain explicit user consent, then map a role.
+# - id: api-example
+#   provider: openai_compatible  # Also: anthropic or gemini (distinct adapters).
+#   model: VERIFY_MODEL_NAME
+#   model_name: VERIFY_MODEL_NAME
+#   version: VERIFY_PINNED_VERSION
+#   context_size: 0             # verify before use; zero intentionally invalid
+#   max_output: 0               # verify before use
+#   structured_output: json_mode # verify before use: json_schema/json_mode/prompt_only
+#   thinking_support: false
+#   thinking: false
+#   base_url: https://VERIFY_PROVIDER_ENDPOINT
+#   key_env: VERIFY_KEY_ENV_NAME
+#   verified: false
+#   cost_per_million: {input: null, output: null} # verify before use; NEVER guess prices
+#   data_policy: "VERIFY: retention, training use, region and book-data permission"
+#   sampling: {temperature: 0, retry_temperature: 0.15, seed: 42}
+#   overlay: null               # optional model-family-specific neutral adapter prompt
+#
+# API requires a durable per-run --model-run-id and --model-cost-cap, plus prior
+# consent recorded through models-authorize-provider. Fallback stays off unless:
+# analysis:
+#   model: qwen-local
+#   fallback: {mode: on_failure, model: api-example, after_failures: 3, cost_cap: "VERIFY"}

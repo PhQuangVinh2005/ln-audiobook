@@ -3,6 +3,9 @@ import json
 from time import perf_counter
 
 import httpx
+from lnab.providers.router import provider_for
+from lnab.providers.safety import CostCapExceeded, ProviderApprovalRequired
+from lnab.storage import data_hash
 
 
 class OutputOverflow(ValueError):
@@ -40,27 +43,29 @@ def validate_schema(value, schema):
         raise ValueError("Output string length outside declared bounds")
 
 
-def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23552,
-         output_ceiling=7168, validator=None):
+def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
+         output_ceiling=None, validator=None):
     old = pass_state.read(f"calls/{name}.json")
     if old:
         return old
     ctx = pass_state.ctx
-    client = ctx.services.ensure("llm", profile=profile)
+    client = provider_for(ctx, profile)
+    fallback = client.router.registry.roles["analysis"].fallback
+    attempt_limit = max(3, fallback.after_failures + 1) if fallback.mode == "on_failure" else 3
     # A new explicit invocation may recover a FAILED transport-only batch after
     # the local service has been restarted. Retain every old attempt/outcome;
     # successful results and deterministic output failures are never discarded.
     base = 0
     while True:
-        previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + 3)]
-        outcomes = [pass_state.read(f"outcomes/{name}-{n}.json") for n in range(base, base + 3)]
+        previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + attempt_limit)]
+        outcomes = [pass_state.read(f"outcomes/{name}-{n}.json") for n in range(base, base + attempt_limit)]
         failed_validation = (getattr(pass_state, "explicit", False) and all(previous) and
                              all(row and not row["passed"] and row["reason"] != "length" for row in outcomes))
         if all(row and row.get("transport_error") for row in previous) or failed_validation:
-            base += 3
+            base += attempt_limit
         else:
             break
-    for offset in range(3):
+    for offset in range(attempt_limit):
         attempt = base + offset
         ctx.cancel_check()
         previous = pass_state.read(f"outcomes/{name}-{attempt - 1}.json") if attempt else None
@@ -77,22 +82,31 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
                 "reason": feedback, "instruction": "Correct this validation failure; return the complete object."},
                 "registry_ref_reminder": {c["name"]: c["id"] for c in payload.get("earlier_characters", [])}}
         text = json.dumps(request_payload, ensure_ascii=False, separators=(",", ":"))
-        temperature = 0 if attempt == 0 else .15
-        measured = client.prompt_tokens(request_prompt, text)
-        if measured > input_ceiling or measured + output_ceiling + 2048 > profile.context:
+        scope = f"{pass_state.unit}/{name}"
+        budget = client.budget_for(scope, attempt)
+        in_limit, out_limit = input_ceiling or budget.input, output_ceiling or budget.output
+        spec, _ = client.router.spec("analysis", scope, attempt)
+        temperature = spec.sampling.temperature if attempt == 0 else spec.sampling.retry_temperature
+        seed = spec.sampling.seed + attempt
+        measured = client.prompt_tokens(request_prompt, text, schema, scope=scope, attempt=attempt)
+        if measured > in_limit or measured + out_limit + budget.reserve > budget.context:
             raise OutputOverflow("Input window exceeds accepted pass ceiling")
         checkpoint = f"attempts/{name}-{attempt}.json"
         response = pass_state.read(checkpoint)
         if response is None:
             pass_state.save(f"requests/{name}-{attempt}.json", {
-                "feedback": feedback, "temperature": temperature, "seed": 42 + attempt,
+                "feedback": feedback, "temperature": temperature, "seed": seed,
                 "prompt_tokens": measured, "schema": schema, "payload": request_payload, "prompt": request_prompt,
-                "input_ceiling": input_ceiling, "output_ceiling": output_ceiling})
+                "input_ceiling": in_limit, "output_ceiling": out_limit,
+                "provenance": client.provenance(scope, attempt)})
             start = perf_counter()
             ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
             try:
-                response = client.request(request_prompt, text, schema=schema, max_tokens=output_ceiling,
-                                          temperature=temperature, seed=42 + attempt)
+                response = client.request(request_prompt, text, schema, budget,
+                    scope=scope, attempt=attempt, temperature=temperature, seed=seed,
+                    call_id=data_hash([pass_state.key, name, attempt, client.provenance(scope, attempt)]))
+            except (CostCapExceeded, ProviderApprovalRequired):
+                raise
             except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                 response = {"transport_error": f"{type(exc).__name__}: {exc}",
                             "seconds": perf_counter() - start}
@@ -103,8 +117,8 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
             # revalidate it under a corrected schema and rewrite its reason.
             if recorded["reason"] == "length":
                 raise OutputOverflow("Recorded output exhaustion; retain the split")
-            if offset == 2:
-                raise ValueError(f"{name}: failed after 3 attempts ({recorded['reason']})")
+            if offset == attempt_limit - 1:
+                raise ValueError(f"{name}: failed after {attempt_limit} attempts ({recorded['reason']})")
             continue
         outcome = {"seconds": response.get("seconds", 0), "retry": attempt > 0}
         if response.get("finish_reason") == "length":
@@ -122,14 +136,14 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=23
         except (ValueError, KeyError, TypeError) as exc:
             pass_state.save(f"outcomes/{name}-{attempt}.json",
                             {**outcome, "passed": False, "reason": str(exc)})
-            if offset == 2:
-                raise ValueError(f"{name}: failed after 3 attempts ({exc})") from exc
+            if offset == attempt_limit - 1:
+                raise ValueError(f"{name}: failed after {attempt_limit} attempts ({exc})") from exc
             continue
         pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": True, "reason": ""})
         result = {"data": data, "stats": {k: v for k, v in response.items() if k not in ("content", "reasoning")},
                   "attempts": attempt + 1, "failures": attempt, "retries": attempt,
-                  "prompt_tokens": measured, "input_ceiling": input_ceiling,
-                  "output_ceiling": output_ceiling}
+                  "prompt_tokens": measured, "input_ceiling": in_limit, "output_ceiling": out_limit,
+                  "provenance": response.get("provenance", {})}
         pass_state.save(f"calls/{name}.json", result)
         return result
     raise AssertionError("Unreachable")

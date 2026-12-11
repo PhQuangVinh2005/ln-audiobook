@@ -10,6 +10,7 @@ from lnab.translation.evidence import appears, bind, identity_alias, name_like, 
 from lnab.translation.inference import OutputOverflow, call, metrics
 from lnab.translation import rich
 from lnab.translation.identities import address_error, deduplicate_addresses, derived_names
+from lnab.providers.router import provider_for
 
 STAGE_VERSION = 3
 MERGE_VERSION = 3
@@ -287,14 +288,14 @@ def run(pass_state, source, profile, prompt, *, series, book, volume, initial_re
             # Prefer a whole chapter. Only shrink when native token measurement
             # says it cannot fit; output exhaustion remains a saved split fallback.
             registry = registry_from(windows, initial_registry)
-            client = pass_state.ctx.services.ensure("llm", profile=profile)
+            client = provider_for(pass_state.ctx, profile)
             lo, hi, stop = offset + 1, len(group), offset
             while lo <= hi:
                 middle = (lo + hi) // 2
                 trial = {"source_language": "English", "volume": volume, "earlier_characters": registry,
                          "segments": [segment_payload(r) for r in group[max(0, offset - OVERLAP):middle]]}
                 if client.prompt_tokens(prompt, json.dumps(
-                        trial, ensure_ascii=False, separators=(",", ":"))) <= 23552:
+                        trial, ensure_ascii=False, separators=(",", ":"))) <= client.budget.input:
                     stop, lo = middle, middle + 1
                 else:
                     hi = middle - 1

@@ -36,9 +36,42 @@ def create(path, baseline, sample_ids, corrections, exclusions=(), *, equivalenc
 def evaluate(gold_path, predictions, characters=()):
     gold = yaml.safe_load(gold_path.read_text())
     cards = {c["id"]: c for c in characters}
+    canonical, id_links = {}, []
+    for cid, card in cards.items():
+        seen, target = set(), cid
+        while cards.get(target, {}).get("same_as"):
+            if target in seen:
+                raise ArtifactConflict("Cyclic same_as in evaluation knowledge")
+            seen.add(target)
+            target = cards[target]["same_as"]
+        canonical[cid] = target
+    # Evaluation-only recovery of retired short-name IDs. An unambiguous
+    # evidence-backed high-confidence alias is needed; no fuzzy name matching.
+    for cid, card in cards.items():
+        matches = [other["id"] for other in characters if other["id"] != cid and any(
+            f["field"] == "alias" and normalized(f["value"]) == normalized(card["label"]) and
+            f.get("confidence") == "high" and f.get("evidence") for f in other["facts"])]
+        roots = {canonical[m] for m in matches}
+        if len(roots) == 1 and canonical[cid] == cid:
+            target = next(iter(roots))
+            if not any(normalized(f["value"]) == normalized(cards[target]["label"]) and f["field"] == "alias"
+                       for f in card["facts"]):
+                canonical[cid] = target
+                id_links.append({"from": cid, "to": target, "basis": "unique_high_confidence_alias"})
+
+    def canon(cid):
+        seen = set()
+        while cid in canonical and canonical[cid] != cid:
+            if cid in seen:
+                return cid
+            seen.add(cid)
+            cid = canonical[cid]
+        return cid
 
     def matches(expected, actual, row, field):
         if expected == actual:
+            return True
+        if expected and actual and canon(expected) == canon(actual):
             return True
         equivalence = gold.get("equivalences", {}).get(expected, {})
         if actual in equivalence.get("ids", []):
@@ -77,6 +110,7 @@ def evaluate(gold_path, predictions, characters=()):
             "accuracy": correct / len(outcomes) if outcomes else None,
             "fully_correct": full, "full_accuracy": full / len(outcomes) if outcomes else None,
             "by_chapter": by_chapter, "outcomes": outcomes,
+            "evaluation_id_links": id_links,
             "meaning": "Fixed user-regression agreement, not held-out accuracy or approval"}
 
 
