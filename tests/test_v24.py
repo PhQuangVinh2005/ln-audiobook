@@ -349,6 +349,31 @@ def test_inference_fallback_validates_and_reuses_actual_call_checkpoints(tmp_pat
     assert sent[3:] == ["qwen-local", "qwen-local", "fallback"]
 
 
+def test_quote_aware_review_upgrade_preserves_original_exclusions(tmp_path):
+    from lnab.translation import attribution
+    from lnab.storage import data_hash
+    source = {"segments": [{**r, "styles": []} for r in rows(*['Mira said, “Go.”'] * 60)]}
+    predicted = [{"id": r["id"], "kind": "narration", "speaker": "narrator",
+                  "addressee": "none", "confidence": "high", "cue_type": "context", "warnings": [],
+                  "quote_attribution": {r["id"] + "-q001": {
+                      "speaker": "mira", "addressee": "ivo", "cue_type": "turn_taking"}}}
+                 for r in source["segments"]]
+    path = tmp_path / "check.md"
+    attribution.generate(path, {1: {"segments": predicted}}, source, {}, "same", stratified=True)
+    original = json.loads(path.with_suffix(".json").read_text())
+    original["review_version"] = 1
+    original["excluded_ids"] = [source["segments"][-1]["id"]]
+    path.with_suffix(".json").write_text(json.dumps(original))
+    old_bytes = path.read_bytes()
+    result = attribution.generate(path, {1: {"segments": predicted}}, source, {}, "same", stratified=True)
+    upgraded = json.loads(path.with_suffix(".json").read_text())
+    assert upgraded["excluded_ids"] == original["excluded_ids"]
+    assert not set(upgraded["ids"]) & set(original["excluded_ids"])
+    assert result["untagged_dialogue_items"] == 40 and result["untagged_segment_dialogue_items"] == 0
+    assert list((tmp_path / "attribution-history").glob("*.md"))[0].read_bytes() == old_bytes
+    assert upgraded["unticked_hash"] == data_hash(path.read_text())
+
+
 def test_all_production_text_passes_use_provider_interface():
     for name in ("translation/analysis.py", "translation/enrichment.py", "translation/consolidation.py",
                  "translation/inference.py", "stages/s6_translate.py"):

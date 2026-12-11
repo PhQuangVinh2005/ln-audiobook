@@ -7,6 +7,8 @@ from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, j
 from lnab.translation.analysis import SPEECH
 from lnab.translation.rich import marked, spans
 
+REVIEW_VERSION = 2  # Quote-aware strata; does not change any inference identity.
+
 
 def untick(text):
     return re.sub(r"(?m)^- \[[xX ]\] correct$", "- [ ] correct", text)
@@ -18,7 +20,7 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
     manifest_path = path.with_suffix(".json")
     if path.exists() and manifest_path.exists():
         existing = json.loads(manifest_path.read_text())
-        if existing["run_key"] == run_key:
+        if existing["run_key"] == run_key and existing.get("review_version", 1) == REVIEW_VERSION:
             score(path)
             return {"path": str(path), "samples": len(existing["ids"]), **existing.get("selection", {})}
     groups = {n: [r for r in data["segments"] if r["kind"] in SPEECH]
@@ -39,7 +41,8 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
     excluded = set()
     if stratified:
         if manifest_path.exists():
-            excluded = set(json.loads(manifest_path.read_text())["ids"])
+            previous = json.loads(manifest_path.read_text())
+            excluded = set(previous.get("excluded_ids", []) if previous["run_key"] == run_key else previous["ids"])
         candidates = [r for result in results.values() for r in result["segments"]
                        if r["id"] not in excluded and (
                            r["kind"] in SPEECH or spans(index[r["id"]]) or r.get("quote_attribution"))]
@@ -52,8 +55,9 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
             return row["speaker"] in personae or row["addressee"] in personae or bool(re.search(
                 r"\bavatar|masked|virtual|duel\b", index[row["id"]]["text"], re.I))
         def untagged(row):
-            return row["kind"] == "dialogue" and row.get("cue_type") in {
-                "turn_taking", "context", "quote_boundary", "formatting"}
+            inferred = {"turn_taking", "context", "quote_boundary", "formatting"}
+            return row["kind"] == "dialogue" and row.get("cue_type") in inferred or any(
+                q.get("cue_type") in inferred for q in row.get("quote_attribution", {}).values())
         def mixed(row):
             quotes = row.get("quote_attribution", {})
             return bool(quotes) and (row["kind"] == "narration" or len(quotes) > 1)
@@ -87,7 +91,11 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
                       "mixed_quote_items": sum(mixed(r) for r in chosen),
                       "quoted_items": sum(bool(r.get("quote_attribution")) for r in chosen),
                       "nonitalic_quoted_items": sum(bool(r.get("quote_attribution")) and not italic(r) for r in chosen),
-                     "untagged_dialogue_items": sum(untagged(r) for r in chosen)}
+                      "untagged_definition": "Segment dialogue or individual quoted speech with an inferred cue",
+                      "untagged_segment_dialogue_items": sum(
+                          r["kind"] == "dialogue" and r.get("cue_type") in {
+                              "turn_taking", "context", "quote_boundary", "formatting"} for r in chosen),
+                      "untagged_dialogue_items": sum(untagged(r) for r in chosen)}
         selection["requirements_met"] = (selection["italic_items"] >= 10 and
             selection["neurospeak_items"] >= 5 and selection["persona_items"] >= 5 and
             selection["untagged_dialogue_items"] >= 10 and len(chosen) == limit)
@@ -115,7 +123,7 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
     if path.exists():
         if manifest_path.exists():
             old = json.loads(manifest_path.read_text())
-            if old["run_key"] == run_key:
+            if old["run_key"] == run_key and old.get("review_version", 1) == REVIEW_VERSION:
                 score(path)  # Reject structural/text edits, retain valid ticks.
                 return {"path": str(path), "samples": len(chosen)}
         archive = path.parent / "attribution-history" / file_hash(path)
@@ -125,7 +133,8 @@ def generate(path, results, source, labels, run_key, limit=40, *, characters=(),
                 atomic_write(archive.with_suffix(".json"), manifest_path.read_bytes())
     atomic_write(path, payload)
     atomic_write(manifest_path, json_text({
-        "run_key": run_key, "ids": [r["id"] for r in chosen], "unticked_hash": data_hash(payload),
+        "run_key": run_key, "review_version": REVIEW_VERSION,
+        "ids": [r["id"] for r in chosen], "unticked_hash": data_hash(payload),
         "excluded_ids": sorted(excluded), "selection": selection}))
     return {"path": str(path), "samples": len(chosen), **selection}
 

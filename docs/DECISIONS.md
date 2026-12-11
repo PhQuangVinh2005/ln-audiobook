@@ -1234,3 +1234,16 @@ not relabelled as an ID-only mismatch. This correction does not merge identities
 Pre-acceptance full suite: **210 synthetic tests pass**; pinned Ruff 0.14.2 and
 all three environment dependency checks pass. Private snapshots and corrected
 baseline are prepared under `work/v2.4/`; live P2 execution/results follow.
+
+### V2.4 review-sampling correction
+
+The local P2 run completed, then its review-sample assertion failed: only seven
+legacy untagged whole-dialogue candidates remained outside the preceding sample.
+Review version 2 now also counts inferred-cue individual quoted speech within
+narration, consistent with A3. The original sample exclusion set is preserved
+on a same-run review upgrade; the failed check/manifest are archived, not deleted.
+This changes review selection only, not any inference identity or prediction.
+The final 40-item check has 15 quote-aware untagged-speech items, including six
+legacy whole-dialogue items. It must not be described as ten legacy whole-dialogue
+items. Synthetic upgrade/exclusion/archive coverage is added; **211 tests pass**.
+Review refresh and guarded unchanged analysis both made **zero model calls**.
