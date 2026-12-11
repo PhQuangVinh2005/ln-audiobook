@@ -2,20 +2,24 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V2.4 only**, after the user's V2.2 review.
-V2.4 engineering acceptance is complete; see the final V2.4 entry in
-docs/DECISIONS.md for semantic regressions and unresolved review findings.
-STOP before V3 until a separate user instruction after this acceptance.
-Fix A1-A4, add safe configurable providers/roles/fallbacks with Qwen default
-for ALL passes and fallback OFF, then explicitly rerun chapter 1-3 P2 with Qwen
-only. Reuse E1/E1b if unchanged. Preserve earlier results. Validate/commit/report,
-then STOP. No paid calls, translation, audio, knowledge/chapter approvals or V3.
-V3 requires another "continue". Never translate or generate audio in V2.
+Current authorization: **V2.3 follow-up only**, after V2.4 engineering acceptance
+(the user explicitly chose this phase label). Diagnose archived V2.4 P2 first
+and report BEFORE coding. Write only the user's explicitly approved manual
+knowledge/address/narration rules; retain contradicting engine proposals as
+rejected history, excluding them from prompts/checks. Reveal cutoffs require
+user confirmation; do not silently choose reader/character knowledge points.
+Then implement the requested small generic fixes and synthetic tests, bump P2
+version and execute **ONE** explicit chapters 1-3 P2 rerun with local Qwen,
+32k/thinking off/fallback off; reuse immutable E1/E1b. Manual P2 overrides take
+precedence but must not inflate gold scoring. Preserve all previous results.
+Commit checkpoints, validate and report, then STOP before V3. No paid calls,
+translation, audio or approvals beyond the user's explicit manual knowledge.
+Never translate or generate audio in V2.
 All v2 inference (E1/P2, later P4/P5/P7) uses the accepted 32k text-only profile,
 thinking OFF, from work/v5/context/selection.json. A2 keeps frozen 8k settings.
 Default model for every role: Qwen3.5-9B Q4_K_M. Other configured models are
 optional, never automatic by default. Paid provider first use needs user consent,
-explicit enabling and a hard cost cap. V2.4 acceptance uses local Qwen only.
+explicit enabling and a hard cost cap. V2.3 acceptance uses local Qwen only.
 Drop fine-tuning, DPO/CPO and all training tracks. V4 edit learning is approved-
 chapter in-context example retrieval only, not training.
 Approved order: V1 rich ingest/migration -> V5 text-only context measurements ->

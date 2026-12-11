@@ -1352,3 +1352,42 @@ or driver change occurred. Qwen remains every role's default; fallback stays OFF
 Implementation and review-selection checkpoints precede this acceptance/report.
 **V2.4 is complete as an engineering run, with the semantic limitations above.
 STOP before V3; await a separate user instruction.** No push was requested.
+
+## V2.3 follow-up authorization and Step 0
+
+After accepting V2.4 engineering, the user explicitly names this follow-up
+**V2.3** (not a rollback). Their new 40-item review is approximately **21/38
+correct**, with chapter 3 the main failure. This approximate review report is
+not silently converted into exact ticks or edits to the frozen 39-item gold.
+
+Scope: diagnose exact archived payloads/enums before coding; write only the
+explicitly supplied approved manual character/address/narration knowledge and
+P2 override; keep contradictory engine proposals rejected for history and
+exclude them from prompts/checks. Present source-backed reader/POV persona
+reveal points for confirmation before writing temporal links. Implement the
+requested generic cast/cue/unnamed-speaker/quote-type/channel/address/alias
+fixes with synthetic tests. Bump P2 and run chapters 1-3 **once** using local
+Qwen/32k/thinking OFF/fallback OFF, reusing E1/E1b. Manual overrides must not
+inflate gold scoring. New check quotas: at least ten chapter-3, eight neurospeak
+and five unnamed-speaker items. Preserve all older outputs and stop after V2.3;
+no V3, translation, audio or additional approvals.
+
+Step 0 exports byte-identical archived requests/responses/schemas for both
+affected windows, with hashes/mtimes and per-target cast, visible names, enums,
+persona visibility and raw/final predictions under `work/v2.3/step0/`.
+No inference, production-code change or knowledge edit was made for diagnosis.
+
+All **18/81** chapter-3 unknown speakers originate in the raw model responses;
+none was changed from a named speaker to unknown by postprocessing. Twelve of
+the eighteen cluster in one neurospeak window. Both relevant named participants
+were allowed by the exact enums with visible names and unredacted local context.
+Missing cast entries therefore do not explain those particular unknowns.
+Supporting defects include missing/late persona links, over-broad chapter-scene
+name look-ahead and reveal-evidence exclusions, a false narration vocative hint,
+missing action-context hints and contaminated provisional knowledge. Their
+individual causal contributions are not established by the saved evidence.
+
+The private diagnosis and proposed reveal table distinguish inference from
+explicit confirmation and already-known backstory. Temporal cutoffs await user
+confirmation; **zero V2.3 P2 reruns have occurred**. Private book-specific
+instructions, names, source excerpts, payloads and knowledge remain under work/.
