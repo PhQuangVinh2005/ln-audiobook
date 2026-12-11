@@ -138,6 +138,7 @@ class Client:
                 "cue_quote": "" if unknown else "Mira said", "channel": "spoken",
                 "span_labels": {s["id"]: "emphasis" for s in rows[sid]["italic_spans"]}}
             segments[sid]["quote_attribution"] = {q["id"]: {
+                "type": "speech",
                 "speaker": segments[sid]["speaker"], "addressee": segments[sid]["addressee"],
                 "channel": "spoken", "confidence": "medium", "cue_type": "context"}
                 for q in rows[sid].get("quoted_spans", [])}

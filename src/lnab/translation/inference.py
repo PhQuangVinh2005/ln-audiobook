@@ -1,5 +1,6 @@
 """Bounded structured calls with immutable attempts/checkpoints, no hidden retries."""
 import json
+import re
 from time import perf_counter
 
 import httpx
@@ -41,6 +42,8 @@ def validate_schema(value, schema):
             validate_schema(item, schema["items"])
     elif not schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", len(value)):
         raise ValueError("Output string length outside declared bounds")
+    elif kind == "string" and "pattern" in schema and not re.fullmatch(schema["pattern"], value):
+        raise ValueError("Output does not match declared pattern")
 
 
 def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,

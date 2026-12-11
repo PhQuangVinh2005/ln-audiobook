@@ -7,9 +7,10 @@ from lnab.config import StrictModel
 from lnab.translation.rich import CHANNELS, CUE_TYPES, SPAN_TYPES
 
 Confidence = Literal["high", "medium", "low"]
-Status = Literal["proposed", "approved"]
+Status = Literal["proposed", "approved", "rejected"]
 FactField = Literal["name", "mention", "alias", "possible_typo", "gender", "age", "role", "pov",
-                    "narration_default", "narration_alternate", "narration_avoid", "question"]
+                    "narration_default", "narration_alternate", "narration_avoid", "question",
+                    "speech_cue", "inner_self", "title"]
 
 
 class ValidFrom(StrictModel):
@@ -26,6 +27,8 @@ class EvidenceRecord(StrictModel):
     source_book: str = ""
     evidence_hashes: dict[str, str] = Field(default_factory=dict)
     origin: Literal["manual", "engine"] = "manual"
+    status: Status = "proposed"
+    rejection_reason: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -70,6 +73,9 @@ class Character(StrictModel):
     persona_kind: Literal["school_net_avatar", "duel_avatar", "nickname_identity",
                           "secret_identity", "unknown"] = "unknown"
     identity: PersonaIdentity | None = None
+    identity_history: list[PersonaIdentity] = Field(default_factory=list)
+    main: bool = False
+    rejection_reason: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -158,19 +164,22 @@ def enrichment_schema(ids, registry_ids=(), scene_ids=()):
                          required=["characters", "relations", "address", "personas", "scene_pov"])
 
 
-def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group_ids=(), quote_ids=()):
+def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group_ids=(), quote_ids=(),
+                    persona_ids=()):
     note = object_schema({"kind": enum_schema(("idiom", "wordplay", "culture", "sfx")),
                            "text": STRING, "approach": STRING, **claim_schema(evidence_ids)})
     labels = object_schema({span_id: enum_schema(SPAN_TYPES) for span_id in (italic_ids or ())})
     compact = object_schema({
         "kind": enum_schema(("narration", "sfx", "heading", "scene_break", "unknown")),
         "notes": array_schema(note, 2), "span_labels": labels}, required=["kind"])
+    def participant(extra):
+        return {"anyOf": [enum_schema([*extra, *character_ids]),
+                          {"type": "string", "pattern": r"^group:[^\n]{1,80}$"}]}
     speech = object_schema({
-        "kind": enum_schema(("thought", "message")),
-        "speaker": enum_schema(["unknown", "unlisted", *character_ids]),
-        "addressee": enum_schema(["none", "unknown", "unlisted", *character_ids,
-                                 *(f"group:{cid}" for cid in group_ids)]),
-        "channel": enum_schema(CHANNELS),
+        "kind": enum_schema(("thought",)),
+        "speaker": participant(["narrator", "unknown", "unlisted"]),
+        "addressee": participant(["none", "unknown", "unlisted"]),
+        "as_persona": enum_schema(["", *persona_ids]),
         "cue_type": enum_schema(CUE_TYPES),
         "cue_quote": {**STRING, "maxLength": 180},
         "speaker_description": STRING, "addressee_description": STRING,
@@ -180,21 +189,28 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
         "notes": array_schema(note, 2), "span_labels": labels}, required=[
             "kind", "speaker", "addressee", "cue_type", "confidence", "attitude",
              "register", "emotion", "evidence"])
-    dialogue = {**speech, "properties": {**speech["properties"], "kind": enum_schema(("dialogue",))},
-                "required": [*speech["required"], "channel"]}
+    dialogue = {**speech, "properties": {**speech["properties"], "kind": enum_schema(("dialogue",)),
+                                        "channel": enum_schema(("spoken", "neurospeak", "recalled"))},
+                 "required": [*speech["required"], "channel"]}
+    message = {**speech, "properties": {**speech["properties"], "kind": enum_schema(("message",)),
+                                       "channel": enum_schema(("message",))},
+               "required": [*speech["required"], "channel"]}
     rows = {}
     for sid in targets:
         span_schema = object_schema({span_id: enum_schema(SPAN_TYPES) for span_id in
                                      (italic_ids or ()) if span_id.startswith(sid + "-")})
         branches = []
-        for row in (compact, speech, dialogue):
-            quote_schema = object_schema({qid: object_schema({
-                "speaker": enum_schema(["unknown", "unlisted", *character_ids]),
-                "addressee": enum_schema(["none", "unknown", "unlisted", *character_ids,
-                                         *(f"group:{cid}" for cid in group_ids)]),
+        for row in (compact, speech, message, dialogue):
+            quote_schema = object_schema({qid: {"anyOf": [object_schema({
+                "type": enum_schema(("speech",)),
+                "speaker": participant(["narrator", "unknown", "unlisted"]),
+                "addressee": participant(["none", "unknown", "unlisted"]),
+                "as_persona": enum_schema(["", *persona_ids]),
+                "speaker_description": STRING, "addressee_description": STRING,
                 "channel": enum_schema(CHANNELS), "confidence": CONFIDENCE,
                 "cue_type": enum_schema(CUE_TYPES), "cue_quote": STRING},
-                required=["speaker", "addressee", "channel", "confidence", "cue_type"])
+                required=["type", "speaker", "addressee", "channel", "confidence", "cue_type"]),
+                object_schema({"type": enum_schema(("scare_quote", "term", "title", "quoted_text"))})]}
                 for qid in quote_ids if qid.startswith(sid + "-")})
             copy = {**row, "properties": {**row["properties"], "span_labels": span_schema},
                     "required": [*row["required"], *(["span_labels"] if span_schema["properties"] else [])]}

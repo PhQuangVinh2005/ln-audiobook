@@ -5,7 +5,6 @@ import copy
 import json
 import re
 from itertools import combinations
-from difflib import SequenceMatcher
 
 import yaml
 from pydantic import ValidationError
@@ -13,7 +12,7 @@ from pydantic import ValidationError
 from lnab.glossary.relationships import RelationshipStore
 from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text
 from lnab.translation.contracts import Address, Character, Relation
-from lnab.translation.evidence import name_like, normalized, position, review_reasons, stable_id, visible
+from lnab.translation.evidence import name_like, normalized, position, real_name_tokens, review_reasons, stable_id, visible
 from lnab.translation.rich import marked
 
 FILES = {"characters": "characters.yaml", "address": "address.yaml", "relations": "graph/relations.json"}
@@ -33,7 +32,7 @@ class KnowledgeStore:
         """One immutable read view for a chapter's identity and every model window."""
         return KnowledgeStore(self.root, snapshot=self.load())
 
-    def load(self, *, include_retired=False):
+    def load(self, *, include_retired=False, include_rejected=False):
         if self._snapshot is not None:
             return copy.deepcopy(self._snapshot)
         result = {}
@@ -95,7 +94,25 @@ class KnowledgeStore:
                        for k in r["identity"]["known_by"]}
             present = {r["id"] for r in active["characters"]}
             active["characters"] += [r for r in result["characters"] if r["id"] in needed - present]
-            return active
+            result = active
+        if include_rejected:
+            return result
+        result["characters"] = [c for c in result["characters"] if c["status"] != "rejected"]
+        ids = {c["id"] for c in result["characters"]}
+        for card in result["characters"]:
+            card["facts"] = [f for f in card["facts"] if f["status"] != "rejected"]
+            if card["same_as"] not in ids:
+                card["same_as"] = None
+            if card["identity"] and (card["identity"]["status"] == "rejected"
+                                     or card["identity"]["persona_of"] not in ids):
+                card["identity"] = None
+            if card["identity"]:
+                card["identity"]["known_by"] = [
+                    k for k in card["identity"]["known_by"] if k["character_id"] in ids]
+            card["identity_history"] = []  # History is never prompt context.
+        for kind in ("address", "relations"):
+            result[kind] = [r for r in result[kind] if r["status"] != "rejected"
+                            and r["from_id"] in ids and r["to_id"] in ids]
         return result
 
     def remember_engine(self, candidates, run_key):
@@ -181,7 +198,7 @@ class KnowledgeStore:
         if self._snapshot is not None:
             raise ArtifactConflict("A frozen knowledge snapshot is read-only")
         self.recover()
-        existing = self.load(include_retired=True)
+        existing = self.load(include_retired=True, include_rejected=True)
         updates, files = {}, {}
         tracker = self.root / "versions/last-engine.json"
         tracking = json.loads(tracker.read_text()) if tracker.exists() else {}
@@ -361,18 +378,14 @@ class KnowledgeStore:
         result = []
         for first, second in combinations(cards, 2):
             def surfaces(card):
-                return {normalized(card["label"]), *(normalized(f["value"]) for f in card["facts"]
-                        if f["field"] in {"name", "alias"} and name_like(f["value"]))}
+                return {normalized(value) for value in [card["label"], *(f["value"] for f in card["facts"]
+                        if f["field"] in {"name", "alias"})] if real_name_tokens(value)}
             a, b = surfaces(first), surfaces(second)
             shared = a & b
-            tokens = any(set(x.split()) <= set(y.split()) or set(y.split()) <= set(x.split())
+            tokens = any(real_name_tokens(x) & real_name_tokens(y)
                          for x in a for y in b)
             # A short form or one-letter typo is only a review candidate, never
             # an identity assertion or an automatically usable alias.
-            fuzzy = any(min(len(x), len(y)) >= 4 and (
-                x.startswith(y) or y.startswith(x) or SequenceMatcher(None, x, y).ratio() >= (
-                    .75 if min(len(x), len(y)) >= 7 else .80))
-                for left in a for right in b for x in left.split() for y in right.split())
             identity_evidence = []
             if index is not None:
                 for sid, row in index.items():
@@ -383,13 +396,11 @@ class KnowledgeStore:
                            for x, y in [*((x, y) for x in a for y in b),
                                         *((y, x) for x in a for y in b)]):
                         identity_evidence.append(sid)
-            if not shared and not tokens and not fuzzy and not identity_evidence:
+            if not shared and not tokens:
                 continue
             result.append({"ids": [first["id"], second["id"]],
                            "labels": [first["label"], second["label"]],
-                           "reason": ("shared name/alias" if shared else "overlapping name tokens" if tokens
-                                      else "possible short form / spelling variant" if fuzzy
-                                      else "literal identity statement; inspect context"),
+                            "reason": "shared name/alias" if shared else "overlapping name tokens",
                            "evidence": list(dict.fromkeys(
                                [*identity_evidence[:2], *first["mentions"][:2], *second["mentions"][:2],
                                 *(sid for c in (first, second) for f in c["facts"]
@@ -403,7 +414,16 @@ class KnowledgeStore:
                   "Edit characters.yaml / address.yaml directly and set status: approved.",
                   "Human edits and approvals are never overwritten. Explicit regeneration refreshes "
                   "only unchanged engine proposals, preserving old bytes in versions/files/. "
-                  "Other proposed updates are separate files in this directory.", ""]
+                   "Other proposed updates are separate files in this directory.", ""]
+        lines += ["## Approved entries first", ""]
+        for card in knowledge["characters"]:
+            if card["status"] == "approved":
+                policy = "; ".join(f"{f['field']}: {f['value']}" for f in card["facts"]
+                                   if f["status"] == "approved" and f["field"] in {
+                                       "gender", "age", "role", "pov", "narration_default",
+                                       "narration_avoid", "inner_self", "speech_cue"})
+                lines += [f"- **{html.escape(card['label'])}** (`{card['id']}`) — {html.escape(policy)}"]
+        lines.append("")
         duplicates = self.duplicates(index)
         mismatches = self.hash_mismatches(index, book=book)
         lines += ["## Possible duplicate IDs — review only",
@@ -419,18 +439,40 @@ class KnowledgeStore:
         lines += [f"- `{item['id']}`: {item['reason']}" for item in mismatches] or ["- None."]
         lines.append("")
         lines += ["## E1b volume consolidation — proposals only",
-                  "These suggestions are NOT applied. Review evidence before editing same_as or aliases."]
+                   "These suggestions are NOT applied. Review evidence before editing same_as or aliases."]
+        active_cards = {c["id"]: c for c in knowledge["characters"]}
+        rejected_proposals = []
         for proposal in identity_proposals:
+            first = active_cards.get(proposal["from_id"])
+            second = active_cards.get(proposal["to_id"])
+            reason = ""
+            if not first or not second:
+                reason = "references rejected or inactive knowledge"
+            elif proposal["kind"] == "same_as" and first["entity_kind"] != second["entity_kind"]:
+                reason = "person and persona are distinct records, not same_as"
+            elif proposal["kind"] == "persona_of" and first["identity"] and first["identity"]["status"] == "approved":
+                reason = ("contradicts approved persona owner" if first["identity"]["persona_of"] != second["id"]
+                          else "superseded by the explicit approved manual link")
+            if reason:
+                rejected_proposals.append({**proposal, "status": "rejected", "rejection_reason": reason})
+                continue
             lines.append(f"- {proposal['kind']}: `{proposal['from_id']}` → `{proposal['to_id']}` "
                          f"{html.escape(proposal['value'])}; {html.escape(proposal['reason'])}; "
                          f"evidence: {', '.join(proposal['evidence'])}")
         if not identity_proposals:
             lines.append("- No supported consolidation proposals.")
-        lines += ["", "## Personas — provisional identity links"]
+        if rejected_proposals:
+            path = self.root / "review/rejected-consolidation.json"
+            payload = json_text(rejected_proposals)
+            if not path.exists() or path.read_text() != payload:
+                atomic_write(path, payload)
+            lines.append("- Rejected/superseded engine suggestions are retained separately in rejected-consolidation.json.")
+        lines += ["", "## Personas — approved or provisional identity metadata"]
         for card in knowledge["characters"]:
             if card["entity_kind"] == "persona":
                 identity = card["identity"] or {}
-                lines.append(f"- `{card['id']}` {html.escape(card['label'])} ({card['persona_kind']}): "
+                lines.append(f"- `{card['id']}` {html.escape(card['label'])} "
+                             f"({card['persona_kind']}; {card['status']}): "
                              f"persona_of `{identity.get('persona_of', 'unknown')}`; "
                              f"revealed_at {identity.get('revealed_at', 'unknown')}; "
                              f"known_by {html.escape(json.dumps(identity.get('known_by', [])))}; "
@@ -455,7 +497,8 @@ class KnowledgeStore:
         labels = {card["id"]: card["label"] for card in knowledge["characters"]}
         def esc(value):
             return html.escape(str(value)).replace("\n", " ")
-        for count, card in sorted(scored, key=lambda pair: (-pair[0], pair[1]["id"])):
+        for count, card in sorted(scored, key=lambda pair: (
+                pair[1]["status"] != "approved", -pair[0], pair[1]["id"])):
             facts = card["facts"]
             lines += [f"## {esc(card['label'])} — {count} name mentions",
                        f"`{card['id']}` · **{card['status']}** · same_as: {card['same_as'] or 'null'}"]
@@ -518,4 +561,32 @@ class KnowledgeStore:
                 "persona_links": [{"id": c["id"], "label": c["label"], **c["identity"]}
                                   for c in knowledge["characters"] if c["identity"]],
                 "proposed_characters": sum(c["status"] == "proposed" for c in knowledge["characters"]),
-                "proposed_address_pairs": sum(c["status"] == "proposed" for c in knowledge["address"])}
+                         "proposed_address_pairs": sum(c["status"] == "proposed" for c in knowledge["address"])}
+
+    def approved_summary(self, volume):
+        """Private one-page policy summary; never translates source or grants approval."""
+        data = self.load()
+        cards = {c["id"]: c for c in data["characters"]}
+        lines = ["# Approved address and narration", "", f"Volume: {volume}", "",
+                 "Only explicit manual approvals; no chapter approval.", "",
+                 "| Person | Narration / inner self | Avoid |", "| --- | --- | --- |"]
+        for card in cards.values():
+            if (card["entity_kind"] != "person" or card["status"] != "approved"
+                    or card["valid_from"]["volume"] != volume):
+                continue
+            def values(fields):
+                return "; ".join(f["value"] for f in card["facts"] if f["field"] in fields
+                                 and f["status"] != "rejected")
+            lines.append(f"| {card['label']} | {values({'narration_default', 'inner_self'})} | "
+                         f"{values({'narration_avoid'})} |")
+        lines += ["", "| Speaker → addressee | Self / other |",
+                  "| --- | --- |"]
+        for pair in data["address"]:
+            if pair["status"] == "approved" and pair["valid_from"]["volume"] == volume:
+                lines.append(f"| {cards[pair['from_id']]['label']} → {cards[pair['to_id']]['label']} | "
+                             f"{pair['self_term']} / {pair['other_term']} |")
+        path = self.root / "review/approved-address-narration.md"
+        text = "\n".join(lines) + "\n"
+        if not path.exists() or path.read_text() != text:
+            atomic_write(path, text)
+        return str(path)

@@ -1391,3 +1391,46 @@ The private diagnosis and proposed reveal table distinguish inference from
 explicit confirmation and already-known backstory. Temporal cutoffs await user
 confirmation; **zero V2.3 P2 reruns have occurred**. Private book-specific
 instructions, names, source excerpts, payloads and knowledge remain under work/.
+
+### V2.3 confirmed lean scope and implementation checkpoint
+
+The user reviewed Step 0 and confirmed the private reveal policies. The latest
+instruction supersedes the earlier review quotas: **no new 40-item check**, no
+ablations, one explicit chapter 1-3 P2 rerun and then stop before V3.
+
+Attribution is now person-only. Personas are optional `as_persona` metadata,
+never separate speaker/addressee enum choices; known ownership is available for
+attribution independently of reader revelations. Naming/address visibility
+retains the user's confirmed persona/title cutoffs. Approved ordinary facts and
+address policies are volume-wide. Chapter-relevant approved people remain in
+every window's cast; approved speech cues are hints, not hard identity rules.
+
+The shared prompt is shortened to essential rules and four generic examples.
+Quoted spans distinguish speech from scare quotes, terms, titles and quoted
+text; only speech needs participants/channel. Thought has no channel; dialogue
+and messages have consistent channel constraints. The speech-verb list is wider
+and vocatives must be inside quotes. Conservative postprocessing fills unknown
+untagged quotes only after two people have spoken, records medium-confidence
+turn-taking provenance, and stops at tags, new participants, scene/channel
+boundaries or ambiguous multi-quote continuation. Named identities are retained.
+
+Rejected cards/facts/links/address proposals are preserved in private history
+and excluded from active views. Descriptive aliases and fuzzy/prefix-only
+duplicate candidates are disallowed; overlap must be real name tokens. Address
+validation rejects English placeholders, bare-name self terms, self-address and
+third-person-only terms while permitting approved honorifics.
+
+The explicitly supplied manual knowledge, speech hints, recurring unnamed
+entities, eleven directional address pairs and recorded-message override are
+written only under work/. No other chapter/knowledge approval is inferred.
+Immutable E1/E1b artifacts retain their original style/bootstrap provenance;
+P2-only reuse checks unchanged source, model/profile and extraction prompts.
+P2 is **STAGE_VERSION 5**; E1/merge remain 3, E1b 1. The new P2 identity includes
+current style, active knowledge and manual overrides. Frozen-gold predictions
+and unknown metrics use the generic pipeline view before manual overrides,
+never manual corrections as model credit.
+
+**244 synthetic tests pass**, **Ruff 0.14.2** passes, and dependency checks pass
+in lnab/lnab-llm/lnab-tts. A guarded preflight reused E1/E1b and stopped at STALE
+P2 with zero model loads/calls. Implementation is ready for the single explicit
+local-Qwen rerun; no live V2.3 inference has occurred at this checkpoint.

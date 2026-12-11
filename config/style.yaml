@@ -6,6 +6,14 @@ tone: follow_novel
 honorifics: preserve_until_human_reviewed_glossary
 character_relationships_and_address_matrix: evidence_based_human_reviewed_series_glossary
 narration: natural_literary_vietnamese_follow_novel
+narration_policy:
+  stance: objective_names_or_neutral_pronouns_no_judgmental_labels
+  exception: free_indirect_discourse_preserves_the_focal_characters_attitude
+inner_monologue_self_reference: mình
+italics:
+  preserve_categories: [thought, neurospeak, recorded_message, recalled_speech, dream_voice]
+  sfx: natural_vietnamese_onomatopoeia_in_italics
+persona_naming: use_the_name_or_form_used_in_the_english_not_an_unrequested_persona_name
 front_matter: metadata_only
 afterword: normal_reading_content
 audio: require_current_chapter_approval

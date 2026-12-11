@@ -2,10 +2,13 @@
 import re
 
 from lnab.translation.evidence import normalized
+from lnab.translation.rich import quotes
 
 VERBS = (r"said|says|answered|replied|asked|asks|whispered|shouted|murmured|mumbled|"
          r"cried|thought|wondered|mused|called|hissed|yelled|exclaimed|added|continued|"
-         r"growled|screamed|demanded|told")
+         r"growled|screamed|demanded|told|asserted|informed|repeated|muttered|responded|"
+         r"inquired|urged|returned|snapped|insisted|admitted|explained|remarked|"
+         r"announced|warned|suggested|continued|called out")
 ADVERBS = r"(?:(?:quietly|softly|loudly|angrily|gently|suddenly|finally|then|again)\s+){0,2}"
 
 
@@ -35,9 +38,7 @@ def candidates(row, characters):
                         seen.add(key)
         # A vocative is an addressee candidate, not evidence of the speaker.
         for match in re.finditer(rf'(?<!\w){escaped}\s*[,!]', text, re.I):
-            before = text[:match.start()]
-            if (before.count("“") > before.count("”") or before.count('"') % 2
-                    or match.start() == 0):
+             if any(q["start"] < match.start() < q["end"] for q in quotes(row)):
                 for cid in ids:
                     result.append({"field": "addressee", "character_id": cid, "cue_type": "vocative",
                                    "cue_quote": match.group(), "confidence": "high",

@@ -314,10 +314,9 @@ def test_review_flags_short_names_and_typos_without_merging(tmp_path):
         {"id": "a", "label": "Mira", "mentions": ["c001-s0001"]},
         {"id": "b", "label": "Miro", "mentions": ["c001-s0002"]},
         {"id": "c", "label": "Mirabelle", "mentions": ["c001-s0003"]}])
-    # Mira/Miro are too dissimilar at this conservative cutoff; Mira/Mirabelle
-    # is a possible short form, with evidence but no automatic union.
+    # V2.3 requires real shared name tokens, not prefixes or fuzzy spellings.
     out = store.duplicates()
-    assert any(set(p["ids"]) == {"a", "c"} for p in out)
+    assert out == []
     assert all(p["evidence"] for p in out)
     assert len(store.load()["characters"]) == 3
 
@@ -362,4 +361,4 @@ def test_duplicate_statement_excludes_possessives_and_finds_long_name_typos(tmp_
         {"id": "c", "label": "Marielle", "mentions": [source[1]["id"]]},
         {"id": "d", "label": "Meruelle", "mentions": [source[2]["id"]]}])
     candidates = store.duplicates({r["id"]: r for r in source})
-    assert {tuple(p["ids"]) for p in candidates} == {("c", "d")}
+    assert candidates == []  # Neither possessives nor fuzzy spellings share name tokens.

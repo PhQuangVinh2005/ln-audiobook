@@ -9,7 +9,8 @@ def name_parts(label, entity_kind="person"):
     if entity_kind != "person" or len(words) < 2 or not all(w[0].isupper() for w in words):
         return []
     generic = {"girl", "boy", "mother", "father", "teacher", "nurse", "student", "council",
-               "member", "club", "newspaper", "black", "white", "silver", "red", "blue", "green"}
+               "member", "club", "newspaper", "black", "white", "silver", "red", "blue", "green",
+               "female", "male", "middle-aged", "lawyer", "underling"}
     return list(dict.fromkeys(w for w in words if len(w) >= 3 and name_like(w)
                              and normalized(w) not in generic))
 
@@ -29,6 +30,8 @@ def derived_names(cid, label, rows, *, book, volume, entity_kind="person"):
 
 
 def address_error(pair, labels):
+    if pair.get("from_id") == pair.get("to_id"):
+        return "self_addressing_pair"
     terms = [normalized(s.strip()) for s in re.split(r"[/;|]", pair["other_term"])]
     reference_only = {"hắn", "gã", "cô ấy", "anh ấy", "anh ta"}
     direct = bool(re.search(r"direct address|trực tiếp|gọi.*nó", pair["condition"], re.I))
@@ -39,8 +42,18 @@ def address_error(pair, labels):
     names = {normalized(v) for v in labels.values()}
     name_calling = re.search(r"name.call|calling.*name|gọi.*tên|xưng.*tên|own name",
                             pair["condition"], re.I)
-    if self_term in names and other in names and not name_calling:
+    if self_term in names and not name_calling:
         return "name_only_placeholder"
+    vietnamese_self = {"tôi", "ta", "tao", "tớ", "mình", "em", "anh", "chị", "con", "cháu",
+                       "chú", "cô", "bác", "ông", "bà", "thầy", "cậu", "chúng tôi", "chúng ta",
+                       "bọn tôi", "bọn tao", "tụi tôi", "ta đây"}
+    vietnamese_other = vietnamese_self | {"bạn", "mày", "ngươi", "nàng", "mẹ", "cha", "bố",
+        "các cậu", "các bạn", "các em", "các anh", "mọi người", "quý vị", "các ngươi"}
+    honorifics = {"senpai", "sensei", "san", "sama", "kun", "chan"}
+    if self_term not in vietnamese_self and not (name_calling and self_term in names):
+        return "non_vietnamese_self_term"
+    if other not in vietnamese_other | honorifics | names:
+        return "non_vietnamese_other_term"
     return None
 
 

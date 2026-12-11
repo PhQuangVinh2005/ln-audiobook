@@ -4,11 +4,12 @@
 
 - V2.4 engineering is accepted, not its semantic accuracy.
 - The user explicitly calls the next follow-up **V2.3**; this is not a rollback.
-- Step 0 diagnosis is complete. **No V2.3 production-code changes, manual
-  knowledge writes or P2 reruns have occurred.**
-- Reader/persona reveal cutoffs await user confirmation. Do not silently pick
-  them or infer chapter approval from manual-knowledge approval.
-- Last full validation: **211 synthetic tests pass**, Ruff **0.14.2** passes,
+- Step 0 is reviewed; the user confirmed the temporal policies. Book-neutral
+  fixes and the explicitly approved private knowledge are implemented.
+  **The one live P2 rerun is still pending at this implementation checkpoint.**
+- Attribution always uses person IDs, with optional persona metadata; reveals
+  govern naming/address, not who speaks. No chapter approvals are implied.
+- Last full validation: **244 synthetic tests pass**, Ruff **0.14.2** passes,
   dependency checks pass in all three environments.
 
 Read [AGENTS.md](../AGENTS.md) and the final V2.4 / V2.3 entries in
@@ -56,7 +57,7 @@ archived-book observations without private attachments.
 | `config/prompts/scene_analysis.md`, `config/style.yaml` | Generic attribution/style instructions, never private character facts |
 | `tests/test_v24.py`, `tests/test_v22.py`, `tests/test_v2.py` | Existing synthetic coverage |
 
-## Authorized next work, after the confirmation gate
+## Authorized work and implementation checkpoint
 
 - Write only the user's supplied approved manual knowledge; retain conflicting
   engine proposals as rejected history, excluded from inference/checks.
@@ -64,22 +65,25 @@ archived-book observations without private attachments.
   policy. Private character-specific rules stay under `work/`.
 - Add manual P2 overrides with provenance/precedence; do not score overridden
   output as a model success or modify the frozen gold.
-- Keep approved chapter-relevant main characters in every window's enums;
-  separately gate persona presence and reader/character identity knowledge.
+- Keep approved chapter-relevant main characters in every window's person enums.
+  Persona owners are attribution identities independently of reveal; later
+  naming/address views retain reader and character knowledge cutoffs.
 - Pass approved speech cues as hints, not unconditional identity rules.
 - Keep unnamed people/groups unlisted/described rather than forcing a nearby
   named character. Distinguish quoted speech from scare quotes, terms, titles
   and quoted text; only speech requires attribution.
 - Enforce kind/channel consistency, Vietnamese address rules with approved
   honorific exceptions, and name-only alias/duplicate checks.
-- Add synthetic tests. P2 is currently **STAGE_VERSION 4**; bump it before the
-  single authorized rerun. Reuse immutable E1/E1b even after manual knowledge is
-  added; review the extraction bootstrap identity interaction before execution.
+- P2 is now **STAGE_VERSION 5**. Synthetic tests cover the new behavior.
+  P2-only reuse retains the immutable upstream extraction style/bootstrap while
+  checking unchanged source, model/profile and extraction/rubric prompts.
+- Fill unknown untagged turns only after two people have spoken; label inferred
+  alternation at medium confidence and stop at tags/new people/scene breaks.
 - Run P2 chapters 1-3 **once** using local Qwen, 32k, thinking off, fallback off.
   Report 39-item gold overall/per chapter, unknown rates, non-speech quotes and
-  timings. Generate a new 40-item check with at least **10 chapter-3**,
-  **8 neurospeak** and **5 unnamed-speaker** cases, approved-first character
-  review, and a one-page approved address/narration summary.
+  timings, approved-first character review, and a one-page approved
+  address/narration summary. **No new 40-item check and no ablations**; this
+  supersedes the earlier sample quotas.
 - Preserve prior outputs, validate/commit and stop before V3. No translation,
   audio, paid calls or approvals beyond the user's explicit manual knowledge.
 

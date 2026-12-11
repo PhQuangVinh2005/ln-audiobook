@@ -3,11 +3,14 @@
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **V2.3 follow-up only**, after V2.4 engineering acceptance
-(the user explicitly chose this phase label). Diagnose archived V2.4 P2 first
-and report BEFORE coding. Write only the user's explicitly approved manual
+(the user explicitly chose this phase label). Step 0 is reviewed and reveal
+policies are confirmed. Write only the user's explicitly approved manual
 knowledge/address/narration rules; retain contradicting engine proposals as
 rejected history, excluding them from prompts/checks. Reveal cutoffs require
-user confirmation; do not silently choose reader/character knowledge points.
+explicit user policy; do not silently choose reader/character knowledge points.
+Attribution uses PERSON IDs; personas are optional appearance metadata, never
+speaker/addressee enum choices. Reveals govern naming/address only. Approved
+ordinary facts/address pairs are volume-wide. No ablations or new 40-item check.
 Then implement the requested small generic fixes and synthetic tests, bump P2
 version and execute **ONE** explicit chapters 1-3 P2 rerun with local Qwen,
 32k/thinking off/fallback off; reuse immutable E1/E1b. Manual P2 overrides take

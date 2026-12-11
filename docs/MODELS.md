@@ -166,3 +166,10 @@ runtime/version/limits, no overlay and no fallback/window route. These old
 artifacts retain their original metadata; they are not rewritten with a new
 model claim. A model switch invalidates this bridge. Newly executed E1/E1b
 and all V2.4 P2 work use provider-aware identities and actual-call provenance.
+
+P2-only mode also retains the completed extraction's original style/bootstrap
+identity after approved downstream knowledge/style edits. Source, model/profile,
+stage version and extraction/rubric prompt hashes must still match. The old E1
+identity and outputs are not rewritten, and E1/E1b cannot silently regenerate.
+The current downstream P2 style, approved knowledge and manual-override
+fingerprints enter its separate versioned identity.

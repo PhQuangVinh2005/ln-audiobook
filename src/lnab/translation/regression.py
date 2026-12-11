@@ -121,7 +121,8 @@ def load_predictions(book):
         for (raw,) in db.execute("SELECT result_json FROM jobs WHERE stage='p2_analysis' AND status='DONE'"):
             paths = json.loads(raw)["outputs"]
             relative = next(p for p in paths if p.endswith("/result.json"))
-            for row in json.loads((book / relative).read_text())["segments"]:
+            saved = json.loads((book / relative).read_text())
+            for row in saved.get("unoverridden_segments", saved["segments"]):
                 result[row["id"]] = row
     return result
 

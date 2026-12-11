@@ -4,11 +4,12 @@ import json
 from time import perf_counter
 
 from lnab.catalog import connect
-from lnab.cache import StaleWork
+from lnab.cache import CacheIdentity, StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.storage import data_hash, file_hash, validate_id
 from lnab.services.profiles import LLMProfile
 from lnab.translation import analysis, attribution, consolidation, enrichment, scenes
+from lnab.translation import overrides
 from lnab.translation.contracts import Address, Character, Relation
 from lnab.translation.pass_state import PassState, identity
 
@@ -88,7 +89,7 @@ def source_and_scenes(ctx, numbers, *, explicit, verify_all=True):
     return source, manifest["scenes"], hashes
 
 
-def run(ctx, numbers, selection, work, *, action="run", explicit=False):
+def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate_check=True):
     if not numbers or any(n not in (1, 2, 3) for n in numbers):
         raise ValueError("V2 P1/P2 scope is limited to chapters 1-3")
     if not ctx.series_id or not ctx.volume:
@@ -156,7 +157,20 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
                           inputs={"chapters": hashes, "source": data_hash(source)},
                           options={"max_window_segments": enrichment.MAX_WINDOW_SEGMENTS,
                                     "overlap": enrichment.OVERLAP, "bootstrap": enrichment.BOOTSTRAP,
-                                    "initial_registry": initial_registry})
+                                     "initial_registry": initial_registry})
+    if action == "analyze":
+        with connect(ctx.state.path) as db:
+            old = db.execute("SELECT payload FROM identities WHERE stage='e1_extract' AND unit='v2-e1'").fetchone()
+        if not old:
+            raise ValueError("P2-only analysis requires completed E1")
+        frozen = CacheIdentity(**json.loads(old["payload"]))
+        if (frozen.stage_version != extract_id.stage_version or frozen.model != extract_id.model or
+                frozen.inputs != extract_id.inputs or frozen.settings["profile"] != extract_id.settings["profile"] or
+                any(frozen.prompts[k] != prompts[k] for k in ("extract", "rubric"))):
+            raise StaleWork("Cached E1 source/model/extraction prompt changed; refusing P2-only reuse")
+        # P2-only mode deliberately keeps the immutable upstream style/bootstrap
+        # used at extraction. New manual knowledge/style applies to P2, not E1.
+        extract_id = frozen
     extract_state = PassState(ctx, "e1_extract", "v2-e1", extract_id, explicit=explicit,
                               affected=changed_range(ctx, "e1_extract", "v2-e1", hashes, numbers))
     if action == "analyze" and not extract_state.cached:
@@ -174,7 +188,8 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
         for kind, model in (("characters", Character), ("address", Address), ("relations", Relation)):
             candidates[kind] = [model.model_validate(item).model_dump() for item in candidates[kind]]
         merged = merge_state.finish({"candidates": candidates, "merge_seconds": perf_counter() - start})
-    published = store.publish(merged["candidates"], run_key=merge_state.key, refresh=explicit)
+    published = store.load() if action == "analyze" else store.publish(
+        merged["candidates"], run_key=merge_state.key, refresh=explicit)
     consolidation_prompt = (root / "config/prompts/consolidate.md").read_text()
     consolidated_id = identity(ctx, consolidation.STAGE_VERSION, prompts={
         "consolidate": file_hash(root / "config/prompts/consolidate.md")}, profile=profile,
@@ -198,11 +213,14 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
                           identity_proposals=consolidated["proposals"])
     result["e1"] = {key: value for key, value in extracted.items() if key not in {"windows", "candidates"}}
     result["e1"].update({"merge_seconds": merged["merge_seconds"], "cached": bool(extract_state.cached),
-                         **review})
+                          **review})
+    result["approved_summary"] = store.approved_summary(ctx.volume)
     if action == "enrich":
         return result
     ctx.v2_model = routed_model
     p2_prompt = (root / "config/prompts/scene_analysis.md").read_text() + "\n" + style + "\n" + rubric
+    manual_overrides = overrides.load(series / "p2-overrides.yaml", book=ctx.paths.root.name,
+                                     volume=ctx.volume, index=index)
     results = {}
     for number in numbers:
         _check_source_views(ctx, [number])
@@ -217,12 +235,13 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
         p2_id = identity(ctx, analysis.STAGE_VERSION, prompts={**prompts, "analysis": file_hash(
             root / "config/prompts/scene_analysis.md")}, profile=profile,
             inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
-                        context={"knowledge": data_hash(contexts)}, options={
+                        context={"knowledge": data_hash(contexts), "manual_overrides": [
+                            r for r in manual_overrides if r["id"].startswith(f"c{number:03d}-")]}, options={
                             "calibration_segments": analysis.WINDOW_SEGMENTS,
                             "window_policy": "whole-scene-24-32-v3", "output_budget_fraction": .75})
         p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
         analyzed = analysis.run(p2, selected_scenes, source, chapter_store, profile, p2_prompt,
-                                book=ctx.paths.root.name, volume=ctx.volume)
+                                book=ctx.paths.root.name, volume=ctx.volume, manual_overrides=manual_overrides)
         latest = store.snapshot()
         latest_contexts = [analysis.context_for(latest, index, w["scene_ids"], w["targets"],
                                                book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
@@ -237,14 +256,15 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False):
     audit_writer = ctx.writer("p2_audit", "v2-audit")
     relative = f"analysis/v2/audits/{audit_key}/segments.md"
     audit_writer.write(relative, audit)
-    result["p2"] = {str(n): {key: value for key, value in data.items() if key not in {"segments", "windows"}}
+    result["p2"] = {str(n): {key: value for key, value in data.items()
+                           if key not in {"segments", "windows", "unoverridden_segments"}}
                      for n, data in results.items()}
     result["p2_audit"] = str(ctx.paths.path(relative))
     result["p2_audit_samples"] = count
     result["attribution_check"] = attribution.generate(
         work / "v2/attribution-check.md", results, source,
         {c["id"]: c["label"] for c in published["characters"]}, audit_key,
-        characters=published["characters"], stratified=True)
+        characters=published["characters"], stratified=True) if generate_check else {"generated": False}
     span_review = analysis.span_audit(results, source)
     span_relative = f"analysis/v2/audits/{audit_key}/italic-spans.md"
     audit_writer.write(span_relative, span_review)

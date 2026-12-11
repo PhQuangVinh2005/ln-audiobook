@@ -422,8 +422,9 @@ def selected_context_profile(work):
 
 
 def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
-                 chapters="1-3", action="run", explicit=False, services=None, cancel_check=None,
-                 model_roles=(), model_windows=(), model_run_id=None, model_cost_cap=None):
+                  chapters="1-3", action="run", explicit=False, services=None, cancel_check=None,
+                  model_roles=(), model_windows=(), model_run_id=None, model_cost_cap=None,
+                  generate_check=True):
     """V2 only: English P1/E1/P2. No translation, approval or audio."""
     from contextlib import nullcontext
     from datetime import datetime, timezone
@@ -443,7 +444,8 @@ def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
                 from lnab.providers.router import ModelRouter
                 ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
                     window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap)
-                result = run(ctx, chapter_numbers(chapters), selection, work, action=action, explicit=explicit)
+                result = run(ctx, chapter_numbers(chapters), selection, work, action=action, explicit=explicit,
+                             generate_check=generate_check)
                 return {**result, "model_calls_this_run": ctx.v2_calls, "service_logs": str(logs)}
         except BaseException as exc:
             if ctx.v2_active and not isinstance(exc, StaleWork):
@@ -466,7 +468,7 @@ def preserve_analysis_before_regeneration(book_id: str, settings: Settings, root
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
-        if phase not in {"v2.1", "v2.2", "v2.4"}:
+        if phase not in {"v2.1", "v2.2", "v2.3", "v2.4"}:
             raise ValueError("Unsupported analysis snapshot phase")
         destination = work / phase / "before"
         manifest_path = destination / "manifest.json"

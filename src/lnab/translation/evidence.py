@@ -21,10 +21,25 @@ def name_like(surface):
     words = re.findall(r"[^\W_]+(?:['’.-][^\W_]+)*", text, re.UNICODE)
     clause_words = {"is", "was", "were", "are", "said", "asked", "replied", "he", "she",
                     "they", "you", "i", "it", "saw", "wore", "had", "has", "have",
-                    "looked", "called", "went", "stood", "smiled", "cried", "shouted"}
+                     "looked", "called", "went", "stood", "smiled", "cried", "shouted"}
+    descriptions = {"female", "male", "middle-aged", "middle aged", "young", "old",
+                    "woman", "man", "girl", "boy", "unnamed", "unknown"}
+    role_words = {"nurse", "lawyer", "student", "council", "member", "newspaper", "club",
+                  "teacher", "underling", "mother", "father", "middle", "aged", "adult"}
     return bool(text and words and len(text) <= 40 and len(words) <= 4
                 and not re.search(r'[.!?。！？,;:…\n\r"“”]', text)
+                and normalized(text) not in descriptions
+                and normalized(words[0]) not in descriptions
+                and not set(normalized(w) for w in words) <= descriptions | role_words
                 and not (set(normalized(w) for w in words) & clause_words))
+
+
+def real_name_tokens(surface):
+    """Descriptors and family/role references are not person-name overlap."""
+    tokens = set(re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", normalized(surface)))
+    roles = {"mother", "father", "underling", "teacher", "nurse", "lawyer", "student",
+             "council", "member", "newspaper", "club", "female", "male", "girl", "boy", "avatar"}
+    return tokens - {"the"} if name_like(surface) and not tokens & roles else set()
 
 
 def identity_alias(value, label, claim, index):
@@ -73,12 +88,16 @@ def review_reasons(record, index, *, book):
 
 
 def visible(record, index, target, *, book, volume, trusted=False):
+    if record.get("status") == "rejected":
+        return False
     valid = record.get("valid_from") or {"volume": 1, "chapter": 1}
     if valid["volume"] > volume:
         return False
-    if valid["volume"] == volume and valid["chapter"] > index[target]["chapter"]:
+    approved = trusted or record.get("status") == "approved"
+    secret = record.get("reveal") or "persona_of" in record
+    if valid["volume"] == volume and valid["chapter"] > index[target]["chapter"] and not (approved and not secret):
         return False
-    if record.get("reveal") and record.get("source_book") == book and record.get("known_at") in index and (
+    if secret and record.get("source_book") == book and record.get("known_at") in index and (
             position(index, record["known_at"]) > position(index, target)):
         return False
     if trusted or record.get("origin", "engine") == "manual" or record.get("status") == "approved":

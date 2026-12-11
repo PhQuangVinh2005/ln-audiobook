@@ -7,46 +7,21 @@ from time import perf_counter
 
 from lnab.translation.contracts import analysis_schema
 from lnab.translation.enrichment import segment_payload
-from lnab.translation.evidence import appears, bind, position
+from lnab.translation.evidence import bind, position
+from lnab.translation.knowledge import attribution_view
 from lnab.translation.inference import OutputOverflow, call, metrics
 from lnab.translation import cues, rich
+from lnab.translation import overrides, turns
 from lnab.providers.router import provider_for
 
-STAGE_VERSION = 4
+STAGE_VERSION = 5
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
 SPEECH = {"dialogue", "thought", "message"}
 
 
 def context_for(store, index, scene_ids, target_ids, *, book, volume):
-    start = target_ids[0]
-    scene_end = scene_ids[-1]
-    visible = store.visible(index, start, book=book, volume=volume, names_until=scene_end)
-    chapter = index[start]["chapter"]
-    scene = index[start].get("scene_id")
-    earlier = [r for r in index.values() if r["chapter"] == chapter and
-               position(index, r["id"]) < position(index, scene_ids[0])]
-    previous_scene = earlier[-1].get("scene_id") if earlier else None
-    past = [index[sid]["text"] for sid in scene_ids]
-    previous = [r["text"] for r in earlier if r.get("scene_id") == previous_scene]
-    chapter_past = [r["text"] for r in earlier]
-    cast = []
-    for card in visible["characters"]:
-        def named(texts):
-            return any(appears(n["value"], text) for n in card["names"] for text in texts)
-        pov = card["id"] == index[start].get("scene_pov", {}).get("character_id") or any(
-            f["field"] == "pov" for f in card["facts"])
-        if pov or named(past) or (previous_scene != scene and named(previous)) or (
-                card["status"] == "approved" and named(chapter_past)):
-            cast.append(card)
-    ids = {card["id"] for card in cast}
-    return {"characters": cast,
-            "address": [p for p in visible["address"] if p["from_id"] in ids and p["to_id"] in ids],
-            "relations": [p for p in visible["relations"] if p["from_id"] in ids and p["to_id"] in ids],
-             "cutoff": start, "names_visible_through": scene_end, "cast_size": len(cast),
-             "scene_pov": index[start].get("scene_pov", {"character_id": "unknown"}),
-             "policy": "PROVISIONAL unless approved. Same-scene identity look-ahead allowed; "
-                       "no later chapters/volumes, reveal facts or future in-story identity knowledge."}
+    return attribution_view(store, index, scene_ids, target_ids, book=book, volume=volume)
 
 
 def plan_windows(scenes, window_segments=WINDOW_SEGMENTS):
@@ -86,6 +61,10 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
             raise ValueError(f"{sid}: every italic span requires exactly one declared type")
         if speech and raw["kind"] == "dialogue" and not raw.get("channel"):
             raise ValueError(f"{sid}: dialogue requires a channel")
+        if ("channel" in raw and raw["kind"] not in {"dialogue", "message"} or
+                raw["kind"] == "message" and raw.get("channel") != "message" or
+                raw["kind"] == "dialogue" and raw.get("channel") not in {"spoken", "neurospeak", "recalled"}):
+            raise ValueError(f"{sid}: inconsistent kind/channel")
         candidates = knowledge.get("speech_candidates", {}).get(sid, [])
         for field in ("speaker", "addressee"):
             options = {c["character_id"] for c in candidates if c["field"] == field}
@@ -109,21 +88,7 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                 pov in characters and not any(c["field"] == "speaker" for c in candidates)):
             row.update(speaker=pov, confidence="medium", cue_type="pov_inner_voice", cue_quote="")
             row["warnings"].append("pov_inner_voice_default")
-        for field in ("speaker", "addressee"):
-            character = characters.get(row[field])
-            if character:
-                names = [n for n in character["names"] if not n["known_at"] or n["known_at"] in index and (
-                    position(index, n["known_at"]) <= position(index, sid) or not n.get("reveal") and
-                    index[n["known_at"]].get("scene_id") == index[sid].get("scene_id"))]
-                # A name may have been introduced in an earlier scene/chapter, not in this window.
-                names += [n for n in character["names"] if n["known_at"] not in index
-                           and (n["known_at"] in knowledge.get("earlier_name_ids", []) or
-                                n["known_at"] in knowledge.get("same_scene_name_ids", []))]
-                if not names:
-                    if field != "speaker":
-                        row[field] = "unknown"
-                    row["confidence"] = "low"
-                    row["warnings"].append(f"{field}_identity_not_yet_visible")
+        validate_participants(row, knowledge)
         if position(index, known) > position(index, sid):
             if index[known].get("scene_id") != index[sid].get("scene_id"):
                 raise ValueError("Look-ahead evidence must stay within the same scene")
@@ -149,12 +114,14 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                 set(quote_rows) != set(quote_inventory)):
             raise ValueError(f"{sid}: require exact quote-span speaker/addressee coverage")
         for qid, quote in quote_rows.items():
-            for field in ("speaker", "addressee"):
-                cid = quote[field]
-                valid = {"unknown", "unlisted", *(["none"] if field == "addressee" else []),
-                         *characters, *(f"group:{c}" for c in characters)}
-                if cid not in valid:
-                    raise ValueError(f"{qid}: invalid quote {field}")
+            category = quote.get("type", "speech")
+            if category != "speech":
+                if category not in {"scare_quote", "term", "title", "quoted_text"} or set(quote) != {"type"}:
+                    raise ValueError(f"{qid}: non-speech quotation must not have attribution")
+                continue
+            if knowledge.get("require_quote_labels") and "type" not in quote:
+                raise ValueError(f"{qid}: quotation requires a category")
+            validate_participants(quote, knowledge)
             if not rich.literal_cue(quote.get("cue_quote", ""), [index[e]["text"] for e in row["evidence"]]):
                 row["warnings"].append(f"{qid}:invalid_cue")
         row["quote_attribution"] = quote_rows
@@ -169,7 +136,26 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
     return full_rows, warnings
 
 
-def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
+def validate_participants(row, knowledge):
+    """Only people/specials are identities; appearance and naming are separate."""
+    import re
+    people = {c["id"] for c in knowledge["characters"] if c.get("entity_kind", "person") == "person"}
+    for field in ("speaker", "addressee"):
+        cid = row.get(field, "narrator" if field == "speaker" else "none")
+        special = {"narrator", "unknown", "unlisted"} if field == "speaker" else {"none", "unknown", "unlisted"}
+        if cid not in people | special and not re.fullmatch(r"group:[^\n]{1,80}", cid):
+            raise ValueError(f"Invalid person-only {field}")
+        if cid == "unlisted" and not row.get(f"{field}_description", "").strip():
+            # Legacy callers without category validation retain their old shape.
+            if knowledge.get("require_quote_labels") or "id" in row:
+                raise ValueError(f"unlisted {field} requires a description")
+    if row.get("as_persona"):
+        owner = next((p["person_id"] for p in knowledge.get("personas", []) if p["id"] == row["as_persona"]), None)
+        if owner != row.get("speaker"):
+            raise ValueError("as_persona must belong to the attributed person")
+
+
+def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, manual_overrides=()):
     if pass_state.cached:
         return pass_state.result()
     index = {r["id"]: r for r in source["segments"]}
@@ -222,11 +208,10 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
         client = provider
         scene_ids = window["scene_ids"]
         first, last = scene_ids.index(targets[0]), scene_ids.index(targets[-1]) + 1
-        protected = {sid for card in store.load()["characters"] for f in card["facts"]
-                     if f["reveal"] and f["known_at"] in index and
-                     position(index, f["known_at"]) > position(index, targets[0])
-                     for sid in f["evidence"]}
-        knowledge["withheld_evidence_ids"] = sorted(protected - set(targets))
+        # Attribution reads source normally. Only later naming/address views use
+        # persona reveal gates; never forbid citing already-read action evidence.
+        protected = set()
+        knowledge["withheld_evidence_ids"] = []
 
         def payload_for(radius):
             chosen = scene_ids[max(0, first - radius):min(len(scene_ids), last + radius)]
@@ -274,7 +259,8 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
             called = call(pass_state, name, prompt, payload,
                           analysis_schema(targets, ids, [c["id"] for c in knowledge["characters"]],
                                           italic_ids, [c["id"] for c in knowledge["characters"]
-                                                       if c["entity_kind"] == "group"], quote_ids),
+                                                        if c["entity_kind"] == "group"], quote_ids,
+                                           [p["id"] for p in knowledge.get("personas", [])]),
                            profile=profile, validator=lambda data: sanitize(
                                data, targets, rows, knowledge, book=book, volume=volume))
             segments, notes = sanitize(called["data"], targets, rows, knowledge, book=book, volume=volume)
@@ -336,6 +322,13 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
     if set(output) != set(expected):
         raise ValueError("P2 segment coverage mismatch")
     rows = [output[sid] for sid in expected]
+    chapter_knowledge = context_for(store, index, expected, [expected[0]], book=book, volume=volume)
+    turn_fills = turns.fill_unknown_turns(rows, index, chapter_knowledge["characters"])
+    # Preserve model+generic-postprocessing results separately from explicit
+    # manual edits. The scorer reads this view, never a manually corrected pair.
+    from copy import deepcopy
+    unoverridden = deepcopy(rows)
+    rows = overrides.apply(rows, manual_overrides, index, chapter_knowledge)
     span_inventory = {s["id"] for sid in expected for s in rich.spans(index[sid])}
     span_labels = {key: value for row in rows for key, value in row["span_labels"].items()}
     if set(span_labels) != span_inventory:
@@ -346,14 +339,15 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
         raise ValueError("Quote-span coverage must be 100%")
     from collections import Counter
     measured = metrics(pass_state)
-    addressed = [r for r in rows if r["kind"] in {"dialogue", "message"}]
-    speakers = [r for r in rows if r["kind"] in {"dialogue", "message", "thought", "unknown"}]
+    addressed = [r for r in unoverridden if r["kind"] in {"dialogue", "message"}]
+    speakers = [r for r in unoverridden if r["kind"] in {"dialogue", "message", "thought", "unknown"}]
     result = {"segments": rows, "windows": windows, "coverage": len(rows),
               "inference_seconds": measured["inference_seconds"],
               "wall_seconds_this_run": perf_counter() - start, "calls": measured["calls"],
               "failures": measured["failures"], "retries": measured["retries"], "split_count": split_count,
-              "unknown_speaker": sum(r["speaker"] == "unknown" for r in rows),
-              "unknown_addressee": sum(r["addressee"] == "unknown" for r in rows),
+              "unknown_speaker": sum(r["speaker"] == "unknown" for r in unoverridden),
+              "unknown_addressee": sum(r["addressee"] == "unknown" for r in unoverridden),
+              "unknown_metrics_scope": "generic_pipeline_before_manual_overrides",
               "speaker_eligible": len(speakers), "addressed_eligible": len(addressed),
               "unknown_speaker_eligible": sum(r["speaker"] == "unknown" for r in speakers),
               "unknown_addressee_eligible": sum(r["addressee"] == "unknown" for r in addressed),
@@ -370,7 +364,12 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume):
                "span_inventory": len(span_inventory), "span_labelled": len(span_labels),
                "span_coverage": 1.0, "span_type_counts": dict(Counter(span_labels.values())),
                "quote_inventory": len(quote_inventory), "quotes_labelled": len(quote_labels),
-               "quote_coverage": 1.0,
+                "quote_coverage": 1.0,
+                "quote_type_counts": dict(Counter(
+                    q.get("type", "speech") for row in rows for q in row["quote_attribution"].values())),
+                "turn_taking_quotes_filled": turn_fills,
+                "manual_override_ids": [r["id"] for r in rows if r.get("manual_override")],
+                "unoverridden_segments": unoverridden,
                "mixed_segments": sum(bool(row["quote_attribution"]) and (
                    row["kind"] == "narration" or len(row["quote_attribution"]) > 1) for row in rows),
                "channel_counts": dict(Counter(r["channel"] for r in rows if r["kind"] == "dialogue")),
@@ -446,7 +445,11 @@ def quote_audit(results, source, labels):
             for quote in rich.quotes(index[row["id"]]):
                 prediction = row["quote_attribution"][quote["id"]]
                 lines += [f"### {quote['id']}", "> " + html.escape(quote["text"]), "",
-                    f"- speaker: {html.escape(labels.get(prediction['speaker'], prediction['speaker']))}",
-                    f"- addressee: {html.escape(labels.get(prediction['addressee'], prediction['addressee']))}",
-                    f"- channel: {prediction['channel']}; confidence: {prediction['confidence']}", ""]
+                    f"- type: {prediction.get('type', 'speech')}"]
+                if prediction.get("type", "speech") == "speech":
+                    lines += [
+                        f"- speaker: {html.escape(labels.get(prediction['speaker'], prediction['speaker']))}",
+                        f"- addressee: {html.escape(labels.get(prediction['addressee'], prediction['addressee']))}",
+                        f"- channel: {prediction['channel']}; confidence: {prediction['confidence']}"]
+                lines.append("")
     return "\n".join(lines)

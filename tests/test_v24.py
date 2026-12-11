@@ -64,7 +64,7 @@ def test_unknown_thought_can_fill_pov_and_quote_speakers_survive_mixed_narration
     cards = [{"id": name, "names": [{"value": name, "known_at": "", "evidence": []}]}
              for name in ("mira", "ivo")]
     raw = {"kind": "narration", "quote_attribution": {
-        q["id"]: {"speaker": a, "addressee": b, "channel": "spoken",
+        q["id"]: {"type": "speech", "speaker": a, "addressee": b, "channel": "spoken",
                   "confidence": "high", "cue_type": "speech_tag"}
         for q, a, b in zip(inventory, ("mira", "ivo"), ("ivo", "mira"), strict=True)}}
     schema = analysis_schema([sid], [sid], ["mira", "ivo"], quote_ids=[q["id"] for q in inventory])
