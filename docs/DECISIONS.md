@@ -1247,3 +1247,108 @@ The final 40-item check has 15 quote-aware untagged-speech items, including six
 legacy whole-dialogue items. It must not be described as ten legacy whole-dialogue
 items. Synthetic upgrade/exclusion/archive coverage is added; **211 tests pass**.
 Review refresh and guarded unchanged analysis both made **zero model calls**.
+
+## V2.4 execution/engineering acceptance — 2026-12-11
+
+Completed P2 chapters 1-3 with **version 4**, local **Qwen3.5-9B Q4_K_M**,
+accepted 32k text-only profile, thinking OFF and fallback OFF. All **592/592**
+segments completed in **26 successful requests / 26 output windows**, with
+**zero failures, retries or splits**. All 26 request provenance records match
+the default local model/profile. E1/merge/E1b jobs and artifacts were reused
+unchanged: **zero new E1/E1b calls**. Their historical timing fields in the
+returned report are not new execution time.
+
+### Corrected frozen-gold agreement
+
+| Metric | Corrected V2.2 | V2.4 |
+| --- | ---: | ---: |
+| Joint speaker AND addressee | **27/39 (69.23%)** | **28/39 (71.79%)** |
+| Joint plus expected kind/channel | 26/39 (66.67%) | **28/39 (71.79%)** |
+| Chapter 1 attribution | 8/13 | **11/13** |
+| Chapter 2 attribution | 10/13 | **9/13** |
+| Chapter 3 attribution | 9/13 | **8/13** |
+
+Five fixes and four regressions give a net one-pair gain. Chapter 1 improved;
+chapters 2 and 3 regressed. This is known user-regression agreement, not held-out
+accuracy, a quality promotion or an approval. The 39-item gold remains unchanged
+and was never sent to inference. Corrected and original V2.2 outcomes coexist
+under `work/v2.4/gold-v2.2-corrected.json`; the original V2.2 report is untouched.
+
+### Coverage, mixed cases and semantic limitations
+
+**320/320 detected quotes** have individual speaker/addressee/channel labels:
+30/30, 159/159 and 131/131 by chapter. **215/215 italic spans** are labelled:
+33/33, 104/104 and 78/78. All **62** formerly narration-only segments containing
+quotes now retain quote-level attributions. The new representation covers
+**114** narration-with-quotes or multi-quote segments. These are structural
+coverage counts, not 62/114 verified semantic fixes. No real multi-quote segment
+assigned different speakers to its quotes; that capability is tested
+synthetically but not demonstrated semantically by this run.
+
+The cited mixed regression `c002-s0250` has a correct quote-level pair, but its
+parent is still narration/narrator/none. Frozen segment-level scoring continues
+to mark it wrong; it is not silently rescored using its quotation. Another
+mixed example recovers the quoted speaker but still has a questionable addressee.
+The detailed comparison is private in `work/v2.4/semantic-review.md`.
+
+No named raw model speaker is overwritten in this run. One previously
+POV-defaulted span is now dream_voice, but its narration parent has no separate
+dream-speaker attribution: that semantic case is not fully solved. The six
+previous recorded_message spans are all thought in the new **raw model output**;
+the removed italic-ratio rule did not cause that relabelling. There are zero
+recorded_message/recalled_speech labels now. Coverage is not type accuracy.
+Old E1 entity omissions, questionable persona links and reveal positions remain
+unchanged and unapproved. No claim of overall semantic acceptance is made.
+
+### Unknowns and actual P2 time
+
+| Chapter | Segments | Request seconds | Chapter wall seconds | Eligible unknown speaker | Eligible unknown addressee |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 130 | 206.840 | 213.210 / 3.55 min | 1/21 (4.76%) | 0/15 |
+| 2 | 272 | 695.653 | 700.115 / 11.67 min | 0/112 | 0/102 |
+| 3 | 190 | 517.401 | 520.213 / 8.67 min | 18/81 (22.22%) | 16/81 (19.75%) |
+
+Total request time **1,419.894 seconds / 23.66 minutes**. Recorded chapter wall
+timers sum to **1,433.538 seconds / 23.89 minutes**, not a whole-pipeline wall
+benchmark. Overall eligible unknowns: **19/214 (8.88%) speakers**, **16/198
+(8.08%) addressees**. Denominators depend on model-assigned kinds; chapter-3
+unknowns worsened materially. Quote-only unknown counts are **34/320 speakers**
+and **24/320 addressees**. Unknown counts are not accuracy scores.
+
+### Human review and reproducible evidence
+
+- `work/v2/attribution-check.md`: **40 items**, no overlap with the immediately
+  preceding V2.2 sample; earlier V2.1 items may recur. Overlapping strata:
+  **19 italic**, five labelled types, **12 neurospeak**, **6 persona-context**,
+  **14 mixed-quote**, **30 quoted**, **21 nonitalic-quoted**, and **15 quote-aware
+  untagged-speech** items (six legacy whole-dialogue items). All boxes are blank;
+  unreviewed accuracy is null, not zero. The prior failed sample is archived.
+- `lnab attribution-score work/v2/attribution-check.md --complete` only after
+  the user reviews every item; never tick or approve on the user's behalf.
+- Complete span/quote reviews are under the private audit directory
+  `work/books/accel-world-v01/analysis/v2/audits/5de733b5bc8296a984875696dd2c62a51147740a9f6b398373874add840c98cf/`
+  as `italic-spans.md` and `quoted-spans.md`.
+- `work/v2.4/acceptance-final.json`, `diagnostics.json`, `gold-comparison.json`,
+  `semantic-review.md` and `run.log` retain acceptance, numerical comparisons,
+  caveats and the initial post-inference sampling assertion failure.
+
+### Preservation, final checks and STOP
+
+**1,006 old analysis files** and **31 old V2.2 acceptance files** retain hashes
+AND mtimes. All **107 protected files**, all chapter heads, frozen gold and
+E1/E1b jobs are unchanged. All **15 existing series files**, including knowledge
+and reviews, retain their original bytes. Before snapshots remain private under
+`work/v2.4/before/`; no old outputs were deleted. Review refresh and final guarded
+analysis made **zero model calls**. All new saved inference results remain intact.
+
+Final **211 synthetic tests pass**; **Ruff 0.14.2** passes, dependency checks
+pass in lnab/lnab-llm/lnab-tts, and the **129-file staged privacy/phrase audit**
+passes. No book-derived prose, gold, generated analyses, credentials, models,
+voices or work/ files are committed. The owned model service has stopped;
+unrelated desktop GPU processes are preserved. No paid call, provider consent,
+translation, audio, training, identity merge, knowledge/chapter approval, package
+or driver change occurred. Qwen remains every role's default; fallback stays OFF.
+
+Implementation and review-selection checkpoints precede this acceptance/report.
+**V2.4 is complete as an engineering run, with the semantic limitations above.
+STOP before V3; await a separate user instruction.** No push was requested.

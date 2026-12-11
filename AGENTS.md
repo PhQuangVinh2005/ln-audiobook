@@ -3,6 +3,9 @@
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **V2.4 only**, after the user's V2.2 review.
+V2.4 engineering acceptance is complete; see the final V2.4 entry in
+docs/DECISIONS.md for semantic regressions and unresolved review findings.
+STOP before V3 until a separate user instruction after this acceptance.
 Fix A1-A4, add safe configurable providers/roles/fallbacks with Qwen default
 for ALL passes and fallback OFF, then explicitly rerun chapter 1-3 P2 with Qwen
 only. Reuse E1/E1b if unchanged. Preserve earlier results. Validate/commit/report,
