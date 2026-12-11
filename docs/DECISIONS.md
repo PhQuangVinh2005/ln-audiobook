@@ -1434,3 +1434,127 @@ never manual corrections as model credit.
 in lnab/lnab-llm/lnab-tts. A guarded preflight reused E1/E1b and stopped at STALE
 P2 with zero model loads/calls. Implementation is ready for the single explicit
 local-Qwen rerun; no live V2.3 inference has occurred at this checkpoint.
+
+## V2.3 one-pass execution/engineering acceptance — 2026-12-11
+
+Completed exactly **ONE explicit P2 chapters 1-3 invocation**, version **5**,
+using local Qwen3.5-9B Q4_K_M, accepted 32k text-only profile, thinking OFF,
+fallback OFF. No ablations, new E1/E1b inference or new 40-item check. Completed
+E1/merge/E1b jobs and artifacts retain their original identities and bytes.
+All **592/592** segments, **320/320** quoted ranges and **215/215** italic ranges
+are covered. All 29 request provenance records match the permitted model/profile.
+
+### Frozen gold, without manual-override credit
+
+| Metric | V2.4 | V2.3 |
+| --- | ---: | ---: |
+| Joint speaker AND addressee | 28/39 (71.79%) | **30/39 (76.92%)** |
+| Including expected kind/channel | 28/39 (71.79%) | **29/39 (74.36%)** |
+| Chapter 1 attribution | 11/13 | **9/13** |
+| Chapter 2 attribution | 9/13 | **9/13** |
+| Chapter 3 attribution | 8/13 | **12/13** |
+
+Five fixes and three regressions produce a net **two** correct-pair gain.
+Chapter 3 improves by four; chapter 1 regresses by two. The three newly regressed
+inner-thought items have narration parents despite thought-labelled spans.
+The full-score discrepancy includes a remaining channel disagreement. This is
+known user-regression agreement, not held-out accuracy or semantic approval.
+Gold and its original equivalences remain unchanged and were never model input.
+
+The recorded-message manual override is applied with explicit provenance in
+the effective result. Raw model output still calls its six spans thought.
+The scorer reads the saved pre-override pipeline view, not manual corrections.
+The override is not among the 39 gold items; all 39 are still evaluated.
+
+### Unknown rates, quote recovery and residual failures
+
+Rates below are from the generic pipeline BEFORE manual overrides. Eligibility
+depends on model-assigned parent kinds; many quoted-speech parents are narration.
+
+| Chapter | Eligible unknown speaker | Eligible unknown addressee | Request seconds | Chapter wall seconds |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | **0/14 (0%)** | 0/14 | 291.987 | 296.786 / 4.95 min |
+| 2 | **0/102 (0%)** | 0/100 | 980.850 | 990.146 / 16.50 min |
+| 3 | **0/72 (0%)** | 0/72 | 642.206 | 646.989 / 10.78 min |
+
+Overall: zero eligible unknown parent speakers/addressees, **0/188** and
+**0/186** respectively. However, **3/307 speech-quote speakers remain unknown**:
+the unnamed-spectator cases are still unresolved and have questionable
+confidence/cue/channel labels. Zero parent unknowns is not perfect attribution,
+and reduced denominators must not be hidden.
+
+The requested neurospeak exchange now has the intended person pairs in its
+individual quotes. Its quote-only turns still have narration parents. The
+action-adjacent target now has the correct person/no-addressee pair but an
+incorrect neurospeak channel. Another unnamed one-off speaker is still assigned
+to a nearby named character despite the generic unlisted instructions.
+These are explicit residual semantic failures, not silently repaired or approved.
+
+Accepted raw segment outputs have zero unknown speakers. The deterministic
+literal-tag repair and conservative two-person alternation filled **zero** quotes
+in this real run. Their correctness is covered synthetically; the observed
+improvement cannot be credited to those repairs. No ablations isolated the
+effect of individual changes. Generality is tested with synthetic stories, not
+claimed as a live cross-series quality benchmark.
+
+Quote-type counts: **307 speech, 13 term, zero scare_quote/title/quoted_text**.
+Non-speech quotes correctly need no participants structurally. Type correctness
+has not been independently scored. Italic coverage includes the explicitly
+manual recorded-message correction, not a model-classification success.
+
+### Requests and actual elapsed time
+
+**29 request attempts / 27 successful windows**. Chapter 2 has one output-limit
+failure and one saved split; chapter 3 has one missing-unlisted-description
+validation failure and one bounded retry. No transport/GPU failure or fallback.
+
+Cumulative request time: **1,915.042 seconds / 31.92 minutes**. Chapter wall
+timers sum to **1,933.922 seconds / 32.23 minutes**. The explicit invocation took
+**2,213.237 seconds / 36.89 minutes**, including shared setup, identity/context
+work and audits. Historical returned E1/E1b timings are reused metadata, not
+new execution. This is **slower** than V2.4's 1,419.894-second request total;
+no speed improvement is claimed from the shorter prompt.
+
+### Approved knowledge and private review deliverables
+
+The explicitly supplied approvals cover **10 people, 7 personas and 11
+directional address pairs**. **76 rejected/superseded knowledge records** remain
+in private history; **14 E1b review suggestions** are separately retained as
+rejected/superseded without changing immutable E1b output. Original IDs remain
+present; no automatic identity union or other knowledge/chapter approval.
+
+- Approved-first review: `work/series/accel-world/review/characters.md`.
+- One-page policy table:
+  `work/series/accel-world/review/approved-address-narration.md`.
+- Explicit override: `work/series/accel-world/p2-overrides.yaml`.
+- Candid semantic findings: `work/v2.3/semantic-review.md`.
+- Exact metrics/comparisons: `work/v2.3/acceptance-final.json`,
+  `diagnostics.json`, `gold-comparison.json`, `target-comparison.json`, `run.log`.
+- No new 40-item check: the old check and all human ticks retain original bytes.
+
+Review-only final polishing removes duplicate summary values and duplicate
+persona suggestions for explicitly approved different owners. Address validation
+also closes the old name-calling exception for bare self names. These do not
+change saved P2 predictions; the guarded review refresh loads no model and
+makes **zero calls**. No additional P2 inference was performed.
+
+### Preservation, checks and STOP
+
+**1,142 old analysis files**, **62 old acceptance/support files** and all **107
+protected source/translation/revision/default files** retain hashes AND mtimes.
+All chapter heads, frozen gold, old review check and E1/E1b jobs are unchanged.
+Approved knowledge files were not modified by inference. The guarded cached
+check preserved all **148 new analysis files** and made **zero model calls**.
+Before snapshots, raw model responses and both pre-override/effective views
+remain private; no prior results were deleted.
+
+Final **245 synthetic tests pass**, pinned **Ruff 0.14.2** passes, dependency
+checks pass in lnab/lnab-llm/lnab-tts and the **134-file public privacy/phrase
+audit passes**. Private source, prompts with book content, knowledge, override,
+gold and generated outputs remain under ignored work/, never in public Git.
+Owned inference service is stopped; unrelated desktop GPU processes remain.
+
+Implementation checkpoint precedes this acceptance/report. No ablation, API
+consent/call, translation, audio, training, package/driver change, chapter
+approval or V3 work. **STOP after V2.3; another rerun or V3 needs a separate
+user instruction.** Commits are local; no new push was requested.

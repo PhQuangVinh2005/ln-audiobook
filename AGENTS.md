@@ -3,7 +3,10 @@
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **V2.3 follow-up only**, after V2.4 engineering acceptance
-(the user explicitly chose this phase label). Step 0 is reviewed and reveal
+(the user explicitly chose this phase label). The single P2 rerun is complete.
+STOP before V3 or any further rerun until a separate user instruction. See the
+final V2.3 entry in docs/DECISIONS.md for results and semantic failures.
+Step 0 is reviewed and reveal
 policies are confirmed. Write only the user's explicitly approved manual
 knowledge/address/narration rules; retain contradicting engine proposals as
 rejected history, excluding them from prompts/checks. Reveal cutoffs require

@@ -377,6 +377,10 @@ class KnowledgeStore:
         cards = self.load()["characters"]
         result = []
         for first, second in combinations(cards, 2):
+            a_identity, b_identity = first["identity"], second["identity"]
+            if (a_identity and b_identity and a_identity["status"] == b_identity["status"] == "approved"
+                    and a_identity["persona_of"] != b_identity["persona_of"]):
+                continue  # Explicitly approved different owners cannot be duplicate personas.
             def surfaces(card):
                 return {normalized(value) for value in [card["label"], *(f["value"] for f in card["facts"]
                         if f["field"] in {"name", "alias"})] if real_name_tokens(value)}
@@ -575,8 +579,8 @@ class KnowledgeStore:
                     or card["valid_from"]["volume"] != volume):
                 continue
             def values(fields):
-                return "; ".join(f["value"] for f in card["facts"] if f["field"] in fields
-                                 and f["status"] != "rejected")
+                return "; ".join(dict.fromkeys(f["value"] for f in card["facts"] if f["field"] in fields
+                                               and f["status"] == "approved"))
             lines.append(f"| {card['label']} | {values({'narration_default', 'inner_self'})} | "
                          f"{values({'narration_avoid'})} |")
         lines += ["", "| Speaker → addressee | Self / other |",

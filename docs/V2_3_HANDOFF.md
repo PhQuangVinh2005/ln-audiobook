@@ -6,14 +6,21 @@
 - The user explicitly calls the next follow-up **V2.3**; this is not a rollback.
 - Step 0 is reviewed; the user confirmed the temporal policies. Book-neutral
   fixes and the explicitly approved private knowledge are implemented.
-  **The one live P2 rerun is still pending at this implementation checkpoint.**
+  **The one live P2 rerun is complete. Stop before V3 or another rerun.**
 - Attribution always uses person IDs, with optional persona metadata; reveals
   govern naming/address, not who speaks. No chapter approvals are implied.
-- Last full validation: **244 synthetic tests pass**, Ruff **0.14.2** passes,
+- Last full validation: **245 synthetic tests pass**, Ruff **0.14.2** passes,
   dependency checks pass in all three environments.
 
 Read [AGENTS.md](../AGENTS.md) and the final V2.4 / V2.3 entries in
 [DECISIONS.md](DECISIONS.md) before proposing changes.
+
+Final result: **30/39** joint frozen-gold agreement, **29/39** including
+kind/channel; chapters **9/13, 9/13, 12/13**. Chapter 3 improves, chapter 1
+regresses, and the run is slower than V2.4. Zero eligible unknown parent speakers
+does not mean zero unknown quotations or correct kinds/channels. The private
+`work/v2.3/semantic-review.md` records residual failures. No new 40-item check,
+ablation, E1/E1b inference, API call, translation, audio or chapter approval.
 
 ## Diagnosis: observations versus hypotheses
 
@@ -56,6 +63,7 @@ archived-book observations without private attachments.
 | `src/lnab/translation/pipeline.py`, `src/lnab/application.py` | P2-only rerun, preservation and E1/E1b compatibility |
 | `config/prompts/scene_analysis.md`, `config/style.yaml` | Generic attribution/style instructions, never private character facts |
 | `tests/test_v24.py`, `tests/test_v22.py`, `tests/test_v2.py` | Existing synthetic coverage |
+| `tests/test_v23.py` | Person-only attribution, gates, rejection, quote types, turns, overrides and upstream reuse |
 
 ## Authorized work and implementation checkpoint
 

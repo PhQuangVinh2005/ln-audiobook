@@ -157,6 +157,16 @@ def test_descriptive_aliases_and_fuzzy_duplicate_names_are_not_identity(tmp_path
     assert {tuple(r["ids"]) for r in store.duplicates()} == {("a", "b")}
 
 
+def test_different_approved_persona_owners_are_not_duplicate_candidates(tmp_path):
+    store = manual_store(tmp_path, [
+        {"id": "mira", "label": "Mira"}, {"id": "ivo", "label": "Ivo"},
+        {"id": "fox", "label": "Amber Fox", "entity_kind": "persona", "identity": {
+            "persona_of": "mira", "revealed_at": "c001-s0001", "status": "approved"}},
+        {"id": "owl", "label": "Amber Owl", "entity_kind": "persona", "identity": {
+            "persona_of": "ivo", "revealed_at": "c001-s0001", "status": "approved"}}])
+    assert store.duplicates() == []
+
+
 def test_p2_only_reuses_upstream_with_new_approved_knowledge_style_and_override(tmp_path, monkeypatch):
     s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
     execute(s, root, work, pool, action="enrich")

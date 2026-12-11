@@ -40,9 +40,7 @@ def address_error(pair, labels):
         return "third_person_only_other_term"
     self_term, other = normalized(pair["self_term"]), normalized(pair["other_term"])
     names = {normalized(v) for v in labels.values()}
-    name_calling = re.search(r"name.call|calling.*name|gọi.*tên|xưng.*tên|own name",
-                            pair["condition"], re.I)
-    if self_term in names and not name_calling:
+    if self_term in names:
         return "name_only_placeholder"
     vietnamese_self = {"tôi", "ta", "tao", "tớ", "mình", "em", "anh", "chị", "con", "cháu",
                        "chú", "cô", "bác", "ông", "bà", "thầy", "cậu", "chúng tôi", "chúng ta",
@@ -50,7 +48,7 @@ def address_error(pair, labels):
     vietnamese_other = vietnamese_self | {"bạn", "mày", "ngươi", "nàng", "mẹ", "cha", "bố",
         "các cậu", "các bạn", "các em", "các anh", "mọi người", "quý vị", "các ngươi"}
     honorifics = {"senpai", "sensei", "san", "sama", "kun", "chan"}
-    if self_term not in vietnamese_self and not (name_calling and self_term in names):
+    if self_term not in vietnamese_self:
         return "non_vietnamese_self_term"
     if other not in vietnamese_other | honorifics | names:
         return "non_vietnamese_other_term"

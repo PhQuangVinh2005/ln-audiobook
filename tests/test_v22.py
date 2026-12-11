@@ -114,7 +114,7 @@ def test_name_parts_and_direct_address_dedup_are_deterministic():
     assert address_error({**base, "self_term": "Mira", "other_term": "Ivo"}, {
         "mira": "Mira", "ivo": "Ivo"}) == "name_only_placeholder"
     assert address_error({**base, "self_term": "Mira", "other_term": "Ivo", "condition": "name-calling"}, {
-        "mira": "Mira", "ivo": "Ivo"}) is None
+        "mira": "Mira", "ivo": "Ivo"}) == "name_only_placeholder"
     selected, rejected = deduplicate_addresses([base, {**base, "id": "pair2", "confidence": "low"}])
     assert len(selected) == 1 and rejected == ["pair2"]
 
