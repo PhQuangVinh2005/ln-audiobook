@@ -1892,3 +1892,65 @@ exact-index privacy audit with private phrase checks. Actual saved-source reads
 were also verified to preserve both catalog and book database hashes/mtimes.
 The pinned asset transfer and subsequent profile/evaluation acceptance remain
 pending; these test results are engineering evidence, not model acceptance.
+
+The approved asset transfer hit the 3,600-s execution limit at 12,806,356,992
+bytes (97.4%); no downloader remained. Resume uses the same pinned URL and
+partial with HTTP Range, not a second asset. Readmission initially misclassified
+a 69-MiB Discord desktop context. Its observed versioned desktop executable was
+verified and recognized narrowly; arbitrary Electron/Strata/Python processes
+remain refused. No desktop app was stopped. Fresh admission precedes resume,
+and the full approved SHA256/size still gate model loading.
+
+Approved transfer completed **2026-12-14 14:32 UTC**: exact size
+13,146,393,504 bytes and full SHA256
+`7b20f0679da6f5c6ec7971e241630f44fe1e123e5c99bfea90c433268b355723`
+match the authorized pinned revision. No additional asset was downloaded.
+The separate asset lock records only this file; b13069 remains unchanged.
+The desktop-aware 32k/q8_0 measurement was then started, with fallback only
+under the updated user policy. Download verification is not load acceptance.
+
+### Bring-up STOP — stress-fixture grammar bound, not model-load OOM
+
+The approved 27B file **loads on unchanged b13069** at 32k, 24k and 16k with
+q8_0 KV. Actual `/props` build string is `b13069-aace1f594`, with binary SHA256
+`0ab9ed6c62d8cce957282b0daf3b3ccb96de1f85711ea8d3a8bfba121210653a`.
+At every context, **both** standard `json_schema` and explicit llama legacy
+schema smokes returned schema-valid JSON, one Vietnamese sentence, and no
+reasoning leakage. All owned services stopped and passed VRAM-return checks.
+
+| Context / q8_0 KV | Load seconds | Peak total / service MiB | Minimum free MiB |
+| --- | ---: | ---: | ---: |
+| 32k | 18.80 | 14,170 / 13,334 | 1,738 |
+| 24k | 3.47 | 13,789 / 13,022 | 2,119 |
+| 16k | 2.28 | 13,418 / 12,710 | 2,490 |
+
+These are **load + short-smoke** sampled peaks/headroom, NOT full-budget
+acceptance. The subsequent synthetic stress request received HTTP 400 at each
+context. The assistant's initial status incorrectly called this a smoke failure;
+saved receipts establish that both short smokes passed at every context.
+
+Offline inspection of the pinned source identifies an invalid test construction:
+the fixture uses `minItems=maxItems=7168` to force output exhaustion. Its
+array-to-grammar conversion emits a repetition above b13069's
+`MAX_REPETITION_THRESHOLD=2000` (`src/llama-grammar.cpp`, lines 15 and 724-725).
+`common/json-schema-to-grammar.cpp` lines 18-44 and 996-1003 show the conversion.
+The HTTP response body remains redacted; no body/header logging was enabled.
+This failure cannot be interpreted as insufficient VRAM, context incompatibility,
+schema-format incompatibility, or grounds to lower model quant.
+
+Per the user's stop after 16k failure, **no further launch** or fixture change
+is performed without confirmation. Proposed correction: use a small number
+of long synthetic array items while retaining the full **7,168 output-token**
+allowance and unchanged q8_0/model/context/budget policy; retry from 32k.
+The original attempts remain immutable. No newer runtime is necessary on this
+evidence, and none was downloaded.
+
+There is no accepted full-request profile yet. **R0/R0b/R1 are not run**; no
+adapter-equivalence result, five best/worst model differences or L7 ratings can
+be claimed. Private scoreboard/report include the full V3 reference and explicit
+not-run rows: `work/v3/scoreboard.md`, `work/v3.1/report.md`. Existing SQLite
+header-counter preservation exception remains disclosed. Final full-suite rerun:
+**325 passed** in 123.79 s; Ruff **0.14.2**, all three environment dependency
+checks, diff checks and the **159-file exact-index privacy audit** pass.
+No push has occurred. Fixture-only correction/relaunch awaits user confirmation;
+stop before R2.

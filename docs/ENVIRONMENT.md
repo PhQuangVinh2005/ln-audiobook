@@ -190,3 +190,15 @@ New service declarations reference the existing b13069 binary SHA256 and
 intentionally blocked live build strings. Verifying those strings and accepting
 the approved 27B GGUF require the separate disk/GPU gate and actual bring-up.
 Neither model loading nor new asset downloading occurred in Step 1.
+
+### V3.1 approved asset transfer
+
+The sole approved new model is now present and full-file verified:
+`Qwen3.8-27B-UD-Q3_K_XL.gguf`, **13,146,393,504 bytes**, from HF revision
+`4af51b3542f775b0a8e4b310bfb3f17e01c306c9`, SHA256
+`7b20f0679da6f5c6ec7971e241630f44fe1e123e5c99bfea90c433268b355723`.
+Separate inventory: `environment/v31-assets.lock.json`. Verification completed
+at 2026-12-14 14:32 UTC after one execution-timeout/HTTP-Range resume; only
+remaining bytes were fetched. No projector, alternative quant, tokenizer or
+other model was downloaded. Existing b13069 and all package environments remain.
+Model loading/profile acceptance are separate from download verification.

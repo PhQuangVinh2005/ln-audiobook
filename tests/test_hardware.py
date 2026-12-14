@@ -27,6 +27,14 @@ def test_unknown_compute_always_blocks(monkeypatch, executable):
         hardware.admit_desktop({"gpus": [{"used_mib": 1}], "compute_processes": "123, 1"})
 
 
+def test_known_discord_desktop_is_not_misclassified_as_inference(monkeypatch):
+    fake_process(monkeypatch, str(Path.home()/".config/discord/app-1.0.172/Discord"))
+    assert hardware.admit_desktop({"gpus": [{"used_mib": 2000}], "compute_processes": "123, 69"})
+    fake_process(monkeypatch, str(Path.home()/".config/strata/app-1.0.172/Strata"))
+    with pytest.raises(RuntimeError, match="Non-desktop"):
+        hardware.admit_desktop({"gpus": [{"used_mib": 2000}], "compute_processes": "123, 69"})
+
+
 def test_profile_copy_does_not_mutate_legacy_or_registry():
     root = Path(__file__).resolve().parents[1]
     original = load_registry(root/"config/models.yaml")

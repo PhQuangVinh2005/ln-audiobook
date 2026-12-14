@@ -1,5 +1,6 @@
 """Read-only admission: desktop contexts are allowed regardless of their VRAM."""
 from pathlib import Path
+import re
 import shutil
 
 from lnab.probe import command, gpu_memory
@@ -23,7 +24,9 @@ def admit_desktop(snapshot):
             raise RuntimeError(f"Cannot inspect GPU PID {pid}; retry admission") from None
         browser = executable in {"/opt/google/chrome/chrome", "/usr/lib/chromium/chromium",
                                  "/usr/lib/firefox/firefox", "/snap/firefox/current/usr/lib/firefox/firefox"}
-        if executable not in desktop and not browser:
+        desktop_app = executable in {"/opt/discord/Discord", "/usr/share/discord/Discord"} or bool(
+            re.fullmatch(re.escape(str(Path.home()/".config/discord")) + r"/app-\d+\.\d+\.\d+/Discord", executable))
+        if executable not in desktop and not browser and not desktop_app:
             raise RuntimeError(f"Non-desktop compute PID {pid} ({Path(executable).name}); stop its owner first")
         allowed.append({"pid": pid, "executable": executable,
                         "gpu_subprocess": b"--type=gpu-process" in args})

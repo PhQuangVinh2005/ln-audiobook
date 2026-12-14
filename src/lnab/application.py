@@ -169,6 +169,9 @@ def run_fixed_evaluation(settings, root, work, *, run_id, model_id, context):
             if process:
                 memory = sampler.report(process)
                 atomic_write(run_folder/"memory.json", json_text(memory))
+                atomic_write(run_folder/"startup.json", json_text({
+                    "load_seconds": pool.service.load_seconds, "baseline": pool.service.before,
+                    "argv": pool.service.args}))
     return result
 
 
