@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books,
+from lnab.application import (analyze_book, benchmark_context, cancel_job, diagnose, get_status, import_book, list_books, translate_literary,
                               authorize_model_provider, evaluate_attribution_gold, list_jobs, migrate_book, process_book, review_book, score_attribution,
                               submit_job, work_jobs)
 from lnab.config import load_config, resolve
@@ -162,6 +162,25 @@ def analyze(
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"analysis failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def translate_v2(
+    book: str,
+    chapters: Annotated[str, typer.Option(help="V3 scope: ordered chapters 1-3")] = "1-3",
+    explicit: Annotated[bool, typer.Option(help="Explicitly regenerate changed V3 inputs, never upstream P2")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """P3/P4/P5/P6/P7 candidates, preserving current revisions and approval."""
+    try:
+        settings, root = load_config(config)
+        result = translate_literary(book, settings, root, work or resolve(root, settings.paths.work),
+                                   chapters=chapters, explicit=explicit)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"literary translation failed: {exc}")
         raise typer.Exit(1)
 
 

@@ -128,6 +128,33 @@ It loads pinned local assets offline; it is not a public production service.
   overhead). Total includes the desktop; service PID memory is reported separately.
   TTS also reports PyTorch allocated/reserved high-water marks.
 
+## Literary candidates (V3)
+
+After the explicitly completed P1/E1/P2 analysis:
+
+```bash
+lnab translate-v2 BOOK_ID --chapters 1-3
+```
+
+This reads **effective** saved P2 quote/span attribution and approved private
+knowledge, then assembles P3 context, drafts, refines, checks and proposes memory.
+It stores separate versioned Markdown/JSON candidates under the book's ignored
+`analysis/v2/p{3..7}_*/` directories. Current reading revisions, approvals, legacy
+translation and summaries are untouched. No upstream analysis or audio is run.
+Model roles/budgets come from `config/models.yaml`, not A2's frozen 8k defaults.
+
+Changed inputs become STALE; use `--explicit` only when regeneration is intended.
+Each hard-flagged segment gets at most **one** targeted repair request. Preserve
+the original on a tie, or keep the draft when it has fewer deterministic errors.
+Remaining flags need human review: lexical pronoun/name checks cannot certify
+coreference, free indirect discourse, semantic fidelity or literary quality.
+Pronoun omission is permitted. P7 writes evidence-bound proposals to the private
+series review queue; it never approves knowledge or merges identities.
+
+Frozen legacy baselines and offline blind comparisons are separate evaluation
+artifacts, not reading-head replacements. V3 does not authorize V4 learning,
+training, ablations, paid fallback or chapter approval.
+
 ## Setup / reproducibility
 
 The initial M0 download budget was approved at **14 GB aggregate**. That budget

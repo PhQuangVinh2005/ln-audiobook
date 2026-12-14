@@ -453,6 +453,36 @@ def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
             raise
 
 
+def translate_literary(book_id: str, settings: Settings, root: Path, work: Path, *,
+                      chapters="1-3", explicit=False, services=None, cancel_check=None):
+    """V3 saved P2 -> separate literary candidates. No approval, audio or P2 calls."""
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from lnab.cache import StaleWork
+    from lnab.providers.router import ModelRouter
+    from lnab.services.factory import ServicePool
+    from lnab.translation.literary import run
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        ctx.cancel_check = cancel_check or (lambda: None)
+        ctx.v2_calls, ctx.v2_active = 0, None
+        logs = work / "v3-services" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        heads = {n: ctx.state.head(n) for n in chapter_numbers(chapters)}
+        try:
+            with nullcontext(services) if services is not None else ServicePool(settings, root, logs) as pool:
+                ctx.services = pool
+                ctx.models = ModelRouter(settings, root, work, pool)
+                result = run(ctx, chapter_numbers(chapters), work, explicit=explicit)
+                if heads != {n: ctx.state.head(n) for n in heads}:
+                    raise RuntimeError("V3 unexpectedly changed a reading head")
+                return {**result, "model_calls_this_run": ctx.v2_calls, "service_logs": str(logs)}
+        except BaseException as exc:
+            if ctx.v2_active and not isinstance(exc, StaleWork):
+                ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
+            raise
+
+
 def score_attribution(path: Path, *, complete=False):
     """Read user ticks only; never mutate knowledge, revisions or approvals."""
     from lnab.translation.attribution import score

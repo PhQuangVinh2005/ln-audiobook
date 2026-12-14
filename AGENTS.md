@@ -2,10 +2,16 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V2.3 follow-up only**, after V2.4 engineering acceptance
-(the user explicitly chose this phase label). The single P2 rerun is complete.
-STOP before V3 or any further rerun until a separate user instruction. See the
-final V2.3 entry in docs/DECISIONS.md for results and semantic failures.
+Current authorization: **V3 chapters 1-3**, explicitly authorized after V2.3.
+Implement P3 context -> P4 draft -> P5 refine -> P6 one bounded repair -> P7
+proposed memory; preserve separate candidates and all current reading revisions.
+Reuse effective saved P2 (quote/span attribution), E1/E1b; NO new P2 rerun.
+Preserve exact chapter-1 A2 v1; generate chapters 2/3 with archived frozen A2
+in an isolated private workspace. All v2 calls use config/models.yaml, local Qwen,
+32k/thinking off/fallback off. No paid calls, chapter approvals or audio.
+Save private comparisons and ~30 shuffled blind A/B passages with separate key.
+Report lexical checker coverage/limitations, violations, repairs and pass timings.
+STOP after V3 acceptance/report, before V4, ablations or edit learning.
 Step 0 is reviewed and reveal
 policies are confirmed. Write only the user's explicitly approved manual
 knowledge/address/narration rules; retain contradicting engine proposals as
@@ -14,13 +20,9 @@ explicit user policy; do not silently choose reader/character knowledge points.
 Attribution uses PERSON IDs; personas are optional appearance metadata, never
 speaker/addressee enum choices. Reveals govern naming/address only. Approved
 ordinary facts/address pairs are volume-wide. No ablations or new 40-item check.
-Then implement the requested small generic fixes and synthetic tests, bump P2
-version and execute **ONE** explicit chapters 1-3 P2 rerun with local Qwen,
-32k/thinking off/fallback off; reuse immutable E1/E1b. Manual P2 overrides take
-precedence but must not inflate gold scoring. Preserve all previous results.
-Commit checkpoints, validate and report, then STOP before V3. No paid calls,
-translation, audio or approvals beyond the user's explicit manual knowledge.
-Never translate or generate audio in V2.
+The V2.3 single P2 rerun is complete. Manual P2 overrides take precedence but
+must not inflate gold scoring. V3 reads effective saved `segments`, never the
+regression loader's unoverridden scoring view. Preserve all previous results.
 All v2 inference (E1/P2, later P4/P5/P7) uses the accepted 32k text-only profile,
 thinking OFF, from work/v5/context/selection.json. A2 keeps frozen 8k settings.
 Default model for every role: Qwen3.5-9B Q4_K_M. Other configured models are

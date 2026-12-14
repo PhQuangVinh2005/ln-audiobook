@@ -1558,3 +1558,38 @@ Implementation checkpoint precedes this acceptance/report. No ablation, API
 consent/call, translation, audio, training, package/driver change, chapter
 approval or V3 work. **STOP after V2.3; another rerun or V3 needs a separate
 user instruction.** Commits are local; no new push was requested.
+
+## V3 authorization and implementation checkpoint — 2026-12-14
+
+The separate user authorization now permits chapters 1-3 P3 context, P4 draft,
+P5 refine, P6 checks/one targeted repair and P7 proposed memory. No new P2/E1
+inference, ablation, paid call, chapter approval, audio or V4 work is authorized.
+The explicitly approved private knowledge corrections were applied without
+inference, retaining rejected history and all original IDs.
+
+`lnab translate-v2` uses registry translation/refine roles (32k, thinking OFF,
+fallback OFF by default), not A2's frozen 8k compatibility router. P3 loads
+effective saved P2 segments, honors manual overrides, builds per-quote/span
+voice units and records conservative literal-English corrections separately.
+Present character policy, persona naming/knowledge gates, directional pairs,
+style, matched glossary, eight recent actual bilingual sentences and available
+scene/chapter memory are budgeted explicitly. No rejected context or scoring
+gold enters inference.
+
+Inline source IDs preserve distinct style/voice ranges through draft/refine;
+candidate Markdown and every request/response remain private. P6 preserves
+the least hard-flagged draft/refine/repair candidate, with one semantic repair
+request per hard-flagged segment, including failed attempts. Natural subject/
+pronoun omission is permitted. Lexical coverage is reported rather than
+claiming complete address/coreference/meaning validation. P7 summaries and
+evidence-bound proposals cannot approve policy, merge identities or alter heads.
+V3 invalidation is downstream-only and cannot mark saved P2 stale.
+
+Synthetic validation: **262 tests pass**, **Ruff 0.14.2** passes, three conda
+environment dependency checks pass, CLI help is verified. The private P3 dry
+check made **zero** model requests. It verifies mixed narration/thought spans,
+recorded-message overrides, direct/unnamed speech, dialogue knowledge gates and
+the specified contradictory P2 cases without rewriting P2. Frozen A2 chapter
+2/3 execution will use the archived translator/config in an isolated private
+state; chapter 1's original baseline and all reading revisions stay protected.
+Actual translation execution, comparisons and acceptance remain pending.

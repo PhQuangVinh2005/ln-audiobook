@@ -1,6 +1,7 @@
 """Bounded structured calls with immutable attempts/checkpoints, no hidden retries."""
 import json
 import re
+from dataclasses import replace
 from time import perf_counter
 
 import httpx
@@ -47,14 +48,14 @@ def validate_schema(value, schema):
 
 
 def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
-         output_ceiling=None, validator=None):
+         output_ceiling=None, validator=None, role="analysis", max_attempts=None):
     old = pass_state.read(f"calls/{name}.json")
     if old:
         return old
     ctx = pass_state.ctx
-    client = provider_for(ctx, profile)
-    fallback = client.router.registry.roles["analysis"].fallback
-    attempt_limit = max(3, fallback.after_failures + 1) if fallback.mode == "on_failure" else 3
+    client = provider_for(ctx, profile, role=role)
+    fallback = client.router.registry.roles[role].fallback
+    attempt_limit = max_attempts or (max(3, fallback.after_failures + 1) if fallback.mode == "on_failure" else 3)
     # A new explicit invocation may recover a FAILED transport-only batch after
     # the local service has been restarted. Retain every old attempt/outcome;
     # successful results and deterministic output failures are never discarded.
@@ -62,9 +63,9 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
     while True:
         previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + attempt_limit)]
         outcomes = [pass_state.read(f"outcomes/{name}-{n}.json") for n in range(base, base + attempt_limit)]
-        failed_validation = (getattr(pass_state, "explicit", False) and all(previous) and
-                             all(row and not row["passed"] and row["reason"] != "length" for row in outcomes))
-        if all(row and row.get("transport_error") for row in previous) or failed_validation:
+        failed_validation = (max_attempts is None and getattr(pass_state, "explicit", False) and all(previous) and
+                              all(row and not row["passed"] and row["reason"] != "length" for row in outcomes))
+        if (max_attempts is None and all(row and row.get("transport_error") for row in previous)) or failed_validation:
             base += attempt_limit
         else:
             break
@@ -88,7 +89,7 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
         scope = f"{pass_state.unit}/{name}"
         budget = client.budget_for(scope, attempt)
         in_limit, out_limit = input_ceiling or budget.input, output_ceiling or budget.output
-        spec, _ = client.router.spec("analysis", scope, attempt)
+        spec, _ = client.router.spec(role, scope, attempt)
         temperature = spec.sampling.temperature if attempt == 0 else spec.sampling.retry_temperature
         seed = spec.sampling.seed + attempt
         measured = client.prompt_tokens(request_prompt, text, schema, scope=scope, attempt=attempt)
@@ -105,7 +106,7 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
             start = perf_counter()
             ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
             try:
-                response = client.request(request_prompt, text, schema, budget,
+                response = client.request(request_prompt, text, schema, replace(budget, output=out_limit),
                     scope=scope, attempt=attempt, temperature=temperature, seed=seed,
                     call_id=data_hash([pass_state.key, name, attempt, client.provenance(scope, attempt)]))
             except (CostCapExceeded, ProviderApprovalRequired):

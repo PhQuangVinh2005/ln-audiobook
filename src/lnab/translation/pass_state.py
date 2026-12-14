@@ -22,11 +22,19 @@ class PassState:
             numbers = affected or [1, 2, 3]
             reason = f"{stage} changed ({', '.join(changes)}); affected chapters {min(numbers)}-{max(numbers)}"
             ctx.state.set_status(unit, stage, "STALE", reason)
+            literary = ("p3_context", "p4_draft", "p5_refine", "p6_checks", "p7_memory")
             for job in ctx.state.jobs():
+                if stage in literary:
+                    downstream = job["stage"] in literary and (
+                        job["chapter"] in numbers and literary.index(job["stage"]) > literary.index(stage)
+                        or job["chapter"] is not None and job["chapter"] > min(numbers))
+                    if downstream:
+                        ctx.state.set_status(job["unit"], job["stage"], "STALE", reason)
+                    continue
                 if stage in {"v2_source", "p1_scenes"} and job["stage"] in {"e1_extract", "e1_merge"}:
                     ctx.state.set_status(job["unit"], job["stage"], "STALE", reason)
                 if job["chapter"] in numbers and job["stage"] in {
-                        "p2_analysis", "p4_draft", "p5_refine", "p6_checks", "p7_memory"} and (
+                        "p2_analysis", *literary} and (
                             job["stage"] != stage or job["unit"] != unit):
                     ctx.state.set_status(job["unit"], job["stage"], "STALE", reason)
             if not explicit:

@@ -1,0 +1,4 @@
+# Generic warning patterns, never book-specific automatic replacements.
+- pattern: '\b(?:theo nghĩa đen là)\b'
+  why: May add an explanation absent from the source.
+  suggestion: Check the English; remove an added explanation, not a faithful phrase.

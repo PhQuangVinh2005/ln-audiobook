@@ -1,0 +1,280 @@
+"""V3 P3→P7 orchestration. Candidates only: never change reading heads/approval.
+
+Upstream P1/E1/P2 must already be completed. This module cannot rerun them.
+"""
+import json
+from pathlib import Path
+from time import perf_counter
+
+import yaml
+
+from lnab.cache import BlockedWork, StaleWork
+from lnab.glossary.store import KnowledgeStore
+from lnab.stages.s6_translate import validate_output
+from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
+from lnab.translation import checks, context, formatting, memory
+from lnab.translation.contracts import STRING, object_schema
+from lnab.translation.inference import OutputOverflow, call, metrics
+from lnab.translation.pass_state import PassState, identity
+
+STAGE_VERSION = 1
+CHUNK_SEGMENTS = 8
+SOURCE_CHARS = 3400
+MEMORY_SEGMENTS = 24
+
+
+def saved(ctx, stage, unit):
+    """Load effective result.json, NOT regression.load_predictions (raw scoring)."""
+    job = ctx.state.job(unit, stage)
+    if not job or job["status"] != "DONE" or not job["result_json"]:
+        raise BlockedWork(f"V3 needs saved DONE {stage}/{unit}; no upstream rerun permitted")
+    result = json.loads(job["result_json"])
+    if not ctx.state.cached(unit, stage, job["input_hash"], job["config_hash"]):
+        raise ArtifactConflict(f"Invalid upstream checkpoint {stage}/{unit}")
+    path = next(p for p in result["outputs"] if p.endswith("/result.json"))
+    ctx.state.verify_file(path)
+    return json.loads(ctx.paths.path(path).read_text())
+
+
+def schema(ids):
+    return object_schema({sid: {**STRING, "minLength": 1} for sid in ids})
+
+
+def _state(ctx, number, stage, version, inputs, prompts, *, role=None, explicit=False):
+    ctx.v2_model = ctx.models.fingerprint(role) if role else {}
+    profile = ctx.models.registry.entry(ctx.models.registry.roles[role].model).runtime_profile() if role else None
+    key = identity(ctx, version, prompts=prompts, inputs=inputs, profile=profile,
+                   options={"chunk_segments": CHUNK_SEGMENTS, "source_chars": SOURCE_CHARS,
+                            "memory_segments": MEMORY_SEGMENTS, "semantic_repairs_per_segment": 1})
+    return PassState(ctx, stage, f"ch{number:03d}", key, explicit=explicit, affected=[number])
+
+
+def _call(state, name, prompt, payload, output_schema, *, role, one=False, validator=None):
+    state.ctx.v2_active = (state.unit, state.stage)
+    profile = state.ctx.models.registry.entry(state.ctx.models.registry.roles[role].model).runtime_profile()
+    return call(state, name, prompt, payload, output_schema, profile=profile, role=role,
+                validator=validator, max_attempts=1 if one else None)
+
+
+def _propose(ctx, series, state, records):
+    relative = Path("review/p7") / ctx.paths.root.name / f"{state.unit}-{state.key}.json"
+    path = series / relative
+    text = json_text({"status": "proposed", "no_automatic_application": True, "records": records})
+    if path.exists() and path.read_text() != text:
+        raise ArtifactConflict("Edited P7 review queue retained: " + str(path))
+    if not path.exists():
+        atomic_write(path, text)
+
+
+def _markdown(title, rows, output):
+    return f"# {title}\n\n" + "\n\n".join(
+        f"<!-- {r['id']} -->\n\n{formatting.markdown(output[r['id']])}" for r in rows) + "\n"
+
+
+def _chunks(rows):
+    chunk, size = [], 0
+    for row in rows:
+        if chunk and (len(chunk) >= CHUNK_SEGMENTS or size + len(row["text"]) > SOURCE_CHARS):
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(row)
+        size += len(row["text"])
+    if chunk:
+        yield chunk
+
+
+def run(ctx, numbers, work, *, explicit=False):
+    if not numbers or any(n not in (1, 2, 3) for n in numbers) or numbers != sorted(set(numbers)):
+        raise ValueError("V3 accepts ordered unique chapters 1-3 only")
+    if not ctx.series_id or not ctx.volume:
+        raise ValueError("V3 requires a series and volume")
+    from lnab.migration import require_ready
+    require_ready(ctx)
+    source = saved(ctx, "v2_source", "v2-source")
+    scenes = saved(ctx, "p1_scenes", "v2-scenes")["scenes"]
+    enrichment = saved(ctx, "e1_merge", "v2-merge")
+    povs = {p["scene_id"]: p["character_id"] for p in enrichment["candidates"].get("scene_pov", [])}
+    index = {r["id"]: r for r in source["segments"]}
+    series = work / "series" / ctx.series_id
+    store = KnowledgeStore(series).snapshot()
+    style, style_rules, glossary = context.load_policy(ctx.root, series)
+    calques = yaml.safe_load((ctx.root / "config/calques.yaml").read_text()) or []
+    prompts = {p: (ctx.root / f"config/prompts/{p}_v2.md").read_text()
+               for p in ("draft", "refine", "memory")}
+    hashes = {p: file_hash(ctx.root / f"config/prompts/{p}_v2.md") for p in prompts}
+    history, story, results = [], {}, {}
+    for number in numbers:
+        # Verify actual current source against the immutable source index.
+        ctx.state.verify_file(f"segments/ch{number:03d}.json")
+        from lnab.models import ChapterRecord
+        chapter = ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
+        rows = [r for r in source["segments"] if r["chapter"] == number]
+        if [(s.id, s.text_en, [v.model_dump() for v in s.styles]) for s in chapter.segments] != [
+                (r["id"], r["text"], r["styles"]) for r in rows]:
+            raise StaleWork(f"Chapter {number} source/styles changed; explicit upstream analysis needed")
+        p2 = saved(ctx, "p2_analysis", f"ch{number:03d}")
+        hints = {r["id"]: r for r in p2["segments"]}
+        if set(hints) != {r["id"] for r in rows}:
+            raise ValueError("Effective P2/source segment IDs differ")
+        if number > 1 and not story:
+            previous = saved(ctx, "p7_memory", f"ch{number-1:03d}")
+            story = previous["story_memory"]
+            history = previous["recent_history"]
+        selected_scenes = [s for s in scenes if s["chapter"] == number]
+        scene_for = {sid: s["id"] for s in selected_scenes for sid in s["segments"]}
+        contexts = {}
+        previous, previous_scene = None, None
+        for row in rows:
+            scene_id = scene_for[row["id"]]
+            item = context.segment_context(
+                row, hints[row["id"]], store, index, book=ctx.paths.root.name, volume=ctx.volume,
+                pov=povs.get(scene_id, "unknown"), previous=previous if previous_scene == scene_id else None)
+            contexts[row["id"]] = previous = item
+            previous_scene = scene_id
+        base = {"source": rows, "effective_p2": data_hash(p2["segments"]), "contexts": contexts,
+                "style": style, "style_rules": style_rules, "glossary": glossary, "calques": calques,
+                "preceding_memory": story, "preceding_history": history,
+                "context_version": context.STAGE_VERSION, "format_version": 1}
+        p3 = _state(ctx, number, "p3_context", context.STAGE_VERSION, base, {}, explicit=explicit)
+        p4 = _state(ctx, number, "p4_draft", STAGE_VERSION, {"context": p3.key}, {"draft": hashes["draft"]},
+                    role="translation", explicit=explicit)
+        p5 = _state(ctx, number, "p5_refine", STAGE_VERSION, {"draft": p4.key}, {"refine": hashes["refine"]},
+                    role="refine", explicit=explicit)
+        p6 = _state(ctx, number, "p6_checks", checks.STAGE_VERSION,
+                    {"refine": p5.key, "policy": base, "repair_model": ctx.models.fingerprint("refine")},
+                    {"refine": hashes["refine"]}, explicit=explicit)
+        p7 = _state(ctx, number, "p7_memory", memory.STAGE_VERSION, {"checked": p6.key},
+                    {"memory": hashes["memory"]}, role="analysis", explicit=explicit)
+        if all(p.cached for p in (p3, p4, p5, p6, p7)):
+            results[number] = p7.result()["chapter_result"]
+            story, history = p7.result()["story_memory"], p7.result()["recent_history"]
+            continue
+        started = perf_counter()
+        draft, refined, final, check_rows, memories, proposals, chunk_stats = {}, {}, {}, [], [], [], []
+        chapter_history, chapter_summaries = [], []
+        def check(selected, output):
+            return checks.evaluate(selected, contexts, output, glossary=glossary, calques=calques,
+                                   all_cards=store.load()["characters"])
+
+        def translate_chunk(selected, label, scene_memory):
+            payload = context.assemble([contexts[r["id"]] for r in selected], style=style,
+                                      style_rules=style_rules, glossary=glossary, history=history,
+                                      memory={**story, "current_scene_so_far": scene_memory})
+            ids = [r["id"] for r in selected]
+            try:
+                fitted, fit_stats = context.fit(ctx.models.role("translation"), prompts["draft"], payload, schema(ids))
+                p3.save(f"chunks/{label}.json", {"context": fitted, "budget": fit_stats})
+                d = _call(p4, label, prompts["draft"], fitted, schema(ids), role="translation",
+                          validator=lambda data: validate_output(data, ids))["data"]
+                edit_payload = {**fitted, "draft": d}
+                edit_payload, _ = context.fit(ctx.models.role("refine"), prompts["refine"], edit_payload, schema(ids))
+                v = _call(p5, label, prompts["refine"], edit_payload, schema(ids), role="refine",
+                          validator=lambda data: validate_output(data, ids))["data"]
+            except OutputOverflow:
+                if len(selected) == 1:
+                    raise
+                middle = len(selected) // 2
+                translate_chunk(selected[:middle], label + "a", scene_memory)
+                translate_chunk(selected[middle:], label + "b", scene_memory)
+                return
+            draft.update(d)
+            refined.update(v)
+            checked = check(selected, v)
+            hard_ids = {f["id"] for f in checked["flags"] if f["severity"] == "hard"}
+            chosen = dict(v)
+            repairs = []
+            for sid in sorted(hard_ids):
+                target = next(r for r in selected if r["id"] == sid)
+                violations = [f for f in checked["flags"] if f["id"] == sid]
+                repair_payload = context.assemble([contexts[sid]], style=style, style_rules=style_rules,
+                    glossary=glossary, history=history, memory=story)
+                repair_payload.update(draft={sid: v[sid]}, targeted_violations=violations)
+                repair_name = "repair-" + sid
+                # One request per segment, persisted even if malformed/transport failure.
+                failure = p6.read(f"repairs/{sid}.json")
+                if failure is None:
+                    try:
+                        repaired = _call(p6, repair_name, prompts["refine"], repair_payload, schema([sid]),
+                                         role="refine", one=True,
+                                         validator=lambda data: validate_output(data, [sid]))["data"]
+                        better = checks.choose(check([target], {sid: v[sid]}), check([target], repaired))
+                        failure = {"id": sid, "accepted": better, "output": repaired, "error": ""}
+                    except (ValueError, OutputOverflow) as exc:
+                        failure = {"id": sid, "accepted": False, "output": {}, "error": str(exc)}
+                    p6.save(f"repairs/{sid}.json", failure)
+                if failure["accepted"]:
+                    chosen[sid] = failure["output"][sid]
+                repairs.append(failure)
+            draft_kept = []
+            for target in selected:
+                sid = target["id"]
+                if checks.choose(check([target], {sid: chosen[sid]}), check([target], {sid: d[sid]})):
+                    chosen[sid] = d[sid]
+                    draft_kept.append(sid)
+            final.update(chosen)
+            after = check(selected, chosen)
+            record = {"chunk": label, "ids": ids, "before": checked, "after": after,
+                      "repairs": [{k: v for k, v in r.items() if k != "output"} for r in repairs],
+                      "draft_kept": draft_kept}
+            p6.save(f"chunks/{label}.json", record)
+            check_rows.append(record)
+            chunk_stats.append({"chunk": label, "ids": ids, "budget": fit_stats})
+            for row in selected:
+                entry = {"id": row["id"], "en": row["text"], "vi": chosen[row["id"]]}
+                history.append(entry)
+                chapter_history.append(entry)
+            ctx.state.progress(p4.unit, "p4_draft", {"segments": len(draft), "total": len(rows)})
+            ctx.state.progress(p5.unit, "p5_refine", {"segments": len(refined), "total": len(rows)})
+
+        for scene in selected_scenes:
+            scene_rows = [index[sid] for sid in scene["segments"]]
+            pending, current = [], {}
+            for chunk_number, selected in enumerate(_chunks(scene_rows), 1):
+                # Current scene-so-far is a labelled extract of ACTUAL EN/VI, not
+                # an invented analysis summary or future part of the scene.
+                so_far = [h for h in chapter_history if h["id"] in set(scene["segments"])]
+                current_context = {"summary": current, "recent_completed_extract": so_far[-2:]}
+                label = f"{scene['id']}-w{chunk_number:03d}"
+                translate_chunk(selected, label, current_context)
+                pending.extend(selected)
+                if len(pending) < MEMORY_SEGMENTS and selected[-1]["id"] != scene_rows[-1]["id"]:
+                    continue
+                mem_payload = {"previous_scene_summary": current,
+                    "segments": [{"id": r["id"], "en": r["text"], "vi": formatting.markdown(final[r["id"]])}
+                                 for r in pending]}
+                local_index = {r["id"]: r for r in pending}
+                result = _call(p7, label, prompts["memory"], mem_payload, memory.schema(list(local_index)),
+                    role="analysis", validator=lambda data: memory.validate(
+                        data, local_index, book=ctx.paths.root.name, volume=ctx.volume))["data"]
+                current = {k: result[k] for k in ("summary_en", "summary_vi")}
+                proposals.extend(memory.proposals(result, local_index, book=ctx.paths.root.name, volume=ctx.volume))
+                memories.append({"scene_id": scene["id"], "through": pending[-1]["id"], **result})
+                pending = []
+            chapter_summaries.append({"scene_id": scene["id"], **current})
+        validate_output(final, [r["id"] for r in rows])
+        if KnowledgeStore(series).load() != store.load():
+            ctx.state.set_status(p4.unit, "p4_draft", "STALE", "Knowledge changed during V3")
+            raise StaleWork("Knowledge changed during V3; outputs retained, explicit regeneration required")
+        story = {"previous_chapter": {"chapter": number, "scenes": chapter_summaries},
+                 "proper_nouns": [n for m in memories for n in m["proper_nouns"]][-50:]}
+        report = {"chapter": number, "segments": len(rows), "chunks": len(chunk_stats),
+                  "passes": {p.stage: metrics(p) for p in (p4, p5, p6, p7)},
+                  "checks": check_rows, "final_checks": check(rows, final),
+                  "repairs": sum(len(r["repairs"]) for r in check_rows),
+                  "repairs_accepted": sum(v["accepted"] for r in check_rows for v in r["repairs"]),
+                  "draft_kept_segments": sum(len(r["draft_kept"]) for r in check_rows),
+                  "chapter_wall_seconds": perf_counter() - started, "automatic_approvals": 0}
+        for p, candidate in ((p4, draft), (p5, refined), (p6, final)):
+            p.writer.write(p.path("chapter.vi.md"), _markdown(chapter.title_en, rows, candidate))
+        p3.finish({"contexts": contexts, "chunks": chunk_stats})
+        p4.finish({"segments": draft, "provenance": ctx.models.fingerprint("translation"), **metrics(p4)})
+        p5.finish({"segments": refined, "provenance": ctx.models.fingerprint("refine"), **metrics(p5)})
+        p6.finish({"segments": final, **report})
+        recent_history = history[-16:]
+        _propose(ctx, series, p7, proposals)
+        p7.finish({"memories": memories, "proposals": proposals, "story_memory": story,
+                   "recent_history": recent_history, "chapter_result": report,
+                   "provenance": ctx.models.fingerprint("analysis"), **metrics(p7)})
+        history = recent_history
+        results[number] = report
+    return {"book_id": ctx.paths.root.name, "chapters": results, "reading_heads_unchanged": True}

@@ -129,6 +129,13 @@ Rules:
   V5's synthetic probe does not authorize enabling thinking for P2.
 
 ### P3 Context assembly (token-budgeted)
+
+V3 implementation: `lnab translate-v2 BOOK_ID --chapters 1-3` reads completed
+effective P2 `segments` (not the regression scoring loader) without rerunning any
+upstream pass. Per-quote/per-italic-span voice units override unreliable parent
+kinds. Literal English corrections are recorded separately; saved P2 is immutable.
+Inline i/b/q IDs survive draft/refine/repair and render to ordinary Markdown.
+Separate candidate artifacts do not replace reading revisions or approvals.
 For each translation chunk, assemble in priority order and drop lower items to fit:
 1. Rules: `config/prompts/translate.md` and `style_rules.yaml` (approved only)
 2. Character cards for the **cast present** in the chunk (see section 3)
@@ -180,7 +187,16 @@ For each translation chunk, assemble in priority order and drop lower items to f
   known literal renderings and suggested fixes.
 - Existing checks stay: IDs, numbers, leftover English, length ratio.
 - On a hard violation, re-run P5 on that segment once, with the violation as the
-  reason. Then flag and keep the best version.
+   reason. Then flag and keep the best version.
+
+Implementation coverage is lexical and attribution-dependent. Approved address
+is checked only for attributed, knowledge-gated units with source self/you cues;
+natural omission is allowed. Narration flags use narrow leading-subject
+heuristics and remain warnings because coreference and free indirect discourse
+cannot be proved. Source name/title/honorific and declared inline-anchor checks
+are structural, not proof of semantic fidelity. Keep lower hard-error count, then
+lower flag count; ties retain the original. Draft/refined/repaired candidates
+remain archived, including failed/malformed single repair attempts.
 
 ### P7 Memory update
 - After each scene: update the bilingual scene summary and the proper-noun records.
