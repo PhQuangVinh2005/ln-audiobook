@@ -2,9 +2,14 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V3 chapters 1-3**, explicitly authorized after V2.3.
-Implement P3 context -> P4 draft -> P5 refine -> P6 one bounded repair -> P7
-proposed memory; preserve separate candidates and all current reading revisions.
+Current status: **V3 measured stop**. Chapters 1-3 candidates and private review
+artifacts exist, but literary quality is NOT accepted. Frozen chapter-3 A2 v1
+is only partial; substantial inline/voice/prose defects remain. See the final
+V3 entry in docs/DECISIONS.md. STOP: no further inference, repair, baseline
+settings changes or V4 without a new user instruction.
+The completed authorized scope was P3 context -> P4 draft -> P5 refine ->
+P6 one bounded repair -> P7 proposed memory, preserving separate candidates
+and all current reading revisions.
 Reuse effective saved P2 (quote/span attribution), E1/E1b; NO new P2 rerun.
 Preserve exact chapter-1 A2 v1; generate chapters 2/3 with archived frozen A2
 in an isolated private workspace. All v2 calls use config/models.yaml, local Qwen,

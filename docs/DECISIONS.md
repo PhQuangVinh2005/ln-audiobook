@@ -1634,3 +1634,114 @@ reconstruction if the published Markdown differs. **21 V3 tests pass**; full
 suite rerun is deferred until the active batch releases the real GPU lock.
 An interim concurrent run had three expected lock-contention test failures,
 not three translation/model failures. No lock protection was bypassed.
+
+## V3 measured stop — 2026-12-14
+
+**Execution and preservation complete; literary quality is NOT accepted.**
+All **592/592** scoped segments have separate draft, refined-before-checks and
+final checked Markdown candidates. The unchanged original chapter-1 A2 v1 and
+the newly generated frozen chapter-2 A2 v1 are available. **Chapter-3 frozen A2
+is only 70/190 segments**: three completed chunks followed by the repeated
+extra-ID failure described above. The full chapter-3 baseline requirement is
+unmet. No settings change, output trimming or extra retry was used to conceal it.
+
+### Private review artifacts
+
+- `work/v3/review/ch001-side-by-side.md` through `ch003-side-by-side.md`:
+  English, v1, draft, raw refine and final checked candidate. Unavailable
+  chapter-3 v1 segments are explicitly marked, never fabricated.
+- `work/v3/review/blind-ab.md`: **30** shuffled, unlabeled v1/final-candidate
+  pairs, ten per chapter, weighted toward dialogue/italic voice. Chapter-3
+  selection is restricted to its 70 completed baseline segments, so it is NOT
+  a representative sample of that whole chapter.
+- `work/v3/review/answer-key.json`: separate mapping; human ticks remain blank.
+- `work/v3/results.json`, `results.md`, `semantic-review.md`: counts/coverage,
+  raw-pass comparisons, actual limitations and concrete private failure examples.
+  No approved user post-edits exist for these candidates: edit distance is
+  **unavailable**, not zero. No claim that refinement improves prose is justified.
+
+### Requests and timings
+
+All V3 inference used registry local Qwen, **32k, thinking OFF, fallback OFF**.
+Observed provider fallbacks and transport failures: **zero**. Existing E1/E1b
+and effective P2 were reused without inference or scoring-gold input.
+
+| Chapter | P4 draft min | P5 refine min | P6 repair min | P7 memory min | Repairs improving flags / attempted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.27 | 3.19 | 0.99 | 1.34 | 9 / 28 |
+| 2 | 7.03 | 6.99 | 9.88 | 2.52 | 36 / 117 |
+| 3 | 5.09 | 5.05 | 10.94 | 1.39 | 30 / 96 |
+
+These are cumulative persisted request times, including failed attempts, not
+fresh end-to-end wall times. The completing chapter-2 invocation reused prior
+work; its wall field must not be presented as a fresh chapter time. P3 and
+deterministic P6 CPU time were not separately instrumented, not reported as zero.
+V3 request counts: **75 P4, 75 P5, 241 P6 and 31 P7 = 422**. P4/P5 had no failed
+contract attempts. Seven P6 single requests exhausted output (three/four by
+chapter); they were retained and NOT repeated. Six historical P7 validation
+failures remain negative in their original receipts; the optional-claim recovery
+adds a separate deterministic record, not a successful-call relabel.
+
+P6 accepted **75/241** targeted requests as fewer lexical/structural flags,
+not human approval. Four segments instead retained the lower-flag draft.
+No segment got a second semantic repair request. P7 queued **74** evidence-bound
+proposals and retained **18** rejected optional records from the new claim filter;
+no knowledge, chapter or identity link was approved automatically.
+
+Frozen A2 successful translation-request time: chapter 2 **270.575 s / 4.51 min**
+(11 chunks); chapter 3 **65.914 s / 1.10 min** (three partial chunks). These exclude
+unrecorded original failed-attempt durations and are not total baseline times.
+Whole-volume E1 was reused: prior **2,091.794 s / 34.86 min**, no new E1 calls.
+
+### Remaining checker flags WITH coverage
+
+| Chapter | Segments scanned / exact IDs | Hard flags | Inline-anchor flags | Narration flags / subject-covered segments | Address flags / approved aligned units | Thought-self flags / eligible aligned units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 130 / 130 | 20 | 17 | 1 / 21 | 0 / 20 | 0 / 0 |
+| 2 | 272 / 272 | 89 | 75 | 2 / 41 | 3 / 91 | 2 / 12 |
+| 3 | 190 / 190 | 82 | 64 | 0 / 20 | 14 / 77 | 3 / 10 |
+
+Inline-anchor flags affect **13.08 / 27.57 / 33.68 segments per 100**.
+They combine quote/style-ID failures and do not mean every affected paragraph
+lost all visible italics. Of **215 source italic spans**, only **121** have a
+nonempty uniquely aligned target region (**15/33, 58/104, 48/78**); quote
+alignment is **172/320** (**17/30, 93/159, 62/131**). This is structural alignment,
+not correct voice/category/meaning accuracy. No optional P3 context was dropped.
+
+Remaining name flags: **2/1/1**; quality/digit/English/length flags: **1/8/10**;
+one premature-persona-name flag remains in chapter 3. The generic calque list
+has only one pattern and zero hits: this does not demonstrate idiomatic prose.
+Full affected-segment rates and candidate-specific denominators are private.
+Address units can overlap quote and italic ranges, so they are not independent
+turns. Natural self/other omission is allowed; omission counts are not violations.
+Name-missing checks can flag legitimate subject substitution; digit comparison
+can flag spelled-out numbers. Narration is only a narrow subject heuristic.
+
+**Critical coverage hole:** missing target anchors prevent many thought/address
+checks. A zero thought-self count in chapter 1 is NOT correctness: private manual
+inspection found missing italics and wrong inner self-reference in the very
+requested thought examples. Recorded-message formatting/duplication, literal
+phrasing and meaning shifts also remain. P7 summaries/proposals remain unverified
+model interpretations despite literal evidence binding. The correct conclusion
+is **review candidates with substantial unresolved defects**, not a promotion.
+
+### Preservation, validation and STOP
+
+All **1,427** pre-V3 book files retain hashes AND mtimes; **304** prior support
+files retain hashes. All reading heads/approvals and upstream E1/E1b/P2 job records
+are unchanged. The two authorized private knowledge corrections preceded model
+use; approved policy was not changed by inference. Frozen archived A2 code/config
+remain unchanged. No original candidate, failed receipt or review tick was deleted.
+
+Guarded all-chapter resume made **zero model calls**, could not start a service,
+and preserved all **3,400** analysis files' hashes AND mtimes. The initial P6
+map/count collision was recovered read-only against exact published Markdown;
+its original result and candidate were not rewritten.
+
+Final **266 synthetic tests pass** after the real GPU service stopped; pinned
+**Ruff 0.14.2** and lnab/lnab-llm/lnab-tts dependency checks pass. Public
+privacy/phrase audit covers **145 files**. Only unrelated desktop GPU processes
+remain. No paid API consent/calls, P2 rerun, ablation, training, chapter approval,
+audio or V4 work. Implementation/recovery checkpoints precede this report.
+**STOP after V3**, with full chapter-3 frozen baseline and literary acceptance
+explicitly unresolved. Commits remain local; no push was requested.
