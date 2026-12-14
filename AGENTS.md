@@ -13,6 +13,12 @@ volume 1 ONLY, all production chapters including afterword. Front matter follows
 the existing structure policy; never bypass approvals for audio or reading heads.
 Implement identity-neutral timestamps/tracing and detached durable worker;
 commit/push generic code/config/tests/docs, never private data or outputs.
+Latest V3.2 repair authorization: after three P2 validation failures, split in
+halves, attempt each once, retain valid segments and mark invalid attribution
+unknown with p2_validation_degraded/reasons/counts. No fabricated replacements;
+E1/E1b and P4–P7 remain blocking. Preserve all receipts; resume the same detached
+volume-1 job with E1/E1b and completed chapter 1 cached. Fix byte-safe logging and
+explicit FAILED progress blocks; progress and CLI share one ETA calculation.
 Previous status: **V3.1 complete — STOP before R2**. Final evidence is in
 docs/V31.md and private work/v3.1/report.md / work/v3/scoreboard.md.
 R0/R0b draft/refined/final strings match on all 60 targets; the gate passed and

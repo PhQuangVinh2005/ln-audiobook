@@ -8,6 +8,9 @@ def fill_unknown_turns(rows, index, characters):
     pair, seen, last, scene, channel = set(), set(), None, None, None
     filled = 0
     for row in rows:
+        if "p2_validation_degraded" in row.get("review_flags", []):
+            pair, seen, last, scene, channel = set(), set(), None, None, None
+            continue
         source = index[row["id"]]
         current_scene = source.get("scene_id")
         new_person = any(c["id"] not in pair and any(appears(n["value"], source["text"])

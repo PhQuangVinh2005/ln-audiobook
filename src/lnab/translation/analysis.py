@@ -9,12 +9,12 @@ from lnab.translation.contracts import analysis_schema
 from lnab.translation.enrichment import segment_payload
 from lnab.translation.evidence import bind, position
 from lnab.translation.knowledge import attribution_view
-from lnab.translation.inference import OutputOverflow, call, metrics
-from lnab.translation import cues, rich
+from lnab.translation.inference import OutputOverflow, ValidationExhausted, call, metrics
+from lnab.translation import cues, rich, p2_recovery
 from lnab.translation import overrides, turns
 from lnab.providers.router import provider_for
 
-STAGE_VERSION = 5
+STAGE_VERSION = 6
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
 SPEECH = {"dialogue", "thought", "message"}
@@ -166,7 +166,7 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
     split_count = 0
     measured_rates, speech_costs, plan = [], [], []
 
-    def analyze(window, name):
+    def analyze(window, name, *, recovery_once=False, source_paths=()):
         nonlocal split_count
         old = pass_state.read(f"windows/{name}.json")
         if old:
@@ -177,6 +177,10 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
             return
         targets = window["targets"]
         split = pass_state.read(f"splits/{name}.json")
+        if not split:
+            split = p2_recovery.inherited_failure(pass_state, name, targets)
+            if split:
+                pass_state.save(f"splits/{name}.json", split)
         if not split:
             # Recover pre-fix split decisions from durable child checkpoints.
             base = pass_state.ctx.paths.path(pass_state.base)
@@ -189,10 +193,16 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
             if split["targets"] != targets:
                 raise ValueError("Saved split targets differ; refusing to mix processing plans")
             split_count += 1
+            if len(targets) < 2:
+                raise ValueError("Invalid saved P2 split")
             middle = len(targets) // 2
-            analyze({**window, "targets": targets[:middle]}, name + "a")
+            recovering = recovery_once or split["reason"] == "validation_exhausted"
+            sources = split.get("source_attempts", source_paths)
+            analyze({**window, "targets": targets[:middle]}, name + "a",
+                    recovery_once=recovering, source_paths=sources)
             analyze({**window, "targets": targets[middle:],
-                     "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
+                     "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b",
+                    recovery_once=recovering, source_paths=sources)
             return
         knowledge = context_for(store, index, window["scene_ids"], targets, book=book, volume=volume)
         knowledge["earlier_name_ids"] = [n["known_at"] for c in knowledge["characters"]
@@ -242,35 +252,41 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
                 else:
                     hi = middle - 1
             if radius < 0:
-                if len(targets) <= 1:
-                    raise OutputOverflow("One target and cast exceed planned input ceiling")
-                split_count += 1
-                pass_state.save(f"splits/{name}.json", {"targets": targets, "reason": "input_budget"})
-                middle = len(targets) // 2
-                analyze({**window, "targets": targets[:middle]}, name + "a")
-                analyze({**window, "targets": targets[middle:],
-                         "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
-                return
+                if recovery_once:
+                    # Let the bounded half-call report overflow into salvage.
+                    radius = 0
+                else:
+                    if len(targets) <= 1:
+                        raise OutputOverflow("One target and cast exceed planned input ceiling")
+                    split_count += 1
+                    pass_state.save(f"splits/{name}.json", {"targets": targets, "reason": "input_budget"})
+                    middle = len(targets) // 2
+                    analyze({**window, "targets": targets[:middle]}, name + "a")
+                    analyze({**window, "targets": targets[middle:],
+                             "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
+                    return
             payload, ids = payload_for(radius)
         rows = [index[sid] for sid in ids]
         italic_ids = [s["id"] for sid in targets for s in rich.spans(index[sid])]
         quote_ids = [q["id"] for sid in targets for q in rich.quotes(index[sid])]
+        schema = analysis_schema(targets, ids, [c["id"] for c in knowledge["characters"]],
+                                 italic_ids, [c["id"] for c in knowledge["characters"]
+                                              if c["entity_kind"] == "group"], quote_ids,
+                                 [p["id"] for p in knowledge.get("personas", [])])
+        record = {**window, "available_from": targets[-1], "analysis": {},
+                  "cast_size": knowledge["cast_size"],
+                  "read_only_context_segments": len(ids) - len(targets),
+                  "whole_scene_context": len(ids) == len(scene_ids),
+                  "planned_input_ceiling": planned_input,
+                  "scope": "whole_scene_window_not_scene_so_far"}
         try:
-            called = call(pass_state, name, prompt, payload,
-                          analysis_schema(targets, ids, [c["id"] for c in knowledge["characters"]],
-                                          italic_ids, [c["id"] for c in knowledge["characters"]
-                                                        if c["entity_kind"] == "group"], quote_ids,
-                                           [p["id"] for p in knowledge.get("personas", [])]),
-                           profile=profile, validator=lambda data: sanitize(
+            called = call(pass_state, name, prompt, payload, schema,
+                          max_attempts=1 if recovery_once else None, resume_validation_batch=False,
+                          profile=profile, validator=lambda data: sanitize(
                                data, targets, rows, knowledge, book=book, volume=volume))
             segments, notes = sanitize(called["data"], targets, rows, knowledge, book=book, volume=volume)
             summary = {k: v for k, v in called["data"].items() if k != "segments"}
-            record = {**window, "available_from": targets[-1], "analysis": summary,
-                       "cast_size": knowledge["cast_size"],
-                       "read_only_context_segments": len(ids) - len(targets),
-                       "whole_scene_context": len(ids) == len(scene_ids),
-                       "planned_input_ceiling": planned_input,
-                      "scope": "whole_scene_window_not_scene_so_far"}
+            record["analysis"] = summary
             tokens = called["stats"].get("usage", {}).get("completion_tokens", 0)
             client = provider
             costs = [client.token_count(json.dumps(raw, ensure_ascii=False)) if hasattr(client, "token_count")
@@ -285,15 +301,33 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
             windows.append(record)
             warnings.extend(notes)
             print(f"P2 {name}: {len(targets)} segments, {called['stats'].get('seconds', 0):.2f}s", flush=True)
-        except OutputOverflow:
+        except (OutputOverflow, ValidationExhausted) as exc:
+            if recovery_once or isinstance(exc, ValidationExhausted) and len(targets) == 1:
+                segments, notes, degraded = p2_recovery.salvage(
+                    pass_state, name, targets, rows, knowledge, schema, book=book, volume=volume,
+                    source_paths=source_paths)
+                saved = {"segments": segments, "window": {**record, "validation_recovered": True},
+                         "warnings": notes, "output_tokens": 0, "speech_tokens": 0,
+                         "degraded_ids": degraded, "recovery_policy_version": 1}
+                pass_state.save(f"windows/{name}.json", saved)
+                output.update(segments)
+                windows.append(saved["window"])
+                warnings.extend(notes)
+                return
             if len(targets) <= 1:
                 raise
             split_count += 1
-            pass_state.save(f"splits/{name}.json", {"targets": targets, "reason": "budget_overflow"})
+            recovering = isinstance(exc, ValidationExhausted)
+            sources = p2_recovery.attempted_sources(pass_state, name)
+            pass_state.save(f"splits/{name}.json", {"targets": targets,
+                "reason": "validation_exhausted" if recovering else "budget_overflow",
+                "source_attempts": sources, "policy_version": 1})
             middle = len(targets) // 2
-            analyze({**window, "targets": targets[:middle]}, name + "a")
+            analyze({**window, "targets": targets[:middle]}, name + "a",
+                    recovery_once=recovering, source_paths=sources)
             analyze({**window, "targets": targets[middle:],
-                     "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b")
+                     "context_ids": targets[max(0, middle - OVERLAP):middle]}, name + "b",
+                    recovery_once=recovering, source_paths=sources)
 
     def observe(saved):
         if saved.get("output_tokens"):
@@ -345,6 +379,8 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
               "inference_seconds": measured["inference_seconds"],
               "wall_seconds_this_run": perf_counter() - start, "calls": measured["calls"],
               "failures": measured["failures"], "retries": measured["retries"], "split_count": split_count,
+              "degraded_segments": sum(p2_recovery.FLAG in r.get("review_flags", []) for r in rows),
+              "degraded_ids": [r["id"] for r in rows if p2_recovery.FLAG in r.get("review_flags", [])],
               "unknown_speaker": sum(r["speaker"] == "unknown" for r in unoverridden),
               "unknown_addressee": sum(r["addressee"] == "unknown" for r in unoverridden),
               "unknown_metrics_scope": "generic_pipeline_before_manual_overrides",

@@ -8,6 +8,7 @@ import re
 import statistics
 import sys
 import time
+import threading
 from zoneinfo import ZoneInfo
 
 from lnab.storage import atomic_write, json_text, validate_id
@@ -17,7 +18,8 @@ CURRENT = ContextVar("lnab_trace", default=None)
 IDS = ("book", "chapter", "stage", "unit", "attempt", "role", "model_id", "service_id")
 FIELDS = set(IDS) | {"duration_s", "prompt_tokens", "completion_tokens", "prefill_tok_s",
     "decode_tok_s", "finish_reason", "status", "error_class", "cached", "segments",
-    "total_segments", "total_chapters", "used_mib", "free_mib", "count", "pid"}
+    "total_segments", "total_chapters", "used_mib", "free_mib", "count", "pid",
+    "reason_code", "degraded_segments"}
 
 
 def utc_now():
@@ -31,6 +33,7 @@ class Trace:
         self.book = book
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.monotonic = monotonic or time.monotonic
+        self.io_error_class = None
 
     def emit(self, event, **values):
         unknown = values.keys() - FIELDS
@@ -45,12 +48,16 @@ class Trace:
         row.update(ts_utc=now.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
                    ts_local=now.astimezone(LOCAL).isoformat(timespec="milliseconds"),
                    run_id=self.run_id, event=event)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            stream.write(json.dumps(row, ensure_ascii=True, separators=(",", ":")) + "\n")
-            stream.flush()
-            fcntl.flock(stream, fcntl.LOCK_UN)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                stream.write(json.dumps(row, ensure_ascii=True, separators=(",", ":")) + "\n")
+                stream.flush()
+                fcntl.flock(stream, fcntl.LOCK_UN)
+        except OSError as exc:
+            # Receipts remain strict/durable; optional observability cannot kill work.
+            self.io_error_class = type(exc).__name__
 
     @contextmanager
     def active(self):
@@ -93,17 +100,53 @@ class TimestampStream:
     """Prefix every physical worker log line; content never enters events."""
     def __init__(self, stream):
         self.stream, self.start = stream, True
+        self.lock = threading.RLock()
+        self.write_errors = 0
 
     def write(self, text):
-        for part in text.splitlines(keepends=True):
-            if self.start and part:
-                self.stream.write(utc_now() + " ")
-            self.stream.write(part)
-            self.start = part.endswith("\n")
-        return len(text)
+        length = len(text)
+        try:
+            if isinstance(text, (bytes, bytearray, memoryview)):
+                text = bytes(text).decode("utf-8", errors="replace")
+            def output(value):
+                try:
+                    self.stream.write(value)
+                except TypeError:
+                    self.stream.write(value.encode("utf-8", errors="replace"))
+            with self.lock:
+                for part in text.splitlines(keepends=True):
+                    if self.start and part:
+                        output(utc_now() + " ")
+                    output(part)
+                    self.start = part.endswith("\n")
+        except Exception:
+            self.write_errors += 1
+        return length
 
     def flush(self):
-        self.stream.flush()
+        try:
+            self.stream.flush()
+        except Exception:
+            self.write_errors += 1
+
+    @property
+    def buffer(self):
+        # Click probes/writes binary output here. Keep it on the same safe path.
+        return self
+
+    @property
+    def encoding(self):
+        return getattr(self.stream, "encoding", None) or "utf-8"
+
+    @property
+    def errors(self):
+        return "replace"
+
+    def isatty(self):
+        try:
+            return self.stream.isatty()
+        except Exception:
+            return False
 
     def __getattr__(self, name):
         return getattr(self.stream, name)
@@ -112,6 +155,7 @@ class TimestampStream:
 def timestamp_logs():
     if not isinstance(sys.stdout, TimestampStream):
         sys.stdout = TimestampStream(sys.stdout)
+    if not isinstance(sys.stderr, TimestampStream):
         sys.stderr = TimestampStream(sys.stderr)
 
 
@@ -140,7 +184,8 @@ def timings(work, *, run_id=None, book=None):
     active_stages, active_calls = {}, {}
     def bucket():
         return {"wall_s": 0., "request_s": 0., "calls": 0, "retries": 0, "failures": 0,
-                "splits": 0, "prompt_tokens": 0, "completion_tokens": 0, "prefill": [], "decode": []}
+                "splits": 0, "degraded_segments": 0, "prompt_tokens": 0, "completion_tokens": 0, "prefill": [], "decode": []}
+    degraded = set()
     for row in rows:
         key = (row["stage"], row["chapter"], row["unit"], row["attempt"])
         if row["event"] == "stage_start":
@@ -156,6 +201,12 @@ def timings(work, *, run_id=None, book=None):
             groups.append(stages.setdefault(row["stage"], bucket()))
         if row["chapter"] is not None:
             groups.append(chapters.setdefault(str(row["chapter"]), bucket()))
+        if row["event"] == "p2_validation_degraded":
+            identifier = (row["book"], row["chapter"], row["unit"])
+            if identifier not in degraded:
+                for group in groups:
+                    group["degraded_segments"] += 1
+                degraded.add(identifier)
         for group in groups:
             event = row["event"]
             if event == "stage_end":
@@ -183,15 +234,26 @@ def timings(work, *, run_id=None, book=None):
     duration = sum(row.get("duration_s", 0) for row in completed.values())
     seconds_per_segment = duration / done if done else None
     remaining = max(0, total-done) * seconds_per_segment if seconds_per_segment is not None else None
-    eta = datetime.now(timezone.utc) + timedelta(seconds=remaining) if remaining is not None else None
+    # Anchor to a persisted checkpoint, not "now": CLI and the saved Markdown
+    # must show the SAME ETA between chapter checkpoints and across pause/resume.
+    anchors = [r for r in rows if r["event"] in {"run_start", "chapter_end"}]
+    anchor = datetime.fromisoformat(anchors[-1]["ts_utc"]) if anchors else None
+    eta = anchor + timedelta(seconds=remaining) if anchor and remaining is not None else None
     ends = [r for r in rows if r["event"] == "run_end"]
-    if ends and ends[-1].get("status") == "done":
+    status = "running" if starts else "unknown"
+    if ends and (not starts or ends[-1]["ts_utc"] >= starts[-1]["ts_utc"]):
+        status = ends[-1].get("status")
+    if status == "done":
         remaining, eta = 0, datetime.fromisoformat(ends[-1]["ts_utc"])
+    elif status in {"failed", "paused"}:
+        eta = None
     return {"run_id": run_id, "book": book, "stages": stages, "chapters": chapters,
             "segments_done": done, "segments_total": total, "completed_chapters": sorted(completed),
             "start_time_utc": starts[0]["ts_utc"] if starts else None,
             "start_time_local": starts[0]["ts_local"] if starts else None,
             "seconds_per_segment": seconds_per_segment, "eta_seconds": remaining,
+            "status": status, "degraded_segments": len(degraded),
+            "eta_anchor_utc": anchor.isoformat(timespec="milliseconds") if anchor else None,
             "eta_local": eta.astimezone(LOCAL).isoformat(timespec="milliseconds") if eta else None,
             "eta_scope": "Remaining P2-P7 at completed-chapter rate; E1/E1b bootstrap excluded.",
             "active_stages": list(active_stages.values()), "active_calls": list(active_calls.values()),
@@ -201,14 +263,38 @@ def timings(work, *, run_id=None, book=None):
 def write_progress(work, run_id, destination, *, book):
     report = timings(work, run_id=run_id, book=book)
     atomic_write(destination.with_suffix(".json"), json_text(report))
-    lines = ["# Production progress", "", f"Run: {run_id}",
+    lines = ["# Production progress", "", f"Run: {run_id}", f"Status: {report['status']}",
              f"Start: {report['start_time_local']}", f"Segments: {report['segments_done']}/{report['segments_total']}",
-             f"ETA (Asia/Bangkok): {report['eta_local'] or 'waiting for a completed chapter'}", "",
-             "| Stage | Wall min | Request min | Calls | Retries | Failures | Splits | Output tokens | Decode tok/s |",
-             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             f"ETA (Asia/Bangkok): {report['eta_local'] or 'unavailable while stopped or before first completed chapter'}", "",
+             "| Stage | Wall min | Request min | Calls | Retries | Failures | Splits | Degraded segments | Output tokens | Decode tok/s |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for stage, r in report["stages"].items():
         lines.append(f"| {stage} | {r['wall_s']/60:.2f} | {r['request_s']/60:.2f} | {r['calls']} | "
-            f"{r['retries']} | {r['failures']} | {r['splits']} | {r['completion_tokens']} | {r['decode_median_tok_s']} |")
+            f"{r['retries']} | {r['failures']} | {r['splits']} | {r['degraded_segments']} | {r['completion_tokens']} | {r['decode_median_tok_s']} |")
+    lines += ["", "## P2 degraded segments by chapter", ""]
+    lines += [f"- Chapter {chapter}: {r['degraded_segments']}" for chapter, r in report["chapters"].items()]
+    failures = read_events(work/"runs"/run_id/"failures.jsonl")
+    if failures:
+        failure = failures[-1]
+        heading = "FAILED" if report["status"] == "failed" else "Previous failure (retained)"
+        lines += ["", f"## {heading}", "", *[f"- {key}: {failure.get(key)}" for key in
+            ("ts_utc", "ts_local", "chapter", "stage", "unit", "error_class", "message")]]
     lines += ["", report["eta_scope"], ""]
     atomic_write(destination, "\n".join(lines))
     return report
+
+
+def record_failure(work, run_id, *, book, chapter, stage, unit, error_class, message):
+    """Private failure detail sidecar; free-text messages never enter events.jsonl."""
+    now = datetime.now(timezone.utc)
+    row = {"ts_utc": now.isoformat(timespec="milliseconds"),
+           "ts_local": now.astimezone(LOCAL).isoformat(timespec="milliseconds"),
+           "book": book, "chapter": chapter, "stage": stage, "unit": unit,
+           "error_class": error_class, "message": message}
+    path = work/"runs"/validate_id(run_id)/"failures.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        stream.flush()
+        fcntl.flock(stream, fcntl.LOCK_UN)

@@ -13,11 +13,16 @@ class PassState:
         self.ctx, self.stage, self.unit = ctx, stage, unit
         self.explicit = explicit
         self.key = identity.key
+        self.identity_payload = identity.payload()
         self.base = f"analysis/v2/{stage}/{unit}/{identity.key}"
         self.writer = ctx.writer(stage, unit)
         with connect(ctx.state.path) as db:
             old = db.execute("SELECT payload FROM identities WHERE unit=? AND stage=?",
-                             (unit, stage)).fetchone()
+                              (unit, stage)).fetchone()
+        self.previous_identity = json.loads(old["payload"]) if old else None
+        previous_job = ctx.state.job(unit, stage)
+        self.previous_base = (f"analysis/v2/{stage}/{unit}/{previous_job['input_hash']}"
+                              if previous_job and previous_job["input_hash"] != self.key else None)
         changes = identity.changes(json.loads(old["payload"])) if old else []
         if changes:
             numbers = affected or [1, 2, 3]
@@ -51,6 +56,9 @@ class PassState:
         ctx.state.verify_artifacts(unit)
         ctx.state.start(unit, stage, identity.key, identity.key)
         ctx.v2_active = (unit, stage)
+        ctx.failure_context = tracing.coordinates(self)
+        if self.previous_base and stage == "p2_analysis":
+            self.save("previous-identity.json", {"base": self.previous_base, "identity": self.previous_identity})
 
     def path(self, name):
         return f"{self.base}/{name}"

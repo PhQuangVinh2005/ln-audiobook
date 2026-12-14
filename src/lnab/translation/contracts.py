@@ -175,6 +175,20 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
     def participant(extra):
         return {"anyOf": [enum_schema([*extra, *character_ids]),
                           {"type": "string", "pattern": r"^group:[^\n]{1,80}$"}]}
+    def described_variants(row):
+        """Encode the same unlisted-description condition enforced by P2."""
+        variants = []
+        for speaker_unlisted, addressee_unlisted in ((False, False), (True, False), (False, True), (True, True)):
+            properties = dict(row["properties"])
+            required = list(row["required"])
+            for field, unlisted, special in (("speaker", speaker_unlisted, ["narrator", "unknown"]),
+                                             ("addressee", addressee_unlisted, ["none", "unknown"])):
+                properties[field] = enum_schema(["unlisted"]) if unlisted else participant(special)
+                if unlisted:
+                    properties[field+"_description"] = {**STRING, "minLength": 1}
+                    required.append(field+"_description")
+            variants.append({**row, "properties": properties, "required": required})
+        return variants
     speech = object_schema({
         "kind": enum_schema(("thought",)),
         "speaker": participant(["narrator", "unknown", "unlisted"]),
@@ -201,7 +215,7 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
                                      (italic_ids or ()) if span_id.startswith(sid + "-")})
         branches = []
         for row in (compact, speech, message, dialogue):
-            quote_schema = object_schema({qid: {"anyOf": [object_schema({
+            quote_schema = object_schema({qid: {"anyOf": [*described_variants(object_schema({
                 "type": enum_schema(("speech",)),
                 "speaker": participant(["narrator", "unknown", "unlisted"]),
                 "addressee": participant(["none", "unknown", "unlisted"]),
@@ -209,7 +223,7 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
                 "speaker_description": STRING, "addressee_description": STRING,
                 "channel": enum_schema(CHANNELS), "confidence": CONFIDENCE,
                 "cue_type": enum_schema(CUE_TYPES), "cue_quote": STRING},
-                required=["type", "speaker", "addressee", "channel", "confidence", "cue_type"]),
+                required=["type", "speaker", "addressee", "channel", "confidence", "cue_type"])),
                 object_schema({"type": enum_schema(("scare_quote", "term", "title", "quoted_text"))})]}
                 for qid in quote_ids if qid.startswith(sid + "-")})
             copy = {**row, "properties": {**row["properties"], "span_labels": span_schema},
@@ -217,7 +231,7 @@ def analysis_schema(targets, evidence_ids, character_ids, italic_ids=None, group
             copy["properties"]["quote_attribution"] = quote_schema
             if quote_schema["properties"]:
                 copy["required"].append("quote_attribution")
-            branches.append(copy)
+            branches.extend([copy] if row is compact else described_variants(copy))
         rows[sid] = {"anyOf": branches}
     return object_schema({
         "segments": object_schema(rows),

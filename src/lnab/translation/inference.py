@@ -16,6 +16,10 @@ class OutputOverflow(ValueError):
     pass
 
 
+class ValidationExhausted(ValueError):
+    """A bounded batch exhausted model-output validation, not transport/safety."""
+
+
 def validate_schema(value, schema):
     if "anyOf" in schema:
         errors = []
@@ -50,16 +54,23 @@ def validate_schema(value, schema):
 
 
 def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
-          output_ceiling=None, validator=None, role="analysis", max_attempts=None):
+          output_ceiling=None, validator=None, role="analysis", max_attempts=None,
+          resume_validation_batch=True):
     location = tracing.coordinates(pass_state, name)
     with tracing.span(location.pop("stage"), **location):
-        return _call(pass_state, name, prompt, payload, schema, profile=profile,
-            input_ceiling=input_ceiling, output_ceiling=output_ceiling,
-            validator=validator, role=role, max_attempts=max_attempts)
+        try:
+            return _call(pass_state, name, prompt, payload, schema, profile=profile,
+                input_ceiling=input_ceiling, output_ceiling=output_ceiling,
+                validator=validator, role=role, max_attempts=max_attempts,
+                resume_validation_batch=resume_validation_batch)
+        except BaseException:
+            pass_state.ctx.failure_context = tracing.coordinates(pass_state, name)
+            raise
 
 
 def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
-          output_ceiling=None, validator=None, role="analysis", max_attempts=None):
+          output_ceiling=None, validator=None, role="analysis", max_attempts=None,
+          resume_validation_batch=True):
     old = pass_state.read(f"calls/{name}.json")
     if old:
         return old
@@ -74,7 +85,8 @@ def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=N
     while True:
         previous = [pass_state.read(f"attempts/{name}-{n}.json") for n in range(base, base + attempt_limit)]
         outcomes = [pass_state.read(f"outcomes/{name}-{n}.json") for n in range(base, base + attempt_limit)]
-        failed_validation = (max_attempts is None and getattr(pass_state, "explicit", False) and all(previous) and
+        failed_validation = (resume_validation_batch and max_attempts is None and
+                              getattr(pass_state, "explicit", False) and all(previous) and
                               all(row and not row["passed"] and row["reason"] != "length" for row in outcomes))
         if (max_attempts is None and all(row and row.get("transport_error") for row in previous)) or failed_validation:
             base += attempt_limit
@@ -157,7 +169,8 @@ def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=N
             if recorded["reason"] == "length":
                 raise OutputOverflow("Recorded output exhaustion; retain the split")
             if offset == attempt_limit - 1:
-                raise ValueError(f"{name}: failed after {attempt_limit} attempts ({recorded['reason']})")
+                error = ValueError if response.get("transport_error") or response.get("reasoning") else ValidationExhausted
+                raise error(f"{name}: failed after {attempt_limit} attempts ({recorded['reason']})")
             continue
         outcome = {"seconds": response.get("seconds", 0), "retry": attempt > 0}
         if response.get("finish_reason") == "length":
@@ -178,7 +191,8 @@ def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=N
             pass_state.save(f"outcomes/{name}-{attempt}.json",
                             {**outcome, "passed": False, "reason": str(exc)})
             if offset == attempt_limit - 1:
-                raise ValueError(f"{name}: failed after {attempt_limit} attempts ({exc})") from exc
+                error = ValueError if response.get("transport_error") or response.get("reasoning") else ValidationExhausted
+                raise error(f"{name}: failed after {attempt_limit} attempts ({exc})") from exc
             continue
         pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": True, "reason": ""})
         result = {"data": data, "stats": {k: v for k, v in response.items() if k not in ("content", "reasoning")},

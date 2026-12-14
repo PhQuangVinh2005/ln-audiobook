@@ -2123,3 +2123,57 @@ worker safely paused (the lock-exclusion tests correctly cannot claim a GPU
 lock while the real worker owns it). Ruff 0.14.2, dependency and privacy checks
 remain green. The worker will resume the same run/job and checkpoints with
 the corrected logger, not submit a second production run.
+
+## V3.2 failed-run repair and authorized P2 degradation — 2026-12-15
+
+Saved chapter-2 P2 w0001 attempts 0/1/2 each failed with exactly `unlisted
+speaker requires a description`, after 107.19 / 111.81 / 112.38 seconds. All
+had valid JSON/schema shape and the exact 24 IDs. Required description fields
+were optional in the grammar and omitted from the prompt's quote-field list.
+The validator was correct; the prompt and schema now explicitly require each
+unlisted speaker/addressee's own description at segment AND speech-quote scope.
+Unknown is required instead of inventing unsupported descriptions.
+
+Correction to the preceding pause explanation: the requested pause at 01:11
+raised `CancelledWork` after three successful E1 calls. The failure handler
+incorrectly marked all chapters upstream-blocked, and Typer's byte write then
+crashed the timestamp wrapper while printing the cancellation summary. There
+was no P2/model failure then. At 02:47 the same logging bug masked the actual P2
+validation failure. Neither historical event/receipt stream is rewritten.
+
+Latest user authorization supersedes P2's former exhausted-validation blocking
+policy: three original attempts, one attempt per half, then independently
+validate/salvage segments, leaving invalid speaker/addressee/channel unknown
+with `p2_validation_degraded`, private reasons, receipt references and per-chapter
+event/progress/report counts. Complete segment values can survive a truncated
+trailing JSON value; no JSON/value repair is invented. Turn-taking/P3 heuristics
+cannot refill degraded unknowns. Approved manual overrides still win.
+Transport/integrity/safety failures and E1/E1b/P4–P7 remain blocking. Every
+original attempt/outcome is retained as originally passed/failed.
+
+P2 version is 6. A tightly checked prompt/schema-only recovery can inherit the
+old exhausted parent batch and split directly, including after an interruption;
+it cannot reuse failures across changed model/source/knowledge/settings/other
+prompts. Completed chapter 1 is skipped at its existing same-run checkpoint.
+The queued policy fingerprint will be reconciled explicitly for the single
+changed P2 prompt, retaining original/new requests in a private repair receipt
+and reusing the same run/job, not weakening general queued-input validation.
+
+Timestamp writes accept str/bytes with UTF-8 replacement and compatible
+buffer/encoding/isatty/flush paths; optional logging I/O cannot terminate work.
+Blocking failures publish an explicit FAILED detail block before optional
+report scoring; secondary reporting errors cannot replace the original error.
+Cancellation is paused, not upstream failure. Progress and timings use one
+persisted-checkpoint ETA anchor rather than separate invocation-time estimates.
+
+Validation: **359 tests pass** in 86.81 s with the real worker stopped; pinned
+**Ruff 0.14.2** and all three environment dependency checks pass. Tests cover
+byte/string Typer echoes through the real worker logging path, broken sinks,
+conditional descriptions, exactly 3+1+1 attempts, retained valid parent/half
+segments, unknown-only degradation, interruption/resume, old failure inheritance,
+zero-call repeated runs, four-chapter continuation and non-P2 blocking.
+A read-only production identity probe verifies cached source/P1/E1/merge/E1b
+with **zero generation calls**, matching model/source/knowledge/settings for
+P2 inheritance. All **788 chapter-1 stage files** are hash-snapshotted; protected
+human knowledge matches the pre-V3.2 archive. No approvals/audio/later-volume
+inference, install, download, sudo, deletion or external-process signalling.

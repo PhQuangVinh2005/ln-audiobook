@@ -18,6 +18,12 @@ Classify every quoted span: speech, scare_quote, term, title or quoted_text.
 Only speech receives speaker/addressee/channel/confidence/cue_type. Keep those
 labels inside mixed narration. If direct speech dominates, use dialogue; use
 narration for narration-dominated text without discarding its individual quotes.
+The unlisted-description rule applies independently to BOTH the parent segment
+and EACH speech quote: speaker=unlisted REQUIRES speaker_description; addressee=
+unlisted REQUIRES addressee_description, even inside quote_attribution. Use a
+short, nonempty source-supported description. If no description is supported,
+use unknown instead of inventing one. Naming a participant on the parent does
+not provide a missing description for a quote, or vice versa.
 Prefer literal tags; otherwise use local participants/turns and approved hints.
 cue_quote is optional, literal and short. Do not invent tags or evidence.
 

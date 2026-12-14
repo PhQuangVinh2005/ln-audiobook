@@ -130,6 +130,7 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
                 row["estimated_hours"] += row["segments"]*bootstrap/timing["segments_done"]/3600
                 row["scope"] = "Measured volume-1 E1/E1b request + P2-P7 chapter wall seconds per segment; extrapolation, not guarantee"
     result = {"run_id": run_id, "status": status, "chapters_done": complete, "blocked_chapters": list(blocked),
+        "p2_degraded_by_chapter": {n: r["degraded_segments"] for n, r in timing["chapters"].items()},
         "timings": timing, "scores": scores, "unknown_parent_counts": unknown, "parent_units": len(hints),
         "unknown_quote_counts": quote_unknown, "speech_quote_units": len(quote_units),
         "unknown_rates": unknown_rates, "hard_flags": scores["checker"]["hard"] if scores else None,
@@ -202,6 +203,7 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                 if previous and old and old["status"] == "DONE":
                     continue
                 start = perf_counter()
+                ctx.failure_context = {"chapter": number, "stage": "p2_analysis", "unit": f"ch{number:03d}"}
                 tracing.emit("chapter_start", chapter=number)
                 pipeline.run(ctx, [number], None, work, action="analyze", explicit=explicit,
                              generate_check=False, full_volume=True)
@@ -221,14 +223,25 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
             tracing.emit("run_end", status="done")
             return report(ctx, work, run_id, numbers, status="done")
         except BaseException as exc:
-            if ctx.v2_active and not isinstance(exc, StaleWork):
+            if ctx.v2_active and not isinstance(exc, (StaleWork, CancelledWork)):
                 ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
             status = "paused" if isinstance(exc, CancelledWork) else "failed"
-            tracing.emit("failure", chapter=active_chapter, error_class=type(exc).__name__, status=status)
-            blocked = [n for n in numbers if active_chapter is None or n >= active_chapter]
+            location = getattr(ctx, "failure_context", {
+                "chapter": active_chapter, "stage": "volume_text", "unit": book_id})
+            tracing.emit("failure", **location, error_class=type(exc).__name__, status=status)
+            blocked = [] if status == "paused" else [
+                n for n in numbers if active_chapter is None or n >= active_chapter]
             for number in blocked:
                 tracing.emit("blocked", chapter=number, status="upstream_failure")
             tracing.emit("run_end", status=status)
-            if ctx.state.job("v2-source", "v2_source") and ctx.state.job("v2-source", "v2_source")["status"] == "DONE":
-                report(ctx, work, run_id, numbers, status=status, blocked=blocked)
+            # Publish the failure BEFORE optional score/report construction can fail.
+            try:
+                if status == "failed":
+                    tracing.record_failure(work, run_id, book=book_id, **location,
+                                           error_class=type(exc).__name__, message=str(exc))
+                tracing.write_progress(work, run_id, phase/"progress.md", book=book_id)
+                if ctx.state.job("v2-source", "v2_source") and ctx.state.job("v2-source", "v2_source")["status"] == "DONE":
+                    report(ctx, work, run_id, numbers, status=status, blocked=blocked)
+            except Exception as reporting_error:
+                print(f"Failure reporting error: {type(reporting_error).__name__}", flush=True)
             raise

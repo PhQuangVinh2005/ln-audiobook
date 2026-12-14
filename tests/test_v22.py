@@ -292,7 +292,9 @@ def test_schema_fix_resume_preserves_failure_reason_and_existing_split(tmp_path,
     def legacy_schema(*args, **kwargs):
         schema = original_schema(*args, **kwargs)
         for row in schema["properties"]["segments"]["properties"].values():
-            row["anyOf"][-1]["required"].remove("channel")
+            for branch in row["anyOf"]:
+                if "channel" in branch["required"]:
+                    branch["required"].remove("channel")
         return schema
 
     def omit_channel_once(prompt, text, **kwargs):

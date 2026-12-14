@@ -31,6 +31,8 @@ def effective(row, hint, cards, pov):
     out = copy.deepcopy(hint)
     out["corrections"] = []
     manual = bool(hint.get("manual_override"))
+    if not manual and "p2_validation_degraded" in hint.get("review_flags", []):
+        return out
     people = [{"id": c["id"], "names": [{"value": n} for n in names(c)]}
               for c in cards if c["entity_kind"] == "person"]
     candidates = cues.candidates(row, people)
@@ -106,8 +108,9 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
     quotes = {q["id"]: q for q in rich.quotes(row)}
     units = []
     for qid, q in hint.get("quote_attribution", {}).items():
-        if q.get("type") == "speech":
-            units.append({**q, "id": qid, "tag": "q", "source": quotes[qid]["text"], "kind": "dialogue"})
+        if q.get("type") in {"speech", "unknown"}:
+            units.append({**q, "id": qid, "tag": "q", "source": quotes[qid]["text"],
+                          "kind": "dialogue" if q["type"] == "speech" else "unknown"})
     for span in rich.spans(row):
         label = hint["span_labels"][span["id"]]
         overlapping = next((q for q in units if q["id"] in quotes and quotes[q["id"]]["start"] < span["end"]
@@ -119,7 +122,8 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
             hint["corrections"].append({"scope": span["id"], "rule": "quote_channel_voice_category"})
         if (span["text"].casefold() in {"yes", "no"} and
                 re.search(r"\bget (?:an?|the)\s*$", row["text"][:span["start"]], re.I) and
-                re.match(r"\s+out\b", row["text"][span["end"]:], re.I) and not hint.get("manual_override")):
+                 re.match(r"\s+out\b", row["text"][span["end"]:], re.I) and not hint.get("manual_override")
+                 and "p2_validation_degraded" not in hint.get("review_flags", [])):
             label = "emphasis"
             hint["corrections"].append({"scope": span["id"], "rule": "explicit_nominal_utterance"})
         speaker = hint.get("span_speakers", {}).get(span["id"], "unknown") if label == "thought" else (
@@ -127,7 +131,8 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
         units.append({**(overlapping or {}), "id": span["id"], "tag": "i", "source": span["text"],
                       "kind": label, "speaker": speaker,
                       "addressee": "none" if label == "thought" else (overlapping or hint).get("addressee", "unknown")})
-    if not units and hint.get("kind") in {"dialogue", "thought", "message"}:
+    if not units and (hint.get("kind") in {"dialogue", "thought", "message"} or
+                      "p2_validation_degraded" in hint.get("review_flags", [])):
         units.append({**hint, "id": sid, "tag": "", "source": row["text"]})
     if previous and not hint.get("manual_override") and re.search(
             r"\b(?:answered|replied|responded|unable to get (?:an?|the) (?:yes|no|answer))\b",
@@ -190,8 +195,9 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
             "protected_titles": [quotes[qid]["text"].strip('“”"‘’')
                                  for qid, q in hint.get("quote_attribution", {}).items()
                                  if q.get("type") == "title"],
-            "analysis": {k: hint.get(k) for k in (
-                "kind", "attitude", "emotion", "register", "notes", "corrections", "manual_override")},
+            "analysis": {**{k: hint.get(k) for k in (
+                 "kind", "attitude", "emotion", "register", "notes", "corrections", "manual_override")},
+                 **({k: hint[k] for k in ("review_flags", "degradation")} if hint.get("degradation") else {})},
             "units": units, "cards": relevant,
             "personas": [{"id": p["id"], "surface": p["label"],
                           "owner": p["identity"]["persona_of"] if p["identity"] else "unknown",

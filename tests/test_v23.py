@@ -47,8 +47,12 @@ def test_person_enums_ignore_persona_reveal_but_naming_view_keeps_gate(tmp_path)
     assert {c["id"] for c in view["characters"]} == {"mira"}
     assert view["personas"][0]["person_id"] == "mira" and view["speech_hints"]
     schema = analysis_schema([source[0]["id"]], list(index), ["mira"], persona_ids=["fox"])
-    branch = schema["properties"]["segments"]["properties"][source[0]["id"]]["anyOf"][-1]
-    assert "fox" not in branch["properties"]["speaker"]["anyOf"][0]["enum"]
+    branches = schema["properties"]["segments"]["properties"][source[0]["id"]]["anyOf"]
+    vocabularies = [set(choice.get("enum", [])) for branch in branches
+                    if (speaker := branch["properties"].get("speaker"))
+                    for choice in speaker.get("anyOf", [speaker])]
+    assert all("fox" not in vocabulary for vocabulary in vocabularies)
+    assert any("mira" in vocabulary for vocabulary in vocabularies)
     early = store.visible(index, source[0]["id"], book="school", volume=1)
     assert "identity" not in next(c for c in early["characters"] if c["id"] == "fox")
     assert "bad" not in {c["id"] for c in store.load()["characters"]}
