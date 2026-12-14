@@ -14,7 +14,7 @@ from lnab.stages.s6_translate import validate_output
 from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
 from lnab.translation import checks, context, formatting, memory
 from lnab.translation.contracts import STRING, object_schema
-from lnab.translation.inference import OutputOverflow, call, metrics
+from lnab.translation.inference import OutputOverflow, call, metrics, validate_schema
 from lnab.translation.pass_state import PassState, identity
 
 STAGE_VERSION = 1
@@ -69,6 +69,50 @@ def _propose(ctx, series, state, records):
 def _markdown(title, rows, output):
     return f"# {title}\n\n" + "\n\n".join(
         f"<!-- {r['id']} -->\n\n{formatting.markdown(output[r['id']])}" for r in rows) + "\n"
+
+
+def _memory_slice(state, name, prompt, payload, local_index):
+    """Versioned postprocessing, including non-mutating recovery of optional claims.
+
+    Historical negative outcomes are never reclassified as successful calls.
+    A separate deterministic receipt may use the FIRST schema-valid historical
+    response, dropping unsupported optional claims instead of requesting it again.
+    """
+    state.ctx.v2_active = (state.unit, state.stage)
+    receipt = f"claim-filter/v{memory.FILTER_VERSION}/{name}.json"
+    old = state.read(receipt)
+    if old:
+        return old
+    output_schema = memory.schema(list(local_index))
+    raw, recovered_from = None, None
+    if not state.read(f"calls/{name}.json"):
+        for attempt in range(3):
+            request = state.read(f"requests/{name}-{attempt}.json")
+            response = state.read(f"attempts/{name}-{attempt}.json")
+            if not request or not response or response.get("finish_reason") != "stop" or response.get("reasoning"):
+                continue
+            base_payload = {k: v for k, v in request["payload"].items()
+                            if k not in {"validation_feedback", "registry_ref_reminder"}}
+            if base_payload != payload or request["schema"] != output_schema:
+                continue
+            try:
+                data = json.loads(response["content"])
+                validate_schema(data, output_schema)
+                if not data["summary_en"].strip() or not data["summary_vi"].strip():
+                    continue
+                raw, recovered_from = data, {"attempt": attempt, "response_hash": data_hash(response),
+                                             "historical_outcome_unchanged": True}
+                break
+            except (ValueError, TypeError, KeyError):
+                continue
+    if raw is None:
+        raw = _call(state, name, prompt, payload, output_schema, role="analysis")["data"]
+    accepted, rejected = memory.filter_claims(
+        raw, local_index, book=state.ctx.paths.root.name, volume=state.ctx.volume)
+    result = {"data": accepted, "rejected": rejected, "filter_version": memory.FILTER_VERSION,
+              "recovered_from": recovered_from, "raw_data_hash": data_hash(raw)}
+    state.save(receipt, result)
+    return result
 
 
 def _chunks(rows):
@@ -151,6 +195,7 @@ def run(ctx, numbers, work, *, explicit=False):
             continue
         started = perf_counter()
         draft, refined, final, check_rows, memories, proposals, chunk_stats = {}, {}, {}, [], [], [], []
+        rejected_memory = []
         chapter_history, chapter_summaries = [], []
         def check(selected, output):
             return checks.evaluate(selected, contexts, output, glossary=glossary, calques=calques,
@@ -242,10 +287,10 @@ def run(ctx, numbers, work, *, explicit=False):
                 mem_payload = {"previous_scene_summary": current,
                     "segments": [{"id": r["id"], "en": r["text"], "vi": formatting.markdown(final[r["id"]])}
                                  for r in pending]}
-                local_index = {r["id"]: r for r in pending}
-                result = _call(p7, label, prompts["memory"], mem_payload, memory.schema(list(local_index)),
-                    role="analysis", validator=lambda data: memory.validate(
-                        data, local_index, book=ctx.paths.root.name, volume=ctx.volume))["data"]
+                local_index = {r["id"]: {**r, "vi": formatting.markdown(final[r["id"]])} for r in pending}
+                filtered = _memory_slice(p7, label, prompts["memory"], mem_payload, local_index)
+                result = filtered["data"]
+                rejected_memory.extend(filtered["rejected"])
                 current = {k: result[k] for k in ("summary_en", "summary_vi")}
                 proposals.extend(memory.proposals(result, local_index, book=ctx.paths.root.name, volume=ctx.volume))
                 memories.append({"scene_id": scene["id"], "through": pending[-1]["id"], **result})
@@ -263,6 +308,7 @@ def run(ctx, numbers, work, *, explicit=False):
                   "repairs": sum(len(r["repairs"]) for r in check_rows),
                   "repairs_accepted": sum(v["accepted"] for r in check_rows for v in r["repairs"]),
                   "draft_kept_segments": sum(len(r["draft_kept"]) for r in check_rows),
+                  "rejected_memory_claims": len(rejected_memory),
                   "chapter_wall_seconds": perf_counter() - started, "automatic_approvals": 0}
         for p, candidate in ((p4, draft), (p5, refined), (p6, final)):
             p.writer.write(p.path("chapter.vi.md"), _markdown(chapter.title_en, rows, candidate))
@@ -273,6 +319,7 @@ def run(ctx, numbers, work, *, explicit=False):
         recent_history = history[-16:]
         _propose(ctx, series, p7, proposals)
         p7.finish({"memories": memories, "proposals": proposals, "story_memory": story,
+                   "rejected_claims": rejected_memory, "claim_filter_version": memory.FILTER_VERSION,
                    "recent_history": recent_history, "chapter_result": report,
                    "provenance": ctx.models.fingerprint("analysis"), **metrics(p7)})
         history = recent_history

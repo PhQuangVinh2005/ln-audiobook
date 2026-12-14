@@ -1593,3 +1593,32 @@ the specified contradictory P2 cases without rewriting P2. Frozen A2 chapter
 2/3 execution will use the archived translator/config in an isolated private
 state; chapter 1's original baseline and all reading revisions stay protected.
 Actual translation execution, comparisons and acceptance remain pending.
+
+### V3 interrupted-run recovery checkpoint
+
+Chapter 1 candidates completed. The isolated frozen A2 chapter-2 baseline
+completed without changing original reading heads; a copied-source ownership
+bookkeeping failure recovered from all existing translation chunks with zero
+repeat chapter-2 translation calls. Chapter-3 frozen A2 stopped after three
+valid chunks: its fourth chunk emitted extra IDs on three attempts and again
+on one bounded same-settings resume. This is an explicitly **partial baseline**,
+not a successful full chapter. No sampler/prompt/code changes or output trimming
+were used to force the frozen comparison to pass. Valid partial-baseline passages
+may be reviewed; unavailable text is excluded from blind A/B sampling.
+
+Chapter-2 V3 then paused on optional P7 discoveries: three structurally valid
+responses cited proper nouns absent from their claimed English evidence.
+A separate **versioned deterministic claim-filter receipt** now records rejected
+optional discoveries, including VI spellings absent from actual translation.
+The first schema-valid saved response can supply its bilingual summary while
+unsupported claims are rejected; negative historical inference outcomes remain
+negative and immutable. This does not certify summary/proposal truth. Evidence
+binding is literal, not semantic fact checking, and approved policy still wins.
+Completed P7 results are not silently reprocessed. Model prompt, schema, input
+identity and expensive-stage version are unchanged; the new deterministic
+projection has its own explicit filter version. Existing draft/refine/repair
+calls remain cached, and this recovery does not authorize more P6 repairs.
+
+Recovery tests cover optional-claim rejection, unchanged negative receipts,
+zero-request recovery and excluding unavailable baseline placeholders from blind
+review. **265 tests pass** and Ruff passes. Execution/acceptance is still pending.

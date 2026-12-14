@@ -7,7 +7,7 @@ import yaml
 
 from lnab.application import translate_literary
 from lnab.cache import StaleWork
-from lnab.translation import checks, context, formatting, memory, rich
+from lnab.translation import checks, context, formatting, literary, memory, rich
 from lnab.translation.contracts import Address
 from lnab.translation.inference import validate_schema
 from lnab.storage import file_hash
@@ -173,6 +173,45 @@ def test_memory_proposals_have_evidence_and_never_approve():
         memory.validate(data, {row["id"]: row}, book="school", volume=1)
 
 
+def test_optional_memory_claim_rejection_preserves_summary_and_raw():
+    row = {**rows("Mira opened the door.")[0], "vi": "Mira mở cửa."}
+    raw = {"summary_en": "A door opened.", "summary_vi": "Cửa mở.",
+           "proper_nouns": [{"en": "Invented", "vi": "Bịa đặt", "evidence": [row["id"]]},
+                            {"en": "Mira", "vi": "Tên khác", "evidence": [row["id"]]},
+                            {"en": "Mira", "vi": "Mira", "evidence": [row["id"]]}],
+           "proposals": [{"kind": "fact", "description": "unsupported", "quote": "invented",
+                          "evidence": [row["id"]]}]}
+    before = copy.deepcopy(raw)
+    accepted, rejected = memory.filter_claims(raw, {row["id"]: row}, book="school", volume=1)
+    assert raw == before and accepted["summary_en"] == raw["summary_en"]
+    assert len(rejected) == 3 and len(accepted["proper_nouns"]) == 1 and not accepted["proposals"]
+    assert all(r["status"] == "rejected" for r in rejected)
+
+
+def test_memory_recovery_keeps_historical_negative_outcome_and_makes_no_call(monkeypatch):
+    from types import SimpleNamespace
+    row = {**rows("Mira opened the door.")[0], "vi": "Mira mở cửa."}
+    payload = {"segments": [row], "previous_scene_summary": {}}
+    raw = {"summary_en": "A door opened.", "summary_vi": "Cửa mở.",
+           "proper_nouns": [{"en": "Wrong", "vi": "Sai", "evidence": [row["id"]]}], "proposals": []}
+    records = {"requests/window-0.json": {"payload": payload, "schema": memory.schema([row["id"]])},
+               "attempts/window-0.json": {"finish_reason": "stop", "reasoning": "", "content": json.dumps(raw)},
+               "outcomes/window-0.json": {"passed": False, "reason": "Proper noun needs literal English evidence"}}
+    before = copy.deepcopy(records["outcomes/window-0.json"])
+    state = SimpleNamespace(
+        unit="ch001", stage="p7_memory",
+        ctx=SimpleNamespace(paths=SimpleNamespace(root=SimpleNamespace(name="school")), volume=1),
+        read=lambda name: records.get(name), save=lambda name, data: records.update({name: data}))
+    def no_call(*args, **kwargs):
+        pytest.fail("Must not repeat an inference to discard an optional unsupported noun")
+    monkeypatch.setattr(literary, "_call", no_call)
+    result = literary._memory_slice(state, "window", "prompt", payload, {row["id"]: row})
+    assert result["data"]["proper_nouns"] == []
+    assert result["recovered_from"]["attempt"] == 0
+    assert records["outcomes/window-0.json"] == before
+    assert literary._memory_slice(state, "window", "prompt", payload, {row["id"]: row}) == result
+
+
 class WriterClient:
     def __init__(self):
         self.calls = []
@@ -282,3 +321,16 @@ def test_blind_export_has_separate_key_and_does_not_overwrite_edits(tmp_path):
     (tmp_path / "blind-ab.md").write_text(blind + "My review")
     with pytest.raises(ArtifactConflict):
         export(tmp_path, [chapter], per_chapter=2)
+
+
+def test_blind_export_excludes_unavailable_baseline_rows(tmp_path):
+    from lnab.translation.comparison import export
+    source = rows("Mira went home.", "Ivo stayed.")
+    source[1]["review_eligible"] = False
+    original = {r["id"]: r["text"] for r in source}
+    baseline = {**original, source[1]["id"]: "[Unavailable baseline]"}
+    chapter = {"chapter": 1, "rows": source, "candidates": {"v1": baseline, "refined": original}}
+    result = export(tmp_path, [chapter], per_chapter=10)
+    assert result["passages"] == 1
+    assert "[Unavailable baseline]" not in (tmp_path / "blind-ab.md").read_text()
+    assert "[Unavailable baseline]" in (tmp_path / "ch001-side-by-side.md").read_text()

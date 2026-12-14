@@ -32,7 +32,9 @@ def export(destination, chapters, *, seed=42, per_chapter=10):
                 lines += [f"### {label}", "", formatting.markdown(output[sid]), ""]
         _write(destination / f"ch{number:03d}-side-by-side.md", "\n".join(lines))
         # Weighted sampling WITHOUT replacement, independent of observed quality.
-        remaining = list(rows)
+        # A blocked/partial baseline may still have valid immutable chunks.
+        # Never put an unavailable placeholder into an A/B passage.
+        remaining = [r for r in rows if r.get("review_eligible", True)]
         chosen = []
         for _ in range(min(per_chapter, len(remaining))):
             weights = [5 if r.get("review_priority") else 1 for r in remaining]
