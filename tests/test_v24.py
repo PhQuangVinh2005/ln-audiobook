@@ -117,7 +117,7 @@ def api_model(provider="openai_compatible", capability="json_schema"):
 
 def test_default_roles_and_derived_limits_switching():
     registry = load_registry(ROOT / "config/models.yaml")
-    assert all(r.model == "qwen-local" and r.fallback.mode == "off" for r in registry.roles.values())
+    assert all(r.model == "qwen38-27b-q3" and r.fallback.mode == "off" for r in registry.roles.values())
     local = registry.entry("qwen-local")
     assert Budget.from_model(local).__dict__ == {
         "context": 32768, "input": 23552, "output": 7168, "reserve": 2048, "planned_input": 22528}

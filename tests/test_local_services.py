@@ -249,6 +249,9 @@ def test_external_pool_never_starts_or_stops_server(tmp_path,monkeypatch):
 def test_7f9a65f_legacy_identity_golden_and_r0b_argv_unchanged():
     settings,root = load_config(ROOT/"config/default.yaml")
     registry = load_registry(root/"config/models.yaml")
+    # Legacy identity goldens test explicit legacy selection, not changing defaults.
+    for role in registry.roles.values():
+        role.model = "qwen-local"
     block = re.search(r"(?m)^  - id: qwen-local\n.*?(?=\n(?:  - id:|roles:))",
                       (root/"config/models.yaml").read_text(), re.S)[0]
     assert hashlib.sha256(block.encode()).hexdigest() == (

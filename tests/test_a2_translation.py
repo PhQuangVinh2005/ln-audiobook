@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 import re
+import shutil
+import yaml
 
 import pytest
 
@@ -54,6 +56,14 @@ class FakePool:
 
 def setup(tmp_path):
     settings, root = load_config(Path(__file__).resolve().parents[1] / "config/default.yaml")
+    isolated = tmp_path/"fixture-project"
+    shutil.copytree(root/"config", isolated/"config")
+    path = isolated/"config/models.yaml"
+    data = yaml.safe_load(path.read_text())
+    for role in data["roles"].values():
+        role["model"] = "qwen-local"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    root = isolated
     source = make_epub(tmp_path / "fixture.epub")
     work = tmp_path / "work"
     import_book(source, settings, work, book_id="fixture")

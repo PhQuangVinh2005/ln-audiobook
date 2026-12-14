@@ -2,7 +2,18 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current status: **V3.1 complete — STOP before R2**. Final evidence is in
+Current authorization: **V3.2 full volume 1 production text run**, unattended.
+All roles use measured qwen38-27b-q3, 32k/q8_0/thinking off; sampling unchanged.
+Explicit rerun from E1/E1b/P2 through P7 is authorized, including STALE work.
+Archive old V3 9B artifacts, never delete. Preserve approvals/rejections/overrides;
+new knowledge stays proposed/provisional. No TTS/audio, no paid API, no R2–R4.
+Inventory and move (no delete) volume 1–26 sources under ignored work/, ingest
+all text-layer sources CPU-only; reuse identical volume 1. Run inference on
+volume 1 ONLY, all production chapters including afterword. Front matter follows
+the existing structure policy; never bypass approvals for audio or reading heads.
+Implement identity-neutral timestamps/tracing and detached durable worker;
+commit/push generic code/config/tests/docs, never private data or outputs.
+Previous status: **V3.1 complete — STOP before R2**. Final evidence is in
 docs/V31.md and private work/v3.1/report.md / work/v3/scoreboard.md.
 R0/R0b draft/refined/final strings match on all 60 targets; the gate passed and
 R1 completed. Selected 32k/q8_0, 7168 max output; structural improvement is not

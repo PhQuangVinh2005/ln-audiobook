@@ -24,7 +24,10 @@ def configured_profile(registry, model_id, context):
     if model.provider != "local_openai":
         raise ValueError("Measurements accept only declared local OpenAI services")
     model.context_size = context
-    model.profile.update(cache_k="q8_0", cache_v="q8_0")
+    # The committed 27B profile is authoritative; only legacy comparison entries
+    # need the explicit experimental q8_0 override.
+    if model.id != "qwen38-27b-q3":
+        model.profile.update(cache_k="q8_0", cache_v="q8_0")
     spec = registry.services[model.service]
     if spec.lifecycle != "managed":
         raise ValueError("Profile measurement requires an owned managed service")

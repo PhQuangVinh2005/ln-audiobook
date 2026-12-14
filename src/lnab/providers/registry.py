@@ -146,6 +146,20 @@ class Registry(StrictModel):
             raise ValueError("Role references an unknown model ID")
         if any(m.provider == "local_openai" and m.service not in self.services for m in self.models):
             raise ValueError("Local model references an unknown service")
+        for model in self.models:
+            if model.provider != "local_openai":
+                continue
+            service = self.services[model.service]
+            if service.dialect != "llamacpp" or not service.launch:
+                continue
+            args = service.launch.argv
+            profile = model.runtime_profile()
+            for flag, expected in (("--ctx-size", str(model.context_size)),
+                                   ("--cache-type-k", profile.cache_k), ("--cache-type-v", profile.cache_v)):
+                values = [args[n+1] for n, arg in enumerate(args[:-1]) if arg == flag]
+                values += [arg.split("=", 1)[1] for arg in args if arg.startswith(flag + "=")]
+                if values != [expected]:
+                    raise ValueError(f"{model.id}: launch {flag} must equal model profile ({expected})")
         return self
 
     def entry(self, model_id):

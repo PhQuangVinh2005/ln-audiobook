@@ -161,6 +161,11 @@ def setup(tmp_path, monkeypatch):
     local = tmp_path / "project"
     import shutil
     shutil.copytree(root / "config", local / "config")
+    registry_path = local/"config/models.yaml"
+    registry_data = yaml.safe_load(registry_path.read_text())
+    for role in registry_data["roles"].values():
+        role["model"] = "qwen-local"
+    registry_path.write_text(yaml.safe_dump(registry_data, sort_keys=False))
     work = tmp_path / "work"
     import_book(fixture_epub(tmp_path / "school.epub"), settings, work,
                 book_id="school", series_id="school-series", volume=1)
