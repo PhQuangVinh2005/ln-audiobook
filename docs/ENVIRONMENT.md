@@ -202,3 +202,11 @@ at 2026-12-14 14:32 UTC after one execution-timeout/HTTP-Range resume; only
 remaining bytes were fetched. No projector, alternative quant, tokenizer or
 other model was downloaded. Existing b13069 and all package environments remain.
 Model loading/profile acceptance are separate from download verification.
+
+The user-approved corrected full-budget test accepts **32k / q8_0 KV** using the
+existing b13069 runtime. With desktop baseline 484 MiB used, peak total/service
+memory was **13,831/13,344 MiB**, minimum free **2,076 MiB** through a request
+consuming 23,485 input + 7,168 output tokens. Native prefill/decode was
+**869.62/24.44 tok/s** on that synthetic grammar-constrained workload; this is
+not the literary-evaluation throughput. No package/runtime changes or additional
+download were required. Live build pin: `b13069-aace1f594`.

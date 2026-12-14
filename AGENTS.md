@@ -2,7 +2,17 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V3.1 services + fixed eval**, explicitly approved after
+Current status: **V3.1 complete — STOP before R2**. Final evidence is in
+docs/V31.md and private work/v3.1/report.md / work/v3/scoreboard.md.
+R0/R0b draft/refined/final strings match on all 60 targets; the gate passed and
+R1 completed. Selected 32k/q8_0, 7168 max output; structural improvement is not
+literary acceptance. Fifteen blind passages remain unrated. No further inference,
+prompt changes, production promotion or R2 without a new explicit instruction.
+Known preservation exception: an earlier read initializer rewrote two SQLite
+header counters only; exact SHA reconstruction proves all other DB bytes intact.
+Do not hide this or claim byte-identical preservation. All subsequent reads use
+the read-only saved-source path.
+Completed authorization: **V3.1 services + fixed eval**, explicitly approved after
 Step 0. Additive only: legacy qwen-local/provider/provenance/role registry keys
 must remain identical to 7f9a65f. Do not change prompts or production sampling.
 Implement/mock-test local_openai managed/external services and dialect boundary.

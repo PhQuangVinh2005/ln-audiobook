@@ -1954,3 +1954,86 @@ header-counter preservation exception remains disclosed. Final full-suite rerun:
 checks, diff checks and the **159-file exact-index privacy audit** pass.
 No push has occurred. Fixture-only correction/relaunch awaits user confirmation;
 stop before R2.
+
+### Authorized fixture-only retry
+
+The user explicitly approved a fixture-only correction and resumption from 32k,
+then R0 → R0b → R1 subject to the adapter gate, with no R2 and no push before
+the final report. The stress schema now uses **64 long synthetic items** (32
+repetitions of the same sentence per item), not 7,168 array repetitions. Its
+output ceiling remains **7,168 tokens**, with the same model quant, q8_0 KV,
+prompt text, context fallback and derived budgets. The original rejected
+attempts remain immutable; new measurements receive separate timestamped IDs.
+Both new service manifests pin the observed live `b13069-aace1f594` build
+string; no legacy entry/role/provenance or production prompt was changed.
+
+The corrected full-budget request **passes at 32,768 / q8_0** on b13069:
+**23,485 input + 7,168 output tokens**, zero cached prompt tokens, sampled peak
+**13,831 MiB total / 13,344 MiB service**, minimum actual free **2,076 MiB**,
+no sampler errors. Request wall time **320.23 s**, native prefill **869.62 tok/s**,
+decode **24.44 tok/s**. Intentional `finish_reason=length` is expected for this
+stress fixture, not a JSON-validity failure; both independent schema smokes pass.
+No fallback to 24k/16k is needed. Selection: input ceiling **23,552**, planned
+input **22,528**, output **7,168**, reserve **2,048**. The same isolated profile
+and budgets are used for R0, R0b and R1; production legacy defaults stay frozen.
+Sequential fixed evaluation was started, with R1 blocked unless the exact
+adapter-equivalence gate passes. Private selection and original failed fixtures
+remain separate, immutable evidence.
+
+### V3.1 final comparison and STOP
+
+The authorized sequence is complete. R0 and R0b produce identical draft,
+refined and final strings on all **60/60 targets**; L1–L6, coverage, repair
+counts and JSON/schema validity match. The adapter gate passed before R1.
+R0/R0b each made **86/86** valid calls; R1 **63/63**, for **235/235** overall.
+There were no retries, transport/reasoning failures, provider fallbacks or
+paid calls. All runs used the selected 32k/q8_0 profile and identical
+23,552-input / 7,168-output / 2,048-reserve budgets.
+
+| Metric | R0 | R0b | R1 |
+| --- | ---: | ---: | ---: |
+| L1 occurrences / segments | 11 / 7 | 11 / 7 | 2 / 2 |
+| L2 quotes containing mình | 5 | 5 | 3 |
+| L3 leaked fragments / anchor flags | 24 / 21 | 24 / 21 | 0 / 5 |
+| L4 gia tốc / tăng tốc | 3 / 6 | 3 / 6 | 0 / 8 |
+| L5 CJK segments | 4 | 4 | 0 |
+| L6 address checker flags | 4 | 4 | 3 |
+| Repairs accepted / attempted | 6 / 30 | 6 / 30 | 3 / 7 |
+| Total P3–P6 elapsed minutes | 6.12 | 6.12 | 15.44 |
+| Peak total / process MiB | 6,308 / 5,848 | 6,308 / 5,848 | 13,962 / 13,350 |
+| Minimum actual free MiB | 9,600 | 9,600 | 1,946 |
+| Median native prefill / decode tok/s | 3252.39 / 70.17 | 3249.30 / 70.19 | 966.20 / 28.14 |
+
+R1 is roughly **2.52× slower** on this fixed set, with substantially fewer
+structural/checker problems. This is **not literary acceptance**. Pairing all
+62 italic anchors includes four empty spans: nonempty coverage is **58/62**,
+versus **27/62** for each control. R1 retains one missing quote anchor. Of 50
+approved-address checker units, nonempty coverage is **46**, versus **31** for
+each control. Remaining address flags include duplicate/ambiguous lexical
+reflexives and a third-person word for friends; they are not three proven
+address errors. An unblinded source/output spot-check found a meaning shift
+missed by the checks.
+
+The private report contains five best structural changes and five weakest/
+residual changes with IDs and one-line observations; these are not five proven
+regressions or the L7 verdict. **15** fixed randomized blind passages and a
+separate key are saved; ratings remain blank. The full **592-segment V3
+reference** is retained separately from the matched fixed slice.
+
+Final engineering validation: **326 tests passed** in 121.59 s; Ruff **0.14.2**,
+all three dependency checks, diff checks and the **160-file exact-index
+privacy audit** with private phrase checks pass. A guarded cached resume of
+all three runs made **zero model/service calls**. All owned services stopped;
+final GPU inspection shows only preserved desktop contexts. The disclosed
+SQLite header-counter exception remains visible: all other **3,582** frozen
+book/series files retain hashes and mtimes, all **3,400** analysis files remain
+exact, and the book DB is unchanged since its audited post-header state.
+No database was restored, no new STALE state or reading-head/approval change
+was introduced, and no production output was regenerated.
+
+Final public aggregate report: `docs/V31.md`. Private detailed report,
+scoreboard, issues, spot-checks and blind artifacts remain under ignored
+`work/v3.1/` / `work/v3/`. Exact-index privacy audit is performed before each
+commit/publication. Push is permitted only after report completion.
+**STOP before R2**: no further inference, P7, review-model calls, promotion,
+audio, training or automatic identity merge.
