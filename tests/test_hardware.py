@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from lnab.services import hardware
-from lnab.services.measurement import configured_profile
+from lnab.services.measurement import configured_profile, full_budget_schema
 from lnab.providers.registry import load_registry
 
 
@@ -45,3 +45,10 @@ def test_profile_copy_does_not_mutate_legacy_or_registry():
     assert spec.launch.argv[spec.launch.argv.index("--ctx-size") + 1] == "24576"
     assert model.runtime_profile().cache_k == model.runtime_profile().cache_v == "q8_0"
     assert selected.entry("qwen-local") == original.entry("qwen-local")
+
+
+def test_full_budget_fixture_uses_few_long_items_not_7168_repetitions():
+    array = full_budget_schema()["properties"]["lines"]
+    assert array["minItems"] == array["maxItems"] == 64
+    assert array["minItems"] < 2000
+    assert array["items"]["enum"][0].count("Hôm nay trời đẹp.") == 32

@@ -59,7 +59,7 @@ services:
     ready_timeout_s: 600
     runtime_manifest:
       binary_sha256: 0ab9ed6c62d8cce957282b0daf3b3ccb96de1f85711ea8d3a8bfba121210653a
-      build_string: VERIFY_AT_BRINGUP
+      build_string: b13069-aace1f594
     launch:
       argv:
         - runtime/llama/llama-b13069/llama-server
@@ -119,7 +119,7 @@ services:
     ready_timeout_s: 600
     runtime_manifest:
       binary_sha256: 0ab9ed6c62d8cce957282b0daf3b3ccb96de1f85711ea8d3a8bfba121210653a
-      build_string: VERIFY_AT_BRINGUP
+      build_string: b13069-aace1f594
     launch:
       argv:
         - runtime/llama/llama-b13069/llama-server

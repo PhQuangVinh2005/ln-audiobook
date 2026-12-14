@@ -8,9 +8,10 @@ service reference. All four default roles remain on legacy Qwen.
 ## Configuration
 
 `config/models.yaml` contains managed llama-server declarations for the 9B
-adapter control and the 27B candidate. Their `VERIFY_AT_BRINGUP` build strings
-are deliberate blockers: pin the exact observed `/props` build string before
-inference. The binary SHA256 is checked without starting a GPU service during
+adapter control and the 27B candidate. Their build strings are pinned to the
+observed `/props` value `b13069-aace1f594`; the initial `VERIFY_AT_BRINGUP`
+placeholders were deliberate blockers before live verification.
+The binary SHA256 is checked without starting a GPU service during
 cache/identity inspection; live version is checked at attachment/startup.
 Missing weights or a changed binary/weight checksum stop before inference.
 Changing the verified service declaration changes only new-provider identities.

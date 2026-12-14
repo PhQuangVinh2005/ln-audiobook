@@ -12,6 +12,12 @@ from lnab.translation.contracts import object_schema
 from lnab.translation.inference import validate_schema
 
 
+def full_budget_schema():
+    """Long literals exhaust 7168 tokens without exceeding native grammar bounds."""
+    return object_schema({"lines": {"type": "array", "minItems": 64, "maxItems": 64,
+        "items": {"type": "string", "enum": ["Hôm nay trời đẹp. " * 32]}}})
+
+
 def configured_profile(registry, model_id, context):
     registry = registry.model_copy(deep=True)
     model = registry.entry(model_id)
@@ -76,8 +82,8 @@ def measure(settings, root, folder, *, model_id, context):
                     spec.schema_format = "llama_legacy"
                     budget = Budget.from_model(model)
                     prompt = "Return the supplied archive as the requested JSON array. No commentary."
-                    stress_schema = object_schema({"lines": {"type": "array", "minItems": budget.output,
-                        "maxItems": budget.output, "items": {"type": "string", "enum": ["Hôm nay trời đẹp."]}}})
+                    stress_schema = full_budget_schema()
+                    report["stress_fixture_version"] = 2
                     line = "Archive entry: The observer walked through the quiet garden and recorded the weather.\n"
                     lo, hi = 0, context
                     while lo + 1 < hi:
