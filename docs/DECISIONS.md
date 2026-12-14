@@ -2177,3 +2177,12 @@ with **zero generation calls**, matching model/source/knowledge/settings for
 P2 inheritance. All **788 chapter-1 stage files** are hash-snapshotted; protected
 human knowledge matches the pre-V3.2 archive. No approvals/audio/later-volume
 inference, install, download, sudo, deletion or external-process signalling.
+
+The **167-file exact-index privacy/phrase audit** passes; repair commit
+`653e6a7` was pushed before resuming inference. The same run/job resumed under
+user `lnab-v32.service` at **2026-12-15T06:53:20.509+07:00**, with admission
+**573 MiB used / 15,335 MiB free** and permitted desktop processes only.
+It reached chapter 2 without E1/E1b or chapter-1 generation. Shared progress/CLI
+resume ETA: **2026-12-15T14:50:48.757+07:00**, roughly 7 h 57 min, extrapolated
+from the completed chapter-1 rate (15.8804 P2–P7 wall seconds/segment).
+This is not a quality/completion claim; the same detached volume-1 run continues.
