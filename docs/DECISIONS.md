@@ -1622,3 +1622,15 @@ calls remain cached, and this recovery does not authorize more P6 repairs.
 Recovery tests cover optional-claim rejection, unchanged negative receipts,
 zero-request recovery and excluding unavailable baseline placeholders from blind
 review. **265 tests pass** and Ruff passes. Execution/acceptance is still pending.
+
+Storage-only follow-up: P6's initial JSON report reused `segments` for the final
+map and the count, overwriting the map field. Published candidate Markdown,
+P5 text and all accepted-repair/draft choices were intact. A read-only loader
+reconstructs only those recorded choices and requires an exact match to the
+published Markdown; it never rewrites the original result. New storage uses an
+`output` map and a separate count. The source chapter's recorded final Markdown
+was verified for every segment without requests. Synthetic tests also reject
+reconstruction if the published Markdown differs. **21 V3 tests pass**; full
+suite rerun is deferred until the active batch releases the real GPU lock.
+An interim concurrent run had three expected lock-contention test failures,
+not three translation/model failures. No lock protection was bypassed.

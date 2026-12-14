@@ -127,6 +127,43 @@ def _chunks(rows):
         yield chunk
 
 
+def checked_candidate(ctx, number):
+    """Read final output; recover the original count/map collision without writes.
+
+    Affected version-1 JSON kept the segment count over the map, but every P5
+    text, accepted repair, draft selection and rendered final Markdown survived.
+    Reconstruct ONLY those recorded choices and verify exact published Markdown.
+    """
+    checked = saved(ctx, "p6_checks", f"ch{number:03d}")
+    if isinstance(checked.get("output"), dict):
+        return checked["output"]
+    if isinstance(checked.get("segments"), dict):
+        return checked["segments"]
+    refined = saved(ctx, "p5_refine", f"ch{number:03d}")["segments"]
+    draft = saved(ctx, "p4_draft", f"ch{number:03d}")["segments"]
+    result = dict(refined)
+    job = ctx.state.job(f"ch{number:03d}", "p6_checks")
+    base = f"analysis/v2/p6_checks/ch{number:03d}/{job['input_hash']}"
+    for chunk in checked["checks"]:
+        for repair in chunk["repairs"]:
+            if repair["accepted"]:
+                path = f"{base}/repairs/{repair['id']}.json"
+                ctx.state.verify_file(path)
+                record = json.loads(ctx.paths.path(path).read_text())
+                result[repair["id"]] = record["output"][repair["id"]]
+        for sid in chunk.get("draft_kept", []):
+            result[sid] = draft[sid]
+    source = saved(ctx, "v2_source", "v2-source")
+    rows = [r for r in source["segments"] if r["chapter"] == number]
+    validate_output(result, [r["id"] for r in rows])
+    chapter = json.loads(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
+    path = f"{base}/chapter.vi.md"
+    ctx.state.verify_file(path)
+    if ctx.paths.path(path).read_text() != _markdown(chapter["title_en"], rows, result):
+        raise ArtifactConflict("Cannot reconstruct exact published P6 choices; no output changed")
+    return result
+
+
 def run(ctx, numbers, work, *, explicit=False):
     if not numbers or any(n not in (1, 2, 3) for n in numbers) or numbers != sorted(set(numbers)):
         raise ValueError("V3 accepts ordered unique chapters 1-3 only")
@@ -315,7 +352,7 @@ def run(ctx, numbers, work, *, explicit=False):
         p3.finish({"contexts": contexts, "chunks": chunk_stats})
         p4.finish({"segments": draft, "provenance": ctx.models.fingerprint("translation"), **metrics(p4)})
         p5.finish({"segments": refined, "provenance": ctx.models.fingerprint("refine"), **metrics(p5)})
-        p6.finish({"segments": final, **report})
+        p6.finish({"output": final, "candidate_format": 2, **report})
         recent_history = history[-16:]
         _propose(ctx, series, p7, proposals)
         p7.finish({"memories": memories, "proposals": proposals, "story_memory": story,

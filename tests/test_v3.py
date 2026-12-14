@@ -260,6 +260,11 @@ def test_full_v3_resumes_without_calls_and_preserves_heads_p2(tmp_path, monkeypa
     assert set(result["chapters"]) == {1, 2, 3}
     assert all(ctx.state.head(n) is None for n in range(1, 5))
     assert all(file_hash(p) == digest for p, digest in protected.items())
+    final = literary.checked_candidate(ctx, 1)
+    assert set(final) == {r["id"] for r in literary.saved(ctx, "v2_source", "v2-source")["segments"]
+                          if r["chapter"] == 1}
+    p6 = literary.saved(ctx, "p6_checks", "ch001")
+    assert isinstance(p6["output"], dict) and p6["segments"] == 13
     writer.client.calls.clear()
     again = translate_literary("school", s, root, work, services=writer)
     assert again["model_calls_this_run"] == 0 and writer.client.calls == []
@@ -275,6 +280,33 @@ def test_choose_preserves_original_on_tie():
     original = {"hard": 1, "flags": [1]}
     assert not checks.choose(original, copy.deepcopy(original))
     assert checks.choose(original, {"hard": 0, "flags": [1, 2]})
+
+
+def test_old_p6_count_map_collision_recovers_only_recorded_choices(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    source = rows("Mira went home.")
+    sid = source[0]["id"]
+    key, base = "old", "analysis/v2/p6_checks/ch001/old"
+    original = {"segments": 1, "checks": [{"repairs": [{"id": sid, "accepted": True}], "draft_kept": []}]}
+    records = {"p6_checks": original, "p4_draft": {"segments": {sid: "Bản nháp."}},
+               "p5_refine": {"segments": {sid: "Bản biên tập."}},
+               "v2_source": {"segments": source}}
+    folder = tmp_path / base
+    (folder / "repairs").mkdir(parents=True)
+    (folder / "repairs" / f"{sid}.json").write_text(json.dumps({"output": {sid: "Bản sửa."}}))
+    (tmp_path / "segments").mkdir()
+    (tmp_path / "segments/ch001.json").write_text(json.dumps({"title_en": "Chapter 1"}))
+    markdown = literary._markdown("Chapter 1", source, {sid: "Bản sửa."})
+    (folder / "chapter.vi.md").write_text(markdown)
+    ctx = SimpleNamespace(paths=SimpleNamespace(path=lambda p: tmp_path / p),
+                          state=SimpleNamespace(job=lambda *args: {"input_hash": key}, verify_file=lambda p: None))
+    monkeypatch.setattr(literary, "saved", lambda ctx, stage, unit: copy.deepcopy(records[stage]))
+    assert literary.checked_candidate(ctx, 1) == {sid: "Bản sửa."}
+    assert records["p6_checks"] == original
+    (folder / "chapter.vi.md").write_text(markdown + "edited")
+    from lnab.storage import ArtifactConflict
+    with pytest.raises(ArtifactConflict):
+        literary.checked_candidate(ctx, 1)
 
 
 def test_hard_error_one_failed_targeted_request_then_flag_without_repeat(tmp_path, monkeypatch):
