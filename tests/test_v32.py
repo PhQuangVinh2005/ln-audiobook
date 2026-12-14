@@ -36,6 +36,7 @@ def test_trace_is_allowlisted_and_times_are_explicit(tmp_path):
         tracing.emit("stage_end", chapter=1, stage="p4_draft", duration_s=3)
         tracing.emit("retry", chapter=1, stage="p4_draft")
         tracing.emit("split", chapter=1, stage="p4_draft")
+        tracing.emit("failure", chapter=1, stage="p4_draft", error_class="CancelledWork", status="paused")
         tracing.emit("chapter_end", chapter=1, status="done", segments=10, duration_s=20)
     rows = tracing.read_events(trace.path)
     assert rows[0]["ts_utc"] == "2026-12-15T12:30:05.123+00:00"
@@ -48,6 +49,7 @@ def test_trace_is_allowlisted_and_times_are_explicit(tmp_path):
     assert result["stages"]["p4_draft"]["calls"] == 1
     assert result["stages"]["p4_draft"]["wall_s"] == 3
     assert result["stages"]["p4_draft"]["request_s"] == 2
+    assert result["stages"]["p4_draft"]["failures"] == 0
     assert result["stages"]["p4_draft"]["decode_median_tok_s"] == 8
     assert result["eta_seconds"] == 20
 
@@ -152,3 +154,21 @@ def test_targeted_worker_claim_cannot_pick_unrelated_audio(tmp_path):
     wanted = queue.submit("one-book", {"action": "volume_text"})
     assert queue.claim("synthetic-owner", wanted["id"])["id"] == wanted["id"]
     assert queue.get(audio["id"])["status"] == "QUEUED"
+
+
+def test_service_stop_stays_in_run_log_after_active_scope_exits(tmp_path, monkeypatch):
+    import socket
+    import sys
+    from lnab.services import manager
+    monkeypatch.setattr(manager, "gpu_memory", lambda: {"gpus": [{"used_mib": 100, "free_mib": 1000}]})
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    service = manager.Service([sys.executable, str(ROOT/"tests/fixtures/fake_openai_server.py"),
+        "--port", str(port)], port, tmp_path, tmp_path/"unused.log", log_output=False)
+    trace = tracing.Trace(tmp_path, "synthetic-service")
+    with trace.active():
+        service.__enter__()
+    service.stop()
+    assert [r["event"] for r in tracing.read_events(trace.path)] == [
+        "service_start", "service_ready", "service_stop"]

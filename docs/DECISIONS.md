@@ -2084,3 +2084,42 @@ Validation before detached execution: **338 tests pass** in 59.70 s; Ruff
 No GPU work occurred during inventory/implementation/testing. All real source
 names, checksums, inventories, generated text, proposals and event streams stay
 under ignored paths; only generic code/config/tests/docs are published.
+
+Step 3 completed: all 26 originals were moved (no deletion/collision) to the
+ignored source archive; 25 new text-layer volumes were CPU-ingested, while
+the identical volume-1 catalog/source was reused. The old volume-1 book and
+series are archived before regeneration. Volume 10's nested TOC exposed an
+existing structure limitation: only eight Afterword segments were selected.
+The inventory preserves that observed count and flags the full count/forecast
+unavailable rather than producing a misleading tiny projection. This is not a
+volume-1 blocker; no later-volume inference was submitted.
+
+Step 4 launched the targeted durable job under user `lnab-v32.service`,
+independent of OpenCode, run `v32-v01-27b-20261215`. Start:
+**2026-12-15T01:05:31.026+07:00**. Initial admission records **447 MiB used /
+15,461 MiB free** and permitted desktop contexts. The detached process is
+confirmed active with its owned llama-server, committed q8_0/32k argv,
+thinking off and a shared GPU lock. Progress/timing/report generation belongs
+to the worker, not to this assistant session.
+
+A startup observability audit found that service cleanup could occur after the
+active trace scope ended. The service now retains its run logger so
+`service_stop` is still appended during worker cleanup; a CPU-only subprocess
+test covers that lifecycle. One safe checkpoint/pause was requested to load
+the correction. The first three completed E1 call receipts remain intact, with
+no failed validation, model retry or split; this is an operational restart,
+not a change to model inputs/sampling. Cancellation events stay visible but
+are not counted as inference failures in the timing summary.
+
+Initial measured chapter-1 **E1-only** rates: two successful calls covering its
+130 segments, **200.93 request seconds**, **4,195 completion tokens**,
+median native **928.27 prefill / 25.84 decode tok/s**. This is not chapter-1
+P2–P7 completion. A full-run ETA is intentionally pending until a complete
+production chapter establishes its end-to-end rate; extrapolating the E1-only
+rate gives about 50 minutes for extraction alone, not the whole translation.
+
+The cleanup-trace correction passes **339 tests** in 60.18 s with the owned
+worker safely paused (the lock-exclusion tests correctly cannot claim a GPU
+lock while the real worker owns it). Ruff 0.14.2, dependency and privacy checks
+remain green. The worker will resume the same run/job and checkpoints with
+the corrected logger, not submit a second production run.

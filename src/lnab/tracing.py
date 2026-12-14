@@ -169,7 +169,8 @@ def timings(work, *, run_id=None, book=None):
                     if row.get(source) is not None:
                         group[key].append(row[source])
             elif event in ("retry", "failure", "split"):
-                group[{"retry": "retries", "failure": "failures", "split": "splits"}[event]] += 1
+                if event != "failure" or row.get("error_class") != "CancelledWork":
+                    group[{"retry": "retries", "failure": "failures", "split": "splits"}[event]] += 1
     for group in [*stages.values(), *chapters.values()]:
         for key in ("prefill", "decode"):
             values = group.pop(key)

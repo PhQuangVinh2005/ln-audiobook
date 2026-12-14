@@ -142,12 +142,14 @@ class Service:
         self.admission = admission
         self.trace_meta = {}
         self.log_thread = None
+        self.trace = None
 
     @property
     def url(self) -> str:
         return self.base_url or f"http://127.0.0.1:{self.port}"
 
     def __enter__(self):
+        self.trace = tracing.CURRENT.get()
         from lnab.services.admission import assert_external_stopped
         assert_external_stopped(self.cwd)
         if self.admission:
@@ -231,9 +233,10 @@ class Service:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("GPU memory did not return near baseline; refusing next service")
                 time.sleep(0.25)
-            tracing.emit("service_stop", **self.trace_meta, status="released",
-                         used_mib=self.after["gpus"][0]["used_mib"],
-                         free_mib=self.after["gpus"][0].get("free_mib"))
+            if self.trace:
+                self.trace.emit("service_stop", **self.trace_meta, status="released",
+                                used_mib=self.after["gpus"][0]["used_mib"],
+                                free_mib=self.after["gpus"][0].get("free_mib"))
 
     def __exit__(self, *_):
         self.stop()
