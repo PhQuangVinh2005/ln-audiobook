@@ -9,6 +9,7 @@ from lnab.providers.router import provider_for
 from lnab.providers.safety import CostCapExceeded, ProviderApprovalRequired
 from lnab.storage import data_hash
 from lnab.cache import StaleWork
+from lnab import tracing
 
 
 class OutputOverflow(ValueError):
@@ -49,7 +50,16 @@ def validate_schema(value, schema):
 
 
 def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
-         output_ceiling=None, validator=None, role="analysis", max_attempts=None):
+          output_ceiling=None, validator=None, role="analysis", max_attempts=None):
+    location = tracing.coordinates(pass_state, name)
+    with tracing.span(location.pop("stage"), **location):
+        return _call(pass_state, name, prompt, payload, schema, profile=profile,
+            input_ceiling=input_ceiling, output_ceiling=output_ceiling,
+            validator=validator, role=role, max_attempts=max_attempts)
+
+
+def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=None,
+          output_ceiling=None, validator=None, role="analysis", max_attempts=None):
     old = pass_state.read(f"calls/{name}.json")
     if old:
         return old
@@ -91,6 +101,8 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
         budget = client.budget_for(scope, attempt)
         in_limit, out_limit = input_ceiling or budget.input, output_ceiling or budget.output
         spec, _ = client.router.spec(role, scope, attempt)
+        location = tracing.coordinates(pass_state, name, attempt=attempt, role=role,
+                                       model_id=spec.id, service_id=spec.service)
         temperature = spec.sampling.temperature if attempt == 0 else spec.sampling.retry_temperature
         seed = spec.sampling.seed + attempt
         try:
@@ -107,8 +119,13 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
                 "feedback": feedback, "temperature": temperature, "seed": seed,
                 "prompt_tokens": measured, "schema": schema, "payload": request_payload, "prompt": request_prompt,
                 "input_ceiling": in_limit, "output_ceiling": out_limit,
+                "started_at": tracing.utc_now(),
                 "provenance": client.provenance(scope, attempt)})
+            if attempt:
+                tracing.emit("retry", **location)
+            tracing.emit("call_start", **location, prompt_tokens=measured)
             start = perf_counter()
+            started_at = tracing.utc_now()
             ctx.v2_calls = getattr(ctx, "v2_calls", 0) + 1
             try:
                 response = client.request(request_prompt, text, schema, replace(budget, output=out_limit),
@@ -122,6 +139,16 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
             except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                 response = {"transport_error": f"{type(exc).__name__}: {exc}",
                             "seconds": perf_counter() - start}
+            response = {**response, "started_at": started_at, "finished_at": tracing.utc_now()}
+            usage = response.get("usage", {})
+            tracing.emit("call_end", **location, duration_s=perf_counter()-start,
+                prompt_tokens=usage.get("prompt_tokens", measured),
+                completion_tokens=usage.get("completion_tokens"),
+                prefill_tok_s=response.get("prompt_tokens_per_second"),
+                decode_tok_s=response.get("decode_tokens_per_second"),
+                finish_reason=response.get("finish_reason"),
+                status="transport_error" if response.get("transport_error") else "received",
+                error_class="TransportError" if response.get("transport_error") else None)
             pass_state.save(checkpoint, response)
         recorded = pass_state.read(f"outcomes/{name}-{attempt}.json")
         if recorded and not recorded["passed"]:
@@ -134,6 +161,7 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
             continue
         outcome = {"seconds": response.get("seconds", 0), "retry": attempt > 0}
         if response.get("finish_reason") == "length":
+            tracing.emit("failure", **location, error_class="OutputOverflow", status="length")
             pass_state.save(f"outcomes/{name}-{attempt}.json", {**outcome, "passed": False, "reason": "length"})
             raise OutputOverflow("Structured output exhausted its allowance; split source window")
         try:
@@ -146,6 +174,7 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
             if validator is not None:
                 validator(data)
         except (ValueError, KeyError, TypeError) as exc:
+            tracing.emit("failure", **location, error_class=type(exc).__name__, status="validation_failed")
             pass_state.save(f"outcomes/{name}-{attempt}.json",
                             {**outcome, "passed": False, "reason": str(exc)})
             if offset == attempt_limit - 1:

@@ -90,14 +90,15 @@ class Queue:
                 recovered.append(row["id"])
         return recovered
 
-    def claim(self, owner: str) -> dict | None:
+    def claim(self, owner: str, identifier: str | None = None) -> dict | None:
         self.recover()
         with connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM queue_jobs WHERE status='RUNNING' LIMIT 1").fetchone():
                 return None
             row = db.execute("""SELECT * FROM queue_jobs WHERE status='QUEUED'
-                                AND cancel_requested=0 ORDER BY created_at LIMIT 1""").fetchone()
+                                AND cancel_requested=0""" + (" AND id=?" if identifier else "") +
+                             " ORDER BY created_at LIMIT 1", (identifier,) if identifier else ()).fetchone()
             if not row:
                 return None
             db.execute("""UPDATE queue_jobs SET status='RUNNING',owner=?,pid=?,process_start=?,

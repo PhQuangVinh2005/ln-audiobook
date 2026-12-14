@@ -2037,3 +2037,50 @@ scoreboard, issues, spot-checks and blind artifacts remain under ignored
 commit/publication. Push is permitted only after report completion.
 **STOP before R2**: no further inference, P7, review-model calls, promotion,
 audio, training or automatic identity merge.
+
+## V3.2 authorization and CPU inventory — 2026-12-15
+
+The user explicitly authorizes full volume-1 production from E1 through E1b
+and per-chapter P2–P7, all roles on measured local Qwen3.8-27B UD-Q3_K_XL,
+32k/q8_0/thinking off, unchanged production sampling and P5. STALE reruns are
+explicitly authorized; old V3 9B artifacts must be archived, not deleted.
+Unattended candidate generation needs no human approval, but never grants
+approvals, clears rejections, changes overrides/reveal cutoffs, or invokes
+audio. New knowledge remains proposed/provisional. R2–R4 remain out of scope.
+
+Step 0 is CPU-only: 26 text-layer PDFs inventoried (345,427,559 bytes), volume
+1 byte-identical to the managed source; no duplicate ingest. Free disk is
+87.7 GB. Volume 1 has 10 existing structured chapters including Afterword,
+1,934 segments. No mapping/disk/sudo/human-approval blocker was found.
+User systemd is available with lingering enabled and Asia/Bangkok timezone;
+the durable worker will run detached, independently of this session.
+The old queue lacks the literary dispatch, so an explicit full-text job is
+added rather than abusing the approval-gated A2 audio/export path.
+
+Step 1 commits measured 32k/q8_0 at both model and launch declarations, maps
+all four roles to 27B and validates managed llama argv/profile agreement at
+registry load. The legacy entry identity goldens remain; tests explicitly
+select the historical model where they exercise legacy protocols.
+See `docs/V32.md` for the observability contract, failure/resume behavior,
+private inventory destinations and detached service controls.
+
+The Step-1 config/validation commit is `7e5b938`. Step-2 implements an
+append-only, allowlisted event stream with explicit UTC/Asia-Bangkok timestamps,
+monotonic call durations, per-call tokens/rates, retry/split/failure, admission
+and owned service lifecycle events. New receipts and job records have UTC
+start/finish metadata outside semantic identities. Synthetic tests prove
+different clocks leave identities unchanged and cached resume makes zero calls.
+
+The full-volume queue job can be targeted with `lnab worker --run ID` so it
+cannot consume unrelated queued audio jobs. Safe pause/requeue preserves
+completed receipts. Synthetic four-chapter tests exercise no-approval
+continuation, report/export generation, failure blocking, preservation of
+human decisions and zero-call resume. Worker-generated progress and final
+report use the same event summary as `lnab timings`; partial ETA is explicitly
+unknown until a completed production chapter provides a measured rate.
+
+Validation before detached execution: **338 tests pass** in 59.70 s; Ruff
+**0.14.2**, three environment dependency checks, diff and privacy checks pass.
+No GPU work occurred during inventory/implementation/testing. All real source
+names, checksums, inventories, generated text, proposals and event streams stay
+under ignored paths; only generic code/config/tests/docs are published.

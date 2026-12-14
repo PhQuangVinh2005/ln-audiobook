@@ -67,6 +67,8 @@ def run(state, candidates, source, profile, prompt, *, book, volume):
             if len(chunk) <= 1:
                 raise
             split_count += 1
+            from lnab import tracing
+            tracing.emit("split", **tracing.coordinates(state, name))
             middle = len(chunk) // 2
             consolidate_chunk(chunk[:middle], name + "a")
             consolidate_chunk(chunk[middle:], name + "b")

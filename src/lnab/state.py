@@ -5,6 +5,7 @@ from typing import Literal
 from lnab.catalog import connect
 from lnab.models import StageResult
 from lnab.storage import ArtifactConflict, BookPaths, file_hash
+from lnab.tracing import utc_now
 
 Status = Literal["PENDING", "RUNNING", "DONE", "FAILED", "STALE", "BLOCKED", "CANCELLED"]
 
@@ -54,6 +55,10 @@ class StateStore:
                 );
                 PRAGMA user_version=2;
             """)
+            columns = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
+            for name in ("started_at", "finished_at"):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
 
     def jobs(self) -> list[dict]:
         with connect(self.path) as db:
@@ -114,7 +119,9 @@ class StateStore:
             """, (unit, stage, self.paths.root.name, input_hash, config_hash))
             if unit.startswith("ch") and unit[2:].isdigit():
                 db.execute("UPDATE jobs SET chapter=? WHERE unit=? AND stage=?",
-                           (int(unit[2:]), unit, stage))
+                            (int(unit[2:]), unit, stage))
+            db.execute("UPDATE jobs SET started_at=?,finished_at=NULL WHERE unit=? AND stage=?",
+                       (utc_now(), unit, stage))
         self.progress(unit, stage, {})
 
     def progress(self, unit: str, stage: str, counts: dict) -> None:
@@ -126,15 +133,15 @@ class StateStore:
     def finish(self, unit: str, stage: str, result: StageResult) -> None:
         with connect(self.path) as db:
             db.execute("""UPDATE jobs SET status='DONE',result_json=?,error=NULL,
-                          updated_at=CURRENT_TIMESTAMP WHERE unit=? AND stage=?""",
-                       (result.model_dump_json(), unit, stage))
+                          updated_at=CURRENT_TIMESTAMP,finished_at=? WHERE unit=? AND stage=?""",
+                       (result.model_dump_json(), utc_now(), unit, stage))
 
     def fail(self, unit: str, stage: str, error: str) -> None:
         with connect(self.path) as db:
             status = "CANCELLED" if error.startswith("CancelledWork:") else "FAILED"
             db.execute("""UPDATE jobs SET status=?,error=?,
-                          updated_at=CURRENT_TIMESTAMP WHERE unit=? AND stage=?""",
-                       (status, error, unit, stage))
+                          updated_at=CURRENT_TIMESTAMP,finished_at=? WHERE unit=? AND stage=?""",
+                       (status, error, utc_now(), unit, stage))
 
     def artifact(self, relative: str) -> dict | None:
         with connect(self.path) as db:

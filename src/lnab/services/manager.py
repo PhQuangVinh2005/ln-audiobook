@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from lnab.probe import gpu_memory
+from lnab import tracing
 
 _LIBC = ctypes.CDLL(None)
 _GPU_LOCK_FD: int | None = None
@@ -139,6 +140,8 @@ class Service:
         self.ready, self.ready_timeout_s = ready, ready_timeout_s
         self.base_url, self.log_output = base_url, log_output
         self.admission = admission
+        self.trace_meta = {}
+        self.log_thread = None
 
     @property
     def url(self) -> str:
@@ -160,6 +163,8 @@ class Service:
                 if sock.connect_ex(("127.0.0.1", self.port)) == 0:
                     raise RuntimeError(f"Port {self.port} already in use; refusing to reuse another service")
         self.before = gpu_memory()
+        tracing.emit("service_start", **self.trace_meta, used_mib=self.before["gpus"][0]["used_mib"],
+                     free_mib=self.before["gpus"][0].get("free_mib"))
         if self.log_output:
             self.log.parent.mkdir(parents=True, exist_ok=True)
             self.output = self.log.open("w")
@@ -167,11 +172,18 @@ class Service:
         parent_pid = os.getpid()
         try:
             self.process = subprocess.Popen(self.args, cwd=self.cwd, env=self.env,
-                                            stdout=self.output if self.log_output else subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE if self.log_output else subprocess.DEVNULL,
                                             stderr=subprocess.STDOUT,
                                             start_new_session=True,
                                             pass_fds=(_GPU_LOCK_FD,) if _GPU_LOCK_FD is not None else (),
-                                            preexec_fn=lambda: _parent_death_signal(parent_pid))
+                                             preexec_fn=lambda: _parent_death_signal(parent_pid))
+            if self.log_output:
+                def copy_log():
+                    for line in iter(self.process.stdout.readline, b""):
+                        self.output.write(tracing.utc_now() + " " + line.decode(errors="replace"))
+                        self.output.flush()
+                self.log_thread = threading.Thread(target=copy_log, daemon=True)
+                self.log_thread.start()
             with httpx.Client(base_url=self.url, trust_env=False, timeout=2) as client:
                 deadline = time.monotonic() + self.ready_timeout_s
                 while time.monotonic() < deadline:
@@ -185,6 +197,8 @@ class Service:
                             healthy = self.ready(client)
                         if healthy:
                             self.load_seconds = time.perf_counter() - start
+                            tracing.emit("service_ready", **self.trace_meta, duration_s=self.load_seconds,
+                                         pid=self.process.pid)
                             return self
                     except (httpx.HTTPError, ValueError, KeyError, TypeError):
                         pass
@@ -204,6 +218,8 @@ class Service:
                     os.killpg(self.process.pid, signal.SIGKILL)
                     self.process.wait(timeout=10)
         finally:
+            if self.log_thread:
+                self.log_thread.join(timeout=10)
             if self.output is not None:
                 self.output.close()
         if self.before is not None:
@@ -215,6 +231,9 @@ class Service:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("GPU memory did not return near baseline; refusing next service")
                 time.sleep(0.25)
+            tracing.emit("service_stop", **self.trace_meta, status="released",
+                         used_mib=self.after["gpus"][0]["used_mib"],
+                         free_mib=self.after["gpus"][0].get("free_mib"))
 
     def __exit__(self, *_):
         self.stop()

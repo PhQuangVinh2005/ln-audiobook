@@ -16,6 +16,7 @@ from lnab.translation import checks, context, formatting, memory
 from lnab.translation.contracts import STRING, object_schema
 from lnab.translation.inference import OutputOverflow, call, metrics, validate_schema
 from lnab.translation.pass_state import PassState, identity
+from lnab import tracing
 
 STAGE_VERSION = 1
 CHUNK_SEGMENTS = 8
@@ -164,8 +165,9 @@ def checked_candidate(ctx, number):
     return result
 
 
-def run(ctx, numbers, work, *, explicit=False):
-    if not numbers or any(n not in (1, 2, 3) for n in numbers) or numbers != sorted(set(numbers)):
+def run(ctx, numbers, work, *, explicit=False, full_volume=False):
+    available = {int(p.stem[2:]) for p in ctx.paths.path("segments").glob("ch*.json")}
+    if not numbers or any(n not in (available if full_volume else {1, 2, 3}) for n in numbers) or numbers != sorted(set(numbers)):
         raise ValueError("V3 accepts ordered unique chapters 1-3 only")
     if not ctx.series_id or not ctx.volume:
         raise ValueError("V3 requires a series and volume")
@@ -190,8 +192,9 @@ def run(ctx, numbers, work, *, explicit=False):
         from lnab.models import ChapterRecord
         chapter = ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
         rows = [r for r in source["segments"] if r["chapter"] == number]
-        if [(s.id, s.text_en, [v.model_dump() for v in s.styles]) for s in chapter.segments] != [
-                (r["id"], r["text"], r["styles"]) for r in rows]:
+        if ([(s.id, s.text_en) for s in chapter.segments] != [(r["id"], r["text"]) for r in rows]
+                or any(s.styles and [v.model_dump() for v in s.styles] != r["styles"]
+                       for s, r in zip(chapter.segments, rows, strict=True))):
             raise StaleWork(f"Chapter {number} source/styles changed; explicit upstream analysis needed")
         p2 = saved(ctx, "p2_analysis", f"ch{number:03d}")
         hints = {r["id"]: r for r in p2["segments"]}
@@ -204,6 +207,8 @@ def run(ctx, numbers, work, *, explicit=False):
         selected_scenes = [s for s in scenes if s["chapter"] == number]
         scene_for = {sid: s["id"] for s in selected_scenes for sid in s["segments"]}
         contexts = {}
+        p3_started = perf_counter()
+        tracing.emit("stage_start", chapter=number, stage="p3_context", unit=f"ch{number:03d}")
         previous, previous_scene = None, None
         for row in rows:
             scene_id = scene_for[row["id"]]
@@ -212,6 +217,8 @@ def run(ctx, numbers, work, *, explicit=False):
                 pov=povs.get(scene_id, "unknown"), previous=previous if previous_scene == scene_id else None)
             contexts[row["id"]] = previous = item
             previous_scene = scene_id
+        tracing.emit("stage_end", chapter=number, stage="p3_context", unit=f"ch{number:03d}",
+                     duration_s=perf_counter()-p3_started)
         base = {"source": rows, "effective_p2": data_hash(p2["segments"]), "contexts": contexts,
                 "style": style, "style_rules": style_rules, "glossary": glossary, "calques": calques,
                 "preceding_memory": story, "preceding_history": history,
@@ -253,6 +260,7 @@ def run(ctx, numbers, work, *, explicit=False):
                 v = _call(p5, label, prompts["refine"], edit_payload, schema(ids), role="refine",
                           validator=lambda data: validate_output(data, ids))["data"]
             except OutputOverflow:
+                tracing.emit("split", chapter=number, stage="p4_draft", unit=label)
                 if len(selected) == 1:
                     raise
                 middle = len(selected) // 2

@@ -89,8 +89,9 @@ def source_and_scenes(ctx, numbers, *, explicit, verify_all=True):
     return source, manifest["scenes"], hashes
 
 
-def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate_check=True):
-    if not numbers or any(n not in (1, 2, 3) for n in numbers):
+def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate_check=True, full_volume=False):
+    available = {int(p.stem[2:]) for p in ctx.paths.path("segments").glob("ch*.json")}
+    if not numbers or any(n not in (available if full_volume else {1, 2, 3}) for n in numbers):
         raise ValueError("V2 P1/P2 scope is limited to chapters 1-3")
     if not ctx.series_id or not ctx.volume:
         raise ValueError("V2 requires imported series ID and volume")

@@ -5,6 +5,7 @@ from lnab.cache import StaleWork
 from lnab.catalog import connect
 from lnab.models import StageResult
 from lnab.storage import data_hash
+from lnab import tracing
 
 
 class PassState:
@@ -64,9 +65,16 @@ class PassState:
         return json.loads(path.read_text())
 
     def save(self, name, data):
+        if name.startswith("splits/"):
+            tracing.emit("split", **tracing.coordinates(self, name.rsplit("/", 1)[-1].removesuffix(".json")))
         self.writer.write_json(self.path(name), data)
 
     def finish(self, result, *, counts=None, seconds=0):
+        location = tracing.coordinates(self)
+        with tracing.span(location.pop("stage"), **location):
+            return self._finish(result, counts=counts, seconds=seconds)
+
+    def _finish(self, result, *, counts=None, seconds=0):
         if self.stage in {"p2_analysis", "e1_extract", "e1_consolidate"} and hasattr(self.ctx, "models"):
             result = {**result, "provenance": self.ctx.models.fingerprint("analysis")}
         self.save("result.json", result)

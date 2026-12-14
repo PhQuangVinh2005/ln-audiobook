@@ -74,10 +74,12 @@ class ServicePool:
                 def ready(client):
                     client.headers.update(headers_for(model.key_env or spec.key_env))
                     return self.client.dialect.ready(client, model.model)
-                self.service = self.stack.enter_context(Service(
+                owned = Service(
                     args, spec.port, self.root, self.work / "services" / f"{model.service}.log", env,
                     ready=ready, ready_timeout_s=spec.ready_timeout_s, base_url=spec.base_url, log_output=False,
-                    admission=self.launch_admission))
+                    admission=self.launch_admission)
+                owned.trace_meta = {"model_id": model.id, "service_id": model.service}
+                self.service = self.stack.enter_context(owned)
                 self.loads += 1
             elif not self.client.ready():
                 raise RuntimeError(f"External service {model.service} is not ready; nothing launched")

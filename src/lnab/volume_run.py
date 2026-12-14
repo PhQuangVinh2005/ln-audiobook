@@ -1,0 +1,234 @@
+"""Durable unattended whole-volume TEXT pipeline. No approval or audio operations."""
+import json
+import shutil
+import sqlite3
+from time import perf_counter
+
+from lnab import tracing
+from lnab.cache import CancelledWork, StaleWork
+from lnab.models import ChapterRecord
+from lnab.providers.registry import load_registry
+from lnab.providers.router import ModelRouter
+from lnab.services.hardware import preflight
+from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text, library_lock
+from lnab.translation import literary, pipeline
+
+
+def archive(root, work, book_id):
+    """Immutable copy and SQLite backup before any regeneration; never remove originals."""
+    destination = work/"v3.2/archive"/book_id
+    receipt = destination/"manifest.json"
+    if receipt.is_file():
+        manifest = json.loads(receipt.read_text())
+        for name, digest in manifest["files"].items():
+            if file_hash(destination/name) != digest:
+                raise ArtifactConflict("Edited archive retained: " + name)
+        return manifest
+    from lnab.translation.frozen_source import book_context
+    from lnab.config import load_config
+    settings, _ = load_config(root/"config/default.yaml")
+    ctx = book_context(book_id, settings, root, work)
+    destination.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for source, target in ((ctx.paths.root, destination/"book"),
+                           (work/"series"/ctx.series_id, destination/"series")):
+        for path in source.rglob("*"):
+            if not path.is_file() or path.name.endswith(("-wal", "-shm", ".lock")):
+                continue
+            relative = path.relative_to(source)
+            out = target/relative
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not out.exists():
+                if path.suffix == ".db":
+                    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True) as src, sqlite3.connect(out) as dst:
+                        src.backup(dst)
+                else:
+                    shutil.copy2(path, out)
+            elif path.suffix != ".db" and file_hash(path) != file_hash(out):
+                raise ArtifactConflict("Archive collision: " + str(out))
+            files[str(out.relative_to(destination))] = file_hash(out)
+    manifest = {"book": book_id, "files": files, "created_at": tracing.utc_now()}
+    atomic_write(receipt, json_text(manifest))
+    return manifest
+
+
+def policy_fingerprint(root):
+    return {str(p.relative_to(root)): file_hash(p) for p in (root/"config").rglob("*")
+            if p.is_file() and p.name != "local.yaml" and not p.name.startswith("local-")}
+
+
+def snapshot_human(store):
+    data = store.load(include_retired=True, include_rejected=True)
+    # Preserve whole protected records, not only their status labels.
+    result = {}
+    for kind, values in data.items():
+        result[kind] = {r["id"]: r for r in values if r["origin"] == "manual" or
+                        r["status"] in {"approved", "rejected"} or r.get("same_as") or
+                        any(f["status"] in {"approved", "rejected"} for f in r.get("facts", [])) or
+                        (r.get("identity") or {}).get("status") in {"approved", "rejected"}}
+    return result
+
+
+def ensure_human_unchanged(store, snapshot):
+    latest = store.load(include_retired=True, include_rejected=True)
+    for kind, records in snapshot.items():
+        lookup = {r["id"]: r for r in latest[kind]}
+        if any(lookup.get(identifier) != row for identifier, row in records.items()):
+            raise ArtifactConflict("Protected human knowledge changed; refusing unattended continuation")
+
+
+def report(ctx, work, run_id, numbers, *, status, blocked=()):
+    """Executed by the worker after every chapter, including partial/failed runs."""
+    from lnab.translation.fixed_eval import score
+    phase = work/"v3.2"
+    phase.mkdir(parents=True, exist_ok=True)
+    timing = tracing.write_progress(work, run_id, phase/"progress.md", book=ctx.paths.root.name)
+    source = literary.saved(ctx, "v2_source", "v2-source")["segments"]
+    complete, contexts, outputs, hints = [], {}, {}, []
+    for number in numbers:
+        job = ctx.state.job(f"ch{number:03d}", "p7_memory")
+        if not job or job["status"] != "DONE":
+            continue
+        complete.append(number)
+        contexts.update(literary.saved(ctx, "p3_context", f"ch{number:03d}")["contexts"])
+        outputs.update(literary.checked_candidate(ctx, number))
+        hints.extend(literary.saved(ctx, "p2_analysis", f"ch{number:03d}")["segments"])
+    selected = [r for r in source if r["chapter"] in complete]
+    from lnab.glossary.store import KnowledgeStore
+    from lnab.translation.context import load_policy
+    import yaml
+    series = work/"series"/ctx.series_id
+    _, _, glossary = load_policy(ctx.root, series)
+    inputs = {"rows": selected, "contexts": contexts, "all_cards": KnowledgeStore(series).load()["characters"],
+              "glossary": glossary, "calques": yaml.safe_load((ctx.root/"config/calques.yaml").read_text()) or []}
+    scores = score(inputs, outputs) if outputs else None
+    unknown = {key: sum(h.get(key) in {"unknown", "unlisted", None} for h in hints)
+               for key in ("speaker", "addressee")}
+    quote_units = [q for h in hints for q in h.get("quote_attribution", {}).values() if q.get("type") == "speech"]
+    quote_unknown = {key: sum(q.get(key) in {"unknown", "unlisted", None} for q in quote_units)
+                     for key in ("speaker", "addressee")}
+    unknown_rates = {"parent": {k: v/len(hints) if hints else None for k, v in unknown.items()},
+                     "speech_quote": {k: v/len(quote_units) if quote_units else None for k, v in quote_unknown.items()}}
+    reference_path = work/"v3.1/reference/full.json"
+    reference = json.loads(reference_path.read_text()) if reference_path.is_file() else None
+    comparison = None
+    first = [r for r in selected if r["chapter"] <= 3]
+    if first:
+        comparison = score({**inputs, "rows": first}, {r["id"]: outputs[r["id"]] for r in first})
+    inventory = json.loads((phase/"inventory.json").read_text()) if (phase/"inventory.json").is_file() else {}
+    projection = [{"volume": r["volume"], "segments": r.get("segments"),
+        "estimated_hours": r.get("segments", 0)*timing["seconds_per_segment"]/3600
+            if timing["seconds_per_segment"] and r.get("segments") else None,
+        "scope": "P2-P7 measured rate; whole-volume E1/E1b bootstrap estimated separately at final completion"}
+        for r in inventory.get("volumes", []) if r["volume"] > 1 and r["format"] != "image-only PDF"]
+    # At completion, include measured E1/E1b bootstrap cost per segment in total projection.
+    bootstrap = sum(v["request_s"] for stage, v in timing["stages"].items()
+                    if stage in {"e1_extract", "e1_consolidate"})
+    if status == "done" and timing["segments_done"]:
+        for row in projection:
+            if row["estimated_hours"] is not None:
+                row["estimated_hours"] += row["segments"]*bootstrap/timing["segments_done"]/3600
+                row["scope"] = "Measured volume-1 E1/E1b request + P2-P7 chapter wall seconds per segment; extrapolation, not guarantee"
+    result = {"run_id": run_id, "status": status, "chapters_done": complete, "blocked_chapters": list(blocked),
+        "timings": timing, "scores": scores, "unknown_parent_counts": unknown, "parent_units": len(hints),
+        "unknown_quote_counts": quote_unknown, "speech_quote_units": len(quote_units),
+        "unknown_rates": unknown_rates, "hard_flags": scores["checker"]["hard"] if scores else None,
+        "first_three_scores": comparison, "v3_9b_reference": reference["scores"] if reference else None,
+        "projection": projection, "automatic_approvals": 0, "audio_calls": 0}
+    atomic_write(phase/"report.json", json_text(result))
+    lines = ["# V3.2 unattended text run", "", f"Status: {status}", f"Run: {run_id}",
+        f"Completed chapters: {complete}; blocked: {list(blocked)}", "",
+        "## Timings", "", (phase/"progress.md").read_text(), "## L1–L6 and coverage", "",
+        json_text(scores and {k: scores[k] for k in ("counts", "coverage")}), "",
+        f"Hard checker flags: {result['hard_flags']}",
+        "## Unknown attribution (counts / denominators)", "", json_text({
+            "parents": unknown, "parent_denominator": len(hints),
+            "speech_quotes": quote_unknown, "speech_quote_denominator": len(quote_units), "rates": unknown_rates}),
+        "", "## Chapter 1–3 vs V3 9B reference", "",
+        json_text({"new": comparison and comparison["counts"], "old": reference and reference["scores"]["counts"]}),
+        "", "## Volumes 2–26 projection (no inference authorized)", "", json_text(projection),
+        "", "Knowledge remains proposed/provisional. Reading heads/approvals unchanged. No audio.",
+        "Lexical flags are not semantic acceptance; paired anchors may be empty. Human review intentionally not required for this run.", ""]
+    atomic_write(phase/"report.md", "\n".join(lines))
+    return result
+
+
+def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_check):
+    from lnab.application import book_context
+    from lnab.glossary.store import KnowledgeStore
+    registry = load_registry(root/settings.models_registry)
+    if any(registry.entry(r.model).provider != "local_openai" or registry.entry(r.model).thinking or
+           r.fallback.mode != "off" for r in registry.roles.values()):
+        raise ValueError("Unattended volume text run requires local thinking-off roles without fallback")
+    trace = tracing.Trace(work, run_id, book=book_id)
+    phase = work/"v3.2"
+    with library_lock(work), trace.active():
+        if not (phase/"archive"/book_id/"manifest.json").is_file():
+            archive(root, work, book_id)
+        ctx = book_context(book_id, settings, root, work)
+        numbers = sorted(int(p.stem[2:]) for p in ctx.paths.path("segments").glob("ch*.json"))
+        total = sum(len(ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{n:03d}.json").read_text()).segments)
+                    for n in numbers)
+        ctx.cancel_check = cancel_check
+        ctx.v2_calls, ctx.v2_active = 0, None
+        ctx.services = services
+        ctx.models = ModelRouter(settings, root, work, services, registry=registry)
+        original_heads = {n: ctx.state.head(n) for n in numbers}
+        knowledge = KnowledgeStore(work/"series"/ctx.series_id)
+        protected = snapshot_human(knowledge)
+        def admission():
+            try:
+                record = preflight(root)
+            except Exception as exc:
+                tracing.emit("blocked", error_class=type(exc).__name__, status="gpu_admission")
+                raise
+            gpu = record["gpu"]["gpus"][0]
+            tracing.emit("admission", used_mib=gpu["used_mib"], free_mib=gpu["free_mib"])
+        services.launch_admission = admission
+        tracing.emit("run_start", total_segments=total, total_chapters=len(numbers))
+        tracing.write_progress(work, run_id, phase/"progress.md", book=book_id)
+        active_chapter = None
+        try:
+            cancel_check()
+            pipeline.run(ctx, numbers, None, work, action="enrich", explicit=explicit,
+                         generate_check=False, full_volume=True)
+            ensure_human_unchanged(knowledge, protected)
+            for number in numbers:
+                active_chapter = number
+                cancel_check()
+                previous = [r for r in tracing.read_events(trace.path) if r["event"] == "chapter_end"
+                            and r["chapter"] == number and r.get("status") == "done"]
+                old = ctx.state.job(f"ch{number:03d}", "p7_memory")
+                if previous and old and old["status"] == "DONE":
+                    continue
+                start = perf_counter()
+                tracing.emit("chapter_start", chapter=number)
+                pipeline.run(ctx, [number], None, work, action="analyze", explicit=explicit,
+                             generate_check=False, full_volume=True)
+                literary.run(ctx, [number], work, explicit=explicit, full_volume=True)
+                ensure_human_unchanged(knowledge, protected)
+                if original_heads != {n: ctx.state.head(n) for n in numbers}:
+                    raise RuntimeError("Unattended run changed reading heads")
+                chapter = ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
+                output = literary.checked_candidate(ctx, number)
+                rows = [{"id": s.id, "styles": [v.model_dump() for v in s.styles], "text": s.text_en} for s in chapter.segments]
+                export = phase/"export"/book_id/f"ch{number:03d}.vi.md"
+                with tracing.span("markdown_export", chapter=number):
+                    atomic_write(export, literary._markdown(chapter.title_en, rows, output))
+                tracing.emit("chapter_end", chapter=number, status="done", segments=len(chapter.segments),
+                             duration_s=perf_counter()-start)
+                report(ctx, work, run_id, numbers, status="running")
+            tracing.emit("run_end", status="done")
+            return report(ctx, work, run_id, numbers, status="done")
+        except BaseException as exc:
+            if ctx.v2_active and not isinstance(exc, StaleWork):
+                ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
+            status = "paused" if isinstance(exc, CancelledWork) else "failed"
+            tracing.emit("failure", chapter=active_chapter, error_class=type(exc).__name__, status=status)
+            blocked = [n for n in numbers if active_chapter is None or n >= active_chapter]
+            for number in blocked:
+                tracing.emit("blocked", chapter=number, status="upstream_failure")
+            tracing.emit("run_end", status=status)
+            if ctx.state.job("v2-source", "v2_source") and ctx.state.job("v2-source", "v2_source")["status"] == "DONE":
+                report(ctx, work, run_id, numbers, status=status, blocked=blocked)
+            raise

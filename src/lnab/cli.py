@@ -116,6 +116,46 @@ def migrate(
 
 
 @app.command()
+def volume_run(
+    book: str,
+    run: Annotated[str, typer.Option(help="Stable private run/event ID")],
+    regenerate: Annotated[bool, typer.Option(help="Explicit authorized STALE rerun")] = False,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Queue the full unattended E1→P7 TEXT run. Never approve or generate audio."""
+    from lnab.application import submit_volume_text
+    settings, root = load_config(config)
+    typer.echo(json.dumps(submit_volume_text(book, settings, root, work or resolve(root, settings.paths.work),
+                                           run_id=run, regenerate=regenerate), indent=2))
+
+
+@app.command()
+def run_control(
+    operation: str,
+    run: Annotated[str, typer.Option()],
+    work: Annotated[Path, typer.Option()] = Path("work"),
+):
+    """Request safe pause, or requeue the same failed/paused volume run."""
+    from lnab.application import control_volume_run
+    result = control_volume_run(work.resolve(), run, operation)
+    typer.echo(json.dumps({k: result[k] for k in ("id", "status")}, indent=2))
+
+
+@app.command()
+def timings(
+    run: Annotated[str | None, typer.Option(help="Private run ID")] = None,
+    book: Annotated[str | None, typer.Option()] = None,
+    work: Annotated[Path, typer.Option()] = Path("work"),
+):
+    """Read partial append-only events: stage/chapter times, tokens, rates and ETA."""
+    from lnab.tracing import timings as summarize
+    if not run and not book:
+        raise typer.BadParameter("Specify --run or --book")
+    typer.echo(json.dumps(summarize(work.resolve(), run_id=run, book=book), indent=2))
+
+
+@app.command()
 def fixed_eval(
     operation: Annotated[str, typer.Argument(help="freeze or run")],
     book: Annotated[str | None, typer.Option(help="Book ID for read-only input freeze")] = None,
@@ -415,11 +455,12 @@ def worker(
     drain: Annotated[bool, typer.Option(help="Process queue until empty, then exit")] = False,
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
+    run: Annotated[str | None, typer.Option(help="Claim only the job belonging to this volume run")] = None,
 ):
     """Run persistent jobs outside the UI; otherwise continue until Ctrl-C."""
     try:
         settings, root = load_config(config)
-        result = work_jobs(work or resolve(root, settings.paths.work), once=once, drain=drain)
+        result = work_jobs(work or resolve(root, settings.paths.work), once=once, drain=drain, run_id=run)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
         if any(o["status"] == "FAILED" for o in result["outcomes"]):
             raise typer.Exit(1)

@@ -399,7 +399,9 @@ def validate_queued_inputs(book_id, settings, root, work, request):
     from lnab.cache import StaleWork
     from lnab.models import ChapterRecord
     from lnab.storage import data_hash
-    if request.get("policy_files") != queued_policy_fingerprint(settings, root):
+    from lnab.volume_run import policy_fingerprint
+    expected_policy = policy_fingerprint(root) if request["action"] == "volume_text" else queued_policy_fingerprint(settings, root)
+    if request.get("policy_files") != expected_policy:
         raise StaleWork("Queued policy/stage-version fingerprint changed; submit a new explicit request")
     ctx = book_context(book_id, settings, root, work)
     for number, expected in request.get("source_inputs", {}).items():
@@ -428,9 +430,56 @@ def list_jobs(work: Path, book_id=None) -> list[dict]:
                                      "cancel_requested")} for row in Queue(work).list(book_id)]
 
 
-def work_jobs(work: Path, *, once=False, drain=False) -> dict:
+def work_jobs(work: Path, *, once=False, drain=False, run_id=None) -> dict:
     from lnab.worker import run_worker
-    return run_worker(work, once=once, drain=drain)
+    return run_worker(work, once=once, drain=drain, run_id=run_id)
+
+
+def submit_volume_text(book_id, settings, root, work, *, run_id, regenerate=False):
+    from lnab.queue import Queue
+    from lnab.volume_run import archive, policy_fingerprint
+    from lnab.translation.frozen_source import book_context as saved_book
+    from lnab.storage import data_hash
+    validate_id(run_id)
+    with library_lock(work):
+        ctx = saved_book(book_id, settings, root, work)
+        from lnab.models import ChapterRecord
+        chapters = {}
+        for path in ctx.paths.path("segments").glob("ch*.json"):
+            chapter = ChapterRecord.model_validate_json(path.read_text())
+            chapters[str(chapter.chapter)] = data_hash(source_fingerprint(chapter))
+        archive(root, work, book_id)
+        request = {"action": "volume_text", "explicit": regenerate, "run_id": run_id,
+            "settings": settings.model_dump(), "root": str(root.resolve()),
+            "source_inputs": chapters, "policy_files": policy_fingerprint(root),
+            "chapters": ",".join(sorted(chapters, key=int))}
+        job = Queue(work).submit(book_id, request, idempotency_key="volume-text-"+run_id)
+        atomic_write(work/"runs"/run_id/"job.json", json_text({"id": job["id"], "run_id": run_id, "book": book_id}))
+        return {key: job[key] for key in ("id", "status", "duplicate")}
+
+
+def control_volume_run(work, run_id, operation):
+    from lnab.queue import Queue
+    from lnab.catalog import connect
+    validate_id(run_id)
+    folder = work/"runs"/run_id
+    job = json.loads((folder/"job.json").read_text())
+    queue = Queue(work)
+    if operation == "pause":
+        atomic_write(folder/"pause", "requested\n")
+    elif operation == "resume":
+        row = queue.get(job["id"])
+        if row["status"] == "RUNNING":
+            raise ValueError("Wait for safe pause before resume")
+        if row["status"] == "DONE":
+            return {"id": job["id"], "status": "DONE", "cached": True}
+        # A control marker, not a user data file; never delete user artifacts.
+        atomic_write(folder/"pause", "resumed\n")
+        with connect(queue.path) as db:
+            db.execute("UPDATE queue_jobs SET status='QUEUED',cancel_requested=0,error=NULL WHERE id=?", (job["id"],))
+    else:
+        raise ValueError("Use pause or resume")
+    return queue.get(job["id"])
 
 
 def diagnose(settings, root, *, probe_only=False):

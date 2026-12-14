@@ -10,6 +10,7 @@ from lnab.cache import CancelledWork
 from lnab.config import Settings
 from lnab.queue import Queue
 from lnab.services.factory import ServicePool
+from lnab import tracing
 
 
 @contextmanager
@@ -27,12 +28,18 @@ def worker_lock(work):
 
 
 def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=ServicePool,
-               heartbeat_seconds=2, idle_seconds=1):
+               heartbeat_seconds=2, idle_seconds=1, run_id=None):
     from pathlib import Path
     from lnab.application import process_book, validate_queued_inputs
 
     work = work.expanduser().resolve()
+    tracing.timestamp_logs()
     queue = Queue(work)
+    selected_job = None
+    if run_id:
+        from lnab.storage import validate_id
+        validate_id(run_id)
+        selected_job = json.loads((work/"runs"/run_id/"job.json").read_text())["id"]
     owner = uuid.uuid4().hex
     stopping = threading.Event()
     previous = {}
@@ -44,7 +51,7 @@ def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=Serv
         with worker_lock(work):
             queue.recover()
             while not stopping.is_set():
-                job = queue.claim(owner)
+                job = queue.claim(owner, selected_job) if selected_job else queue.claim(owner)
                 if job is None:
                     if pool:
                         pool.close()
@@ -76,6 +83,11 @@ def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=Serv
                         raise RuntimeError("Worker ownership lost")
                     if current["cancel_requested"]:
                         raise CancelledWork("Job cancelled by user")
+                    request = json.loads(current["request"])
+                    if request.get("run_id"):
+                        pause = work/"runs"/request["run_id"]/"pause"
+                        if pause.is_file() and pause.read_text().strip() == "requested":
+                            raise CancelledWork("Run paused at a safe request boundary")
 
                 try:
                     request = json.loads(job["request"])
@@ -93,11 +105,16 @@ def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=Serv
                             getattr(pool, "kind", None) != desired):
                         pool.close()
                     check_cancel()
-                    function = execute or process_book
-                    result = function(
-                        job["book"], settings, root, work,
-                        chapters=request["chapters"], action=request["action"],
-                        explicit=request["explicit"], services=pool, cancel_check=check_cancel)
+                    if request["action"] == "volume_text" and execute is None:
+                        from lnab.volume_run import run
+                        result = run(job["book"], settings, root, work, run_id=request["run_id"],
+                            explicit=request["explicit"], services=pool, cancel_check=check_cancel)
+                    else:
+                        function = execute or process_book
+                        result = function(
+                            job["book"], settings, root, work,
+                            chapters=request["chapters"], action=request["action"],
+                            explicit=request["explicit"], services=pool, cancel_check=check_cancel)
                     check_cancel()
                     queue.finish(job["id"], owner, "DONE", result=result)
                 except CancelledWork as exc:

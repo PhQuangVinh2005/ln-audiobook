@@ -276,6 +276,8 @@ def run(pass_state, source, profile, prompt, *, series, book, volume, initial_re
             if len(group) <= 2:
                 raise
             split_count += 1
+            from lnab import tracing
+            tracing.emit("split", **tracing.coordinates(pass_state, name))
             middle = len(group) // 2
             overlap = min(OVERLAP, max(0, middle - 1))
             extract(group[:middle], name + "a")
