@@ -6,14 +6,21 @@ Current authorization: **V3.1 services + fixed eval**, explicitly approved after
 Step 0. Additive only: legacy qwen-local/provider/provenance/role registry keys
 must remain identical to 7f9a65f. Do not change prompts or production sampling.
 Implement/mock-test local_openai managed/external services and dialect boundary.
-Before any model download or GPU launch, check disk and nvidia-smi: if not
-near-idle, STOP and ask the user to unload Strata/other inference applications;
-never signal external processes. Only one explicitly approved 27B GGUF may be
+Before any model download or GPU launch, check disk and nvidia-smi: desktop,
+compositor, remote desktop, terminal and browser contexts are permitted. Refuse
+any other compute process; no fixed desktop-memory ceiling. Record used/free
+baseline before every launch; never signal external processes. Only the approved
+27B GGUF may be
 downloaded; retain b13069, no vLLM install. Frozen private eval: R0 legacy 9B,
 R0b same 9B/b13069/argv through new adapter, then R1 27B only if R0/R0b are
-materially equivalent on L1-L6 and JSON validity. Override translation/refine
+materially equivalent on L1-L6 and JSON validity. Use q8_0 KV: try 32k, then 24k,
+then 16k; select the largest leaving >=700 MiB actual free through a full-length
+request. Ask if 16k fails; never lower quant. R0b must match R1 context, output
+and budgets. A desktop-related launch/release failure permits one fresh-baseline
+retry, then stop. Override translation/refine
 only; no review calls, P7, approvals, production writes, prompt edits or R2.
 All real artifacts remain ignored. Commit engineering and report checkpoints.
+Push 7668128/d8eae78 only after the final report, not during execution.
 Previous status: **V3 measured stop**. Chapters 1-3 candidates and private review
 artifacts exist, but literary quality is NOT accepted. Frozen chapter-3 A2 v1
 is only partial; substantial inline/voice/prose defects remain. See the final

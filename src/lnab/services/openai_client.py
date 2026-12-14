@@ -113,4 +113,7 @@ class OpenAIClient:
         key = os.environ.get(self.model.key_env or self.spec.key_env or "", "")
         if key:
             result["content"] = result["content"].replace(key, "[REDACTED]")
-        return {**result, "seconds": perf_counter() - start}
+        elapsed = perf_counter() - start
+        tokens = result["usage"].get("completion_tokens")
+        return {**result, "seconds": elapsed,
+                "output_tokens_per_wall_second": tokens / elapsed if tokens else None}

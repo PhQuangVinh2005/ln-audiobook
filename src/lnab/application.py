@@ -104,6 +104,74 @@ def list_books(work: Path) -> list[dict]:
     return Catalog(work).list_books() if (work / "library.db").is_file() else []
 
 
+def measure_local_service(settings, root, work, *, model_id, context, attempt_id):
+    from lnab.services.measurement import measure
+    if context not in (32768, 24576, 16384):
+        raise ValueError("Use 32k, 24k or 16k for the q8_0 measurement")
+    validate_id(attempt_id)
+    return measure(settings, root, work/"v3.1/profiles"/attempt_id,
+                   model_id=model_id, context=context)
+
+
+def freeze_fixed_evaluation(book_id, settings, root, work, targets):
+    from lnab.translation.fixed_eval import freeze
+    from lnab.translation.frozen_source import book_context as saved_book_context
+    with library_lock(work):
+        ctx = saved_book_context(book_id, settings, root, work)
+        return freeze(ctx, work, work/"v3.1/frozen", targets)
+
+
+def run_fixed_evaluation(settings, root, work, *, run_id, model_id, context):
+    from lnab.context_benchmark import BenchStore
+    from lnab.providers.registry import Budget, load_registry
+    from lnab.services.factory import ServicePool
+    from lnab.services.manager import MemorySampler
+    from lnab.services.measurement import configured_profile
+    from lnab.translation.fixed_eval import adapter_gate, run
+    if run_id not in {"R0", "R0b", "R1"} or context not in (32768, 24576, 16384):
+        raise ValueError("Only the approved R0/R0b/R1 and 32k/24k/16k profiles are supported")
+    phase = work/"v3.1"
+    if run_id == "R0b" and not (phase/"runs/R0/result.json").is_file():
+        raise ValueError("Run R0 before R0b")
+    if run_id == "R1":
+        controls = [BenchStore(phase/"runs"/name).read("result.json") for name in ("R0", "R0b")]
+        if not all(controls):
+            raise ValueError("Complete R0 and R0b before R1")
+        gate = adapter_gate(*controls)
+        atomic_write(phase/"adapter-gate.json", json_text(gate))
+        if not gate["passed"]:
+            raise ValueError("R0/R0b adapter gate failed; R1 is blocked")
+    registry = load_registry(root/settings.models_registry)
+    selection_path = phase/"selection.json"
+    if not selection_path.is_file():
+        raise ValueError("Measure and select a safe local profile before fixed evaluation")
+    selection = json.loads(selection_path.read_text())
+    if selection["context"] != context or selection["minimum_free_mib"] < 700 or selection["kv"] != "q8_0":
+        raise ValueError("Evaluation must use the measured safe q8_0 selection")
+    if registry.entry(model_id).provider == "local_openai":
+        registry, _, spec = configured_profile(registry, model_id, context)
+        spec.schema_format = "llama_legacy"
+    else:
+        # Isolated experimental copy ONLY. The on-disk legacy entry stays byte-identical.
+        model = registry.entry(model_id)
+        model.context_size = context
+        model.profile.update(cache_k="q8_0", cache_v="q8_0")
+    if run_id != "R0":
+        prior = BenchStore(phase/"runs"/("R0" if run_id == "R0b" else "R0b")).read("result.json")
+        if prior["budget"] != Budget.from_model(registry.entry(model_id)).__dict__:
+            raise ValueError("Control/model context, max_output and budgets must match exactly")
+    run_folder = phase/"runs"/run_id
+    with ServicePool(settings, root, run_folder) as pool:
+        # Sampling does not launch a model, including on a guarded cached resume.
+        with MemorySampler(lambda: pool.service.process.pid if pool.service and pool.service.process else None) as sampler:
+            result = run(settings, root, work, phase/"frozen", run_folder, registry, model_id, pool)
+            process = pool.service.process.pid if pool.service and pool.service.process else None
+            if process:
+                memory = sampler.report(process)
+                atomic_write(run_folder/"memory.json", json_text(memory))
+    return result
+
+
 def get_status(work: Path, book_id: str, *, settings=None, root=None) -> dict:
     validate_id(book_id)
     if not (work / "library.db").is_file():

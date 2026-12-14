@@ -128,7 +128,7 @@ def gpu_lock(work: Path | None = None):
 
 class Service:
     def __init__(self, args: list[str], port: int, cwd: Path, log: Path, env: dict | None = None,
-                 *, ready=None, ready_timeout_s=240, base_url=None, log_output=True):
+                 *, ready=None, ready_timeout_s=240, base_url=None, log_output=True, admission=None):
         self.args, self.port, self.cwd, self.log = args, port, cwd, log
         self.env = {**os.environ, **(env or {})}
         self.process: subprocess.Popen | None = None
@@ -138,6 +138,7 @@ class Service:
         self.output = None
         self.ready, self.ready_timeout_s = ready, ready_timeout_s
         self.base_url, self.log_output = base_url, log_output
+        self.admission = admission
 
     @property
     def url(self) -> str:
@@ -146,6 +147,8 @@ class Service:
     def __enter__(self):
         from lnab.services.admission import assert_external_stopped
         assert_external_stopped(self.cwd)
+        if self.admission:
+            self.admission()
         if self.base_url:
             try:
                 with socket.create_connection((urlsplit(self.base_url).hostname, self.port), timeout=2):

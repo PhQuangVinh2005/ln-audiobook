@@ -116,6 +116,35 @@ def migrate(
 
 
 @app.command()
+def fixed_eval(
+    operation: Annotated[str, typer.Argument(help="freeze or run")],
+    book: Annotated[str | None, typer.Option(help="Book ID for read-only input freeze")] = None,
+    targets: Annotated[Path | None, typer.Option(help="Private JSON map of target IDs to reason tags")] = None,
+    run_id: Annotated[str, typer.Option(help="R0, R0b or R1; no R2")] = "R0",
+    model: Annotated[str, typer.Option(help="Local model registry ID")] = "qwen-local",
+    context: Annotated[int, typer.Option(help="Measured shared context: 32768, 24576 or 16384")] = 32768,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Freeze private V3 inputs or run isolated P3-P6; no P7, approvals or audio."""
+    from lnab.application import freeze_fixed_evaluation, run_fixed_evaluation
+    try:
+        settings, root = load_config(config)
+        work = work or resolve(root, settings.paths.work)
+        if operation == "freeze" and book and targets:
+            result = freeze_fixed_evaluation(book, settings, root, work, json.loads(targets.read_text()))
+        elif operation == "run":
+            full = run_fixed_evaluation(settings, root, work, run_id=run_id, model_id=model, context=context)
+            result = {k: full[k] for k in ("targets", "budget", "passes", "repairs", "repairs_accepted")}
+        else:
+            raise ValueError("Use freeze --book ID --targets private.json, or run")
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"fixed eval failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
 def benchmark_context_window(
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,

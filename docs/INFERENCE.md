@@ -75,7 +75,11 @@ The same admission applies to legacy LLM, TTS and doctor launch paths.
 
 Before actual model bring-up, separately check disk and GPU process/memory
 admission. An undeclared inference application does not share the repo lock.
-Ask its owner to unload it; never signal it.
+Desktop/compositor/remote-desktop/terminal/browser processes are permitted,
+without a fixed total-used ceiling. Any other compute process blocks launch.
+Record actual used/free MiB before each launch. Ask an inference app's owner
+to unload it; never signal it. This V3.1 policy does not change V5 identities
+or its earlier measurement policy.
 
 ## Commented configuration examples
 
@@ -141,3 +145,32 @@ before R1. Stop on material adapter differences; do not tune prompts or start R2
 R1 is the approved 27B file on the new adapter, with measured context/KV changes
 reported rather than hidden. Analysis, recent V3 text and target IDs stay frozen;
 evaluation has isolated state, no P7, production writes or approvals.
+
+### Updated profile policy and fixed-set entry point
+
+The user replaced the original 16k/32k × f16/q8_0 grid and fixed near-idle
+ceiling: use **q8_0 KV**, testing **32k → 24k → 16k** until the largest profile
+loads and leaves **at least 700 MiB actual free** throughout a full-budget
+request. Keep the approved quant. If 16k fails, stop and ask. A launch or release
+failure attributable to a changed desktop baseline permits one fresh-baseline
+retry, then stop; no unbounded OOM/relaunch loop.
+
+R0b must use the selected R1 context, 7,168 max output and derived budgets.
+For an unconfounded adapter control, R0 uses the same isolated experimental
+context/q8_0 profile as R0b, not a modification to the production legacy entry.
+The resolved R0/R0b launch argv must still match exactly. Both live schema
+envelopes are smoke-tested; the control explicitly uses the legacy envelope,
+not an automatic fallback, to avoid mixing schema-envelope and adapter changes.
+
+`fixed-eval freeze --book ID --targets private.json` freezes approximately 60
+IDs/reason tags, saved effective analysis/P3 payloads, approved policy and the
+original V3 preceding bilingual history. `fixed-eval run --run-id R0 --model ID
+--context N` writes solely under `work/v3.1/`. Run R0, R0b, then R1; no R2.
+The application gate refuses R1 unless exact L1-L6 counts/coverage and
+JSON/schema-validity counts agree and neither control has transport/reasoning
+failures. Missing mapping is reported, not treated as correctness.
+
+No generated output from another evaluated passage is appended to history.
+Within a passage, P5 edits its own P4 draft, and P6 may make one bounded repair,
+as in production; this is not a new prompt or sampling policy. An overflow
+stops rather than silently changing the frozen chunks by model.

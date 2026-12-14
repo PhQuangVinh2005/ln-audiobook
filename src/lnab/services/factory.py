@@ -19,6 +19,7 @@ class ServicePool:
         self.loads = 0
         self.profile_key = None
         self.registry = None
+        self.launch_admission = None
 
     def configure_registry(self, registry):
         self.registry = registry
@@ -75,7 +76,8 @@ class ServicePool:
                     return self.client.dialect.ready(client, model.model)
                 self.service = self.stack.enter_context(Service(
                     args, spec.port, self.root, self.work / "services" / f"{model.service}.log", env,
-                    ready=ready, ready_timeout_s=spec.ready_timeout_s, base_url=spec.base_url, log_output=False))
+                    ready=ready, ready_timeout_s=spec.ready_timeout_s, base_url=spec.base_url, log_output=False,
+                    admission=self.launch_admission))
                 self.loads += 1
             elif not self.client.ready():
                 raise RuntimeError(f"External service {model.service} is not ready; nothing launched")
@@ -107,11 +109,13 @@ class ServicePool:
             settings.llm.model_id = model.model_name
             settings.llm.revision = model.version
         log = self.work / "services" / f"{kind}.log"
+        admission = {"admission": self.launch_admission} if self.launch_admission else {}
         try:
             if kind == "llm":
                 args = text_server_args(settings, root, profile)
                 env = runtime_environment(settings, root)
-                self.service = self.stack.enter_context(Service(args, settings.llm.port, root, log, env))
+                self.service = self.stack.enter_context(Service(args, settings.llm.port, root, log, env,
+                                                                **admission))
                 self.client = LLMClient(self.service.url, settings.llm.model_id,
                                         thinking=bool(profile and profile.thinking))
             elif kind == "tts":
@@ -126,7 +130,8 @@ class ServicePool:
                 env = {"PYTHONPATH": str(root / "src"), "PATH": f"{python.parent}:{os.environ['PATH']}",
                        "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
                        "HF_HUB_DISABLE_TELEMETRY": "1", "CUDA_VISIBLE_DEVICES": "0"}
-                self.service = self.stack.enter_context(Service(args, settings.tts.port, root, log, env))
+                self.service = self.stack.enter_context(Service(args, settings.tts.port, root, log, env,
+                                                                **admission))
             else:
                 raise ValueError(f"Unknown service kind: {kind}")
             self.kind = kind

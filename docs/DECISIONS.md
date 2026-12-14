@@ -1838,3 +1838,57 @@ Private hardware evidence and preservation receipts are under `work/v3.1/`.
 Private `work/v3/issues.md` / `work/v3/scoreboard.md` record the blocker,
 historical full V3 reference and explicit not-run R0/R0b/R1/profile rows. No
 fixed-set scores, blind ratings or best/worst differences can yet be reported.
+
+### User-authorized desktop-aware admission and fallback
+
+The user resumed with desktop use explicitly permitted. The 1,024-MiB ceiling
+is **superseded**, not an acceptance requirement: block only non-desktop compute
+processes (including unowned inference servers/Python). Record actual baseline
+used/free memory before every launch. No desktop/compositor/remote-desktop/
+terminal/browser process may be stopped by the agent.
+
+The user replaced the original four-profile grid with **q8_0 KV, 32k → 24k →
+16k**, choosing the largest that loads with >=700 MiB actual free through a
+full-budget request. Do not lower quant; ask if 16k fails. R0b uses R1's actual
+context/max-output/budgets; the isolated R0 runtime is matched as well, retaining
+byte-identical production registry/profile defaults and exact R0/R0b launch argv.
+One retry is permitted after fresh baseline admission for a launch/release failure
+attributable to desktop movement. A second failure stops. No automatic tuning,
+new model download, R2 or early push is authorized.
+
+Readmission passed with **1,017 MiB used / 14,891 MiB actual free** and only
+recognized desktop contexts. The only approved pinned-file download was started.
+Fixed-set freeze contains **60 targets / 28 original P3 chunk selections**,
+including all 42 mandatory targets and 18 narration/italic/accelerate/dialogue
+controls. Context/analysis/style/prompts/preceding original V3 text are immutable
+across runs; generated passage history is never fed to later targets.
+The separate reference file is not used by inference. Preservation inventory
+captures hashes and mtimes for **3,583** production book/series files.
+Frozen-input hash: `3ccd788e556b1a5e3ec8d4cd0b3936c03d8f456f29fc222da0d0c7bfb20d7f5f`.
+
+**Preservation exception caught during reference export:** using the ordinary
+book-context initializer for a read rewrote SQLite header counters. The frozen
+inventory detected `state.db` hash/mtime change; the other 3,582 tracked files
+remained exact. In-memory reconstruction subtracting one from the four-byte
+change counter (offset 24) and version-valid-for counter (offset 92) reproduces
+the exact original SHA256, proving all other database bytes, including job and
+reading-head records, are unchanged. No original database was restored or
+overwritten. The ordinary catalog initializer also runs a schema-version pragma;
+its use for reading was therefore removed too. Do not claim byte-identical
+database preservation or zero preparation writes for this run.
+
+An additive saved-source reader now uses SQLite `mode=ro`, with no initializer,
+schema/version pragma, WAL-mode change, recovery or production-state update.
+Freeze/reference operations use this path; inference operates only on the
+already frozen JSON and isolated checkpoint ledger. Synthetic regression tests
+compare both catalog and book DB hashes AND mtimes before/after saved-source
+and effective-P2 reads. Private forensic evidence:
+`work/v3.1/reference/header-forensics.json`. The original frozen inventory is
+retained as evidence, not rewritten to conceal the exception.
+
+The desktop-aware/fixed-eval engineering checkpoint passes **324 tests**,
+Ruff **0.14.2**, all three environment dependency checks and a **158-file**
+exact-index privacy audit with private phrase checks. Actual saved-source reads
+were also verified to preserve both catalog and book database hashes/mtimes.
+The pinned asset transfer and subsequent profile/evaluation acceptance remain
+pending; these test results are engineering evidence, not model acceptance.
