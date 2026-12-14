@@ -1812,3 +1812,29 @@ counts and no transport/reasoning failures on the same frozen targets. A
 difference stops R1 for inspection; it is not silently declared immaterial.
 Text need not be byte-identical, but changed targets and retry/repair counts
 must be disclosed. This gate does not claim semantic equivalence or quality.
+
+### Step-1 commit and Step-2 hardware STOP
+
+Engineering checkpoint: `7668128`. Final full suite: **309 passed** in 124.13 s;
+Ruff **0.14.2**, all three `pip check` runs and `git diff --check` pass.
+Exact-index privacy/phrase audit passes across **152** files. A repeated guarded
+cache check still reports zero calls, zero new STALE jobs, 28 unchanged jobs and
+3,400 unchanged analysis files (hashes and mtimes), with unchanged reading heads.
+
+The mandatory read-only hardware gate at **2026-12-14 13:18 UTC** blocked Step 2.
+Free disk **104,084,758,528 bytes** exceeds the approved 13,146,393,504-byte GGUF
+plus reserve. GPU has **1,220 MiB used / 14,687 MiB actual free** and available
+RAM is **21,467 MiB**. The preflight's conservative total-used near-idle ceiling
+is **1,024 MiB**. All enumerated compute contexts resolve to allowed desktop
+apps: GNOME remote desktop, ptyxis and Chrome (485 MiB for Chrome's GPU process).
+No Strata compute process was identified. This is a conservative desktop-memory
+blocker, not evidence of a loaded Strata model.
+
+No download or GPU model launch occurred, no unrelated process was signaled,
+and no existing runtime was replaced. Ask the user to reduce GPU usage, then
+repeat admission before proceeding. Current observed driver is **620.73.04**;
+the agent did not install/change it. Runtime/model compatibility remains untested.
+Private hardware evidence and preservation receipts are under `work/v3.1/`.
+Private `work/v3/issues.md` / `work/v3/scoreboard.md` record the blocker,
+historical full V3 reference and explicit not-run R0/R0b/R1/profile rows. No
+fixed-set scores, blind ratings or best/worst differences can yet be reported.
