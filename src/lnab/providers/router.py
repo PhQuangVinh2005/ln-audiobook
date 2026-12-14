@@ -3,7 +3,7 @@ import json
 import re
 from dataclasses import replace
 
-from lnab.providers.backends import APIProvider, LocalProvider
+from lnab.providers.backends import APIProvider, LocalProvider, LocalOpenAIProvider
 from lnab.providers.registry import Budget, load_registry
 from lnab.providers.safety import CostLedger
 from lnab.storage import data_hash
@@ -14,6 +14,8 @@ class ModelRouter:
                  run_id=None, cost_cap=None, registry=None, factory=None, legacy=False):
         self.root, self.work, self.pool = root, work, pool
         self.registry = registry or load_registry(root / settings.models_registry, overrides)
+        if pool is not None and hasattr(pool, "configure_registry"):
+            pool.configure_registry(self.registry)
         self.window_overrides = {}
         for value in window_overrides:
             scope, equals, model = value.partition("=")
@@ -54,9 +56,12 @@ class ModelRouter:
                 "window_overrides": self.window_overrides}
 
     def provenance(self, model):
-        key = data_hash(model.model_dump(mode="json"))
+        payload = model.model_dump(mode="json")
+        key = data_hash([payload, self.registry.services[model.service].model_dump(mode="json")]
+                        if model.provider == "local_openai" else payload)
         if key not in self.provenances:
-            self.provenances[key] = model.provenance(self.root)
+            self.provenances[key] = (model.provenance(self.root, service=self.registry.services[model.service])
+                                    if model.provider == "local_openai" else model.provenance(self.root))
             if model.provider == "llamacpp":
                 runtime = self.root / self.settings.llm.executable
                 if runtime.is_file():
@@ -70,6 +75,7 @@ class ModelRouter:
             self.clients[key] = (self.factory(model) if self.factory else
                 LocalProvider(model, self.pool, self.root, legacy=self.frozen_default(model))
                 if model.provider == "llamacpp" else
+                LocalOpenAIProvider(model, self.pool, self.root) if model.provider == "local_openai" else
                 APIProvider(model, self.root, self.work, self.ledger))
         return self.clients[key]
 

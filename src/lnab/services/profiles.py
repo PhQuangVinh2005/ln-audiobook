@@ -23,8 +23,8 @@ class LLMProfile(StrictModel):
     batch: int = Field(2048, ge=1)
     ubatch: int = Field(512, ge=1)
     threads: int = Field(8, ge=1)
-    cache_k: Literal["f16"] = "f16"
-    cache_v: Literal["f16"] = "f16"
+    cache_k: Literal["f16", "q8_0"] = "f16"
+    cache_v: Literal["f16", "q8_0"] = "f16"
     flash_attention: Literal["on"] = "on"
 
     @model_validator(mode="after")

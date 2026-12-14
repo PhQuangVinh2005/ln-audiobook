@@ -1745,3 +1745,70 @@ remain. No paid API consent/calls, P2 rerun, ablation, training, chapter approva
 audio or V4 work. Implementation/recovery checkpoints precede this report.
 **STOP after V3**, with full chapter-3 frozen baseline and literary acceptance
 explicitly unresolved. Commits remain local; no push was requested.
+
+## V3.1 services authorization and engineering checkpoint — 2026-12-14
+
+The user approved Step 1 after the read-only audit, with an adapter-control run:
+R0 = legacy 9B, R0b = the same GGUF/b13069/executed launch argv on `local_openai`,
+R1 = 27B on the new adapter. Only translation/refine may change roles. Preserve
+production sampling, including retry temperature .15 and seed+attempt; no new
+review call. Stop before R1 if adapter-control JSON validity or L1-L6 differences
+are material. No prompt changes, P7, production inference/eval writes, approvals
+or R2. New eval artifacts/tracking will remain private.
+
+The audited, solely approved large asset is
+`Qwen3.8-27B-UD-Q3_K_XL.gguf`, 13,146,393,504 bytes, from HF commit
+`4af51b3542f775b0a8e4b310bfb3f17e01c306c9`, SHA256
+`7b20f0679da6f5c6ec7971e241630f44fe1e123e5c99bfea90c433268b355723`,
+declared Apache-2.0, architecture `qwen35`. Pinned b13069 source includes that
+architecture and its dense 27B variant; exact-file GPU/smoke acceptance is pending.
+The vLLM GGUF issue is a confirmed local-path loader failure, not proof every
+version/path is unsupported. A universal 17.7-GiB lower bound for all 4-bit
+builds was not established. No vLLM installation is authorized.
+
+Implemented an additive service registry, local OpenAI adapter and dialect
+boundary for health, native/exact tokenization, standard/explicit legacy schema
+envelopes, thinking controls and version extraction. Generic local tokenization
+is optional and local-files-only; no optional tokenizer dependency was installed.
+Local credentials are environment-only; transport/process logs contain no bodies
+or headers. New managed server stdout is suppressed to prevent accidental prompt
+logging. Paid API HTTPS/prices/consent/environment-key/cost-ledger guards remain.
+
+Managed services reuse owned-process shutdown, shared GPU lock and the existing
+256-MiB VRAM-return rule. Configured external listeners, including loading/auth
+states, refuse managed LLM/TTS launches with the named stop-first error; unknown
+network state fails closed. External attachment never creates/stops a server.
+Legacy protocol and launch construction were not refactored. Only additive
+admission and explicit new-runtime STALE handling touch shared legacy paths.
+
+New managed declarations use a minimal binary-SHA/build manifest. Binary checks
+do not launch a GPU during fingerprint/cache inspection; live `/props` is checked
+at startup. Build strings remain `VERIFY_AT_BRINGUP` blockers pending permitted
+real bring-up. All four defaults still select the unchanged `qwen-local`.
+
+Golden tests use synthetic checksums captured from 7f9a65f to prove identical
+legacy model provenance, every role's registry key/router fingerprint and profile
+key. The R0b resolved argv equals the existing legacy builder exactly. A guarded
+real-book cache inspection made **zero model/service calls**, preserved all
+**28** existing job statuses/identities/results and reading heads, and retained
+hashes AND mtimes for all **3,400** analysis files. No new job became STALE.
+Private evidence: `work/v3.1/legacy-identity-check.json`.
+
+New synthetic tests cover loopback/network/root validation, unknown services,
+credentials/redaction, both dialects' token/schema/thinking handling, optional
+tokenizer identity, a real tiny CPU HTTP child lifecycle, external refusal,
+VRAM-return failure and runtime mismatch before generation. Focused **43 tests**
+and the full **309-test** suite pass; Ruff **0.14.2** and three environment
+dependency checks pass. The final index privacy audit precedes the implementation
+commit. Shutdown still runs if the HTTP client fails to close; all resolved
+external addresses must explicitly refuse before an endpoint counts as stopped.
+Step-2 disk/GPU admission is mandatory before any actual download or model
+launch. Ask the user to unload a busy inference application; never signal it.
+Step-2 measurements, fixed-set software/data and R0/R0b/R1 remain pending.
+
+Adapter-equivalence admission is deliberately conservative: require identical
+L1-L6 counts AND alignment/eligibility coverage, identical JSON/schema-validity
+counts and no transport/reasoning failures on the same frozen targets. A
+difference stops R1 for inspection; it is not silently declared immaterial.
+Text need not be byte-identical, but changed targets and retry/repair counts
+must be disclosed. This gate does not claim semantic equivalence or quality.

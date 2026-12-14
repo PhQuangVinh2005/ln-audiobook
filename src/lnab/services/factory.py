@@ -18,23 +18,73 @@ class ServicePool:
         self.service = None
         self.loads = 0
         self.profile_key = None
+        self.registry = None
+
+    def configure_registry(self, registry):
+        self.registry = registry
+
+    def _services(self):
+        if self.registry is None:
+            from lnab.providers.registry import load_registry
+            self.registry = load_registry(self.root / self.settings.models_registry)
+        return self.registry.services
 
     def __enter__(self):
         return self
 
     def close(self):
-        if self.client is not None:
-            self.client.close()
+        try:
+            if self.client is not None:
+                self.client.close()
+        finally:
             self.client = None
-        self.stack.close()
-        self.kind, self.service = None, None
-        self.profile_key = None
+            try:
+                self.stack.close()
+            finally:
+                self.kind, self.service = None, None
+                self.profile_key = None
 
     def __exit__(self, *_):
         self.close()
 
     def ensure_model(self, model):
         return self.ensure("llm", profile=model.runtime_profile(), model=model)
+
+    def ensure_openai(self, model):
+        from lnab.services.admission import assert_external_stopped
+        from lnab.services.openai_client import OpenAIClient, headers_for
+        from lnab.storage import data_hash
+        services = self._services()
+        spec = services[model.service]
+        key = data_hash([model.model_dump(mode="json"), spec.model_dump(mode="json")])
+        if self.kind == "llm" and key == self.profile_key:
+            return self.client
+        self.close()
+        self.service = None
+        self.stack = ExitStack()
+        assert_external_stopped(self.root, services,
+                                except_id=model.service if spec.lifecycle == "external" else None)
+        self.stack.enter_context(gpu_lock())
+        try:
+            self.client = OpenAIClient(spec, model, self.root)
+            if spec.lifecycle == "managed":
+                spec.provenance(self.root)  # Binary manifest check before launching.
+                args, env = spec.launch.resolve(self.root)
+                def ready(client):
+                    client.headers.update(headers_for(model.key_env or spec.key_env))
+                    return self.client.dialect.ready(client, model.model)
+                self.service = self.stack.enter_context(Service(
+                    args, spec.port, self.root, self.work / "services" / f"{model.service}.log", env,
+                    ready=ready, ready_timeout_s=spec.ready_timeout_s, base_url=spec.base_url, log_output=False))
+                self.loads += 1
+            elif not self.client.ready():
+                raise RuntimeError(f"External service {model.service} is not ready; nothing launched")
+            self.client.verify_version()
+            self.kind, self.profile_key = "llm", key
+            return self.client
+        except BaseException:
+            self.close()
+            raise
 
     def ensure(self, kind, *, profile=None, model=None):
         if profile is not None and kind != "llm":
@@ -47,6 +97,8 @@ class ServicePool:
             return self.client if kind == "llm" else self.service.url
         self.close()
         self.stack = ExitStack()
+        from lnab.services.admission import assert_external_stopped
+        assert_external_stopped(self.root, self._services())
         self.stack.enter_context(gpu_lock())
         settings, root = self.settings, self.root
         if model is not None:

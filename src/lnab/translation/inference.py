@@ -8,6 +8,7 @@ import httpx
 from lnab.providers.router import provider_for
 from lnab.providers.safety import CostCapExceeded, ProviderApprovalRequired
 from lnab.storage import data_hash
+from lnab.cache import StaleWork
 
 
 class OutputOverflow(ValueError):
@@ -92,7 +93,11 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
         spec, _ = client.router.spec(role, scope, attempt)
         temperature = spec.sampling.temperature if attempt == 0 else spec.sampling.retry_temperature
         seed = spec.sampling.seed + attempt
-        measured = client.prompt_tokens(request_prompt, text, schema, scope=scope, attempt=attempt)
+        try:
+            measured = client.prompt_tokens(request_prompt, text, schema, scope=scope, attempt=attempt)
+        except StaleWork as exc:
+            ctx.state.set_status(pass_state.unit, pass_state.stage, "STALE", str(exc))
+            raise
         if measured > in_limit or measured + out_limit + budget.reserve > budget.context:
             raise OutputOverflow("Input window exceeds accepted pass ceiling")
         checkpoint = f"attempts/{name}-{attempt}.json"
@@ -110,6 +115,9 @@ def call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=No
                     scope=scope, attempt=attempt, temperature=temperature, seed=seed,
                     call_id=data_hash([pass_state.key, name, attempt, client.provenance(scope, attempt)]))
             except (CostCapExceeded, ProviderApprovalRequired):
+                raise
+            except StaleWork as exc:
+                ctx.state.set_status(pass_state.unit, pass_state.stage, "STALE", str(exc))
                 raise
             except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                 response = {"transport_error": f"{type(exc).__name__}: {exc}",

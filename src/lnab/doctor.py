@@ -158,6 +158,8 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
                    "CONDA_DEFAULT_ENV": "lnab-llm",
                    "LD_LIBRARY_PATH": f"{executable.parent}:{resolve(root, settings.llm.cuda_libraries)}",
                    "CUDA_VISIBLE_DEVICES": "0"}
+        from lnab.services.admission import assert_external_stopped
+        assert_external_stopped(root, registry_path=settings.models_registry)
         with gpu_lock(resolve(root, settings.paths.work)):
             print("Starting Qwen3.5 text/vision service...", flush=True)
             llm_service = Service(llm_args, settings.llm.port, root, out / "llm.log", llm_env)
@@ -223,6 +225,7 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
                 if after > before + 256:
                     raise RuntimeError("GPU not released after Qwen; refusing to start TTS")
             print("Qwen stopped. Starting VieNeu-TTS alone...", flush=True)
+            assert_external_stopped(root, registry_path=settings.models_registry)
             tts_args = [str(tts_python), "-m", "lnab.services.tts_server",
                         "--model", str(resolve(root, settings.tts.model)),
                         "--codec", str(resolve(root, settings.tts.codec)),

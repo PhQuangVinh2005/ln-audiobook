@@ -13,11 +13,164 @@ models:
     sampling: {temperature: 0, retry_temperature: 0.15, seed: 42}
     profile: {batch: 2048, ubatch: 512, threads: 8, cache_k: f16, cache_v: f16, flash_attention: "on"}
 
+  - id: qwen-local-openai
+    provider: local_openai
+    service: llama-9b-adapter
+    model: qwen3.5-9b
+    weights: models/qwen3.5-9b/Qwen3.5-9B-Q4_K_M.gguf
+    weights_sha256: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+    version: 3885219b6810b007914f3a7950a8d1b469d598a5
+    quant: Q4_K_M
+    context_size: 32768
+    max_output: 7168
+    structured_output: json_schema
+    thinking_support: true
+    thinking: false
+    sampling: {temperature: 0, retry_temperature: 0.15, seed: 42}
+    profile: {batch: 2048, ubatch: 512, threads: 8, cache_k: f16, cache_v: f16, flash_attention: "on"}
+
+  - id: qwen38-27b-q3
+    provider: local_openai
+    service: llama-27b
+    model: qwen3.8-27b
+    weights: models/qwen3.8-27b/Qwen3.8-27B-UD-Q3_K_XL.gguf
+    weights_sha256: 7b20f0679da6f5c6ec7971e241630f44fe1e123e5c99bfea90c433268b355723
+    version: 4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+    quant: UD-Q3_K_XL
+    context_size: 32768
+    max_output: 7168
+    structured_output: json_schema
+    thinking_support: true
+    thinking: false
+    sampling: {temperature: 0, retry_temperature: 0.15, seed: 42}
+    profile: {batch: 2048, ubatch: 512, threads: 8, cache_k: f16, cache_v: f16, flash_attention: "on"}
+
 roles:
   analysis: {model: qwen-local, fallback: {mode: off}}
   translation: {model: qwen-local, fallback: {mode: off}}
   refine: {model: qwen-local, fallback: {mode: off}}
   review: {model: qwen-local, fallback: {mode: off}}
+
+services:
+  llama-9b-adapter:
+    dialect: llamacpp
+    base_url: http://127.0.0.1:18081
+    lifecycle: managed
+    ready_timeout_s: 600
+    runtime_manifest:
+      binary_sha256: 0ab9ed6c62d8cce957282b0daf3b3ccb96de1f85711ea8d3a8bfba121210653a
+      build_string: VERIFY_AT_BRINGUP
+    launch:
+      argv:
+        - runtime/llama/llama-b13069/llama-server
+        - --model
+        - "{root}/models/qwen3.5-9b/Qwen3.5-9B-Q4_K_M.gguf"
+        - --alias
+        - qwen3.5-9b
+        - --host
+        - "127.0.0.1"
+        - --port
+        - "18081"
+        - --ctx-size
+        - "32768"
+        - --n-gpu-layers
+        - "99"
+        - --parallel
+        - "1"
+        - --jinja
+        - --reasoning
+        - "off"
+        - --perf
+        - --no-ui
+        - --offline
+        - --batch-size
+        - "2048"
+        - --ubatch-size
+        - "512"
+        - --threads
+        - "8"
+        - --threads-batch
+        - "8"
+        - --cache-type-k
+        - f16
+        - --cache-type-v
+        - f16
+        - --flash-attn
+        - "on"
+        - --fit
+        - "off"
+        - --no-mmproj
+        - --no-context-shift
+        - --no-cache-prompt
+        - --cache-ram
+        - "0"
+        - --reasoning-format
+        - deepseek
+        - --chat-template-kwargs
+        - '{"enable_thinking":false}'
+      env:
+        CUDA_VISIBLE_DEVICES: "0"
+        LD_LIBRARY_PATH: "{root}/runtime/llama/llama-b13069:{root}/runtime/llama/cudart-llama-b13069-bin-ubuntu-cuda-12.8-x64"
+
+  llama-27b:
+    dialect: llamacpp
+    base_url: http://127.0.0.1:18083
+    lifecycle: managed
+    ready_timeout_s: 600
+    runtime_manifest:
+      binary_sha256: 0ab9ed6c62d8cce957282b0daf3b3ccb96de1f85711ea8d3a8bfba121210653a
+      build_string: VERIFY_AT_BRINGUP
+    launch:
+      argv:
+        - runtime/llama/llama-b13069/llama-server
+        - --model
+        - "{root}/models/qwen3.8-27b/Qwen3.8-27B-UD-Q3_K_XL.gguf"
+        - --alias
+        - qwen3.8-27b
+        - --host
+        - "127.0.0.1"
+        - --port
+        - "18083"
+        - --ctx-size
+        - "32768"
+        - --n-gpu-layers
+        - "99"
+        - --parallel
+        - "1"
+        - --jinja
+        - --reasoning
+        - "off"
+        - --perf
+        - --no-ui
+        - --offline
+        - --batch-size
+        - "2048"
+        - --ubatch-size
+        - "512"
+        - --threads
+        - "8"
+        - --threads-batch
+        - "8"
+        - --cache-type-k
+        - f16
+        - --cache-type-v
+        - f16
+        - --flash-attn
+        - "on"
+        - --fit
+        - "off"
+        - --no-mmproj
+        - --no-context-shift
+        - --no-cache-prompt
+        - --cache-ram
+        - "0"
+        - --reasoning-format
+        - deepseek
+        - --chat-template-kwargs
+        - '{"enable_thinking":false}'
+      env:
+        CUDA_VISIBLE_DEVICES: "0"
+        LD_LIBRARY_PATH: "{root}/runtime/llama/llama-b13069:{root}/runtime/llama/cudart-llama-b13069-bin-ubuntu-cuda-12.8-x64"
 
 # Examples ONLY — verify model IDs/limits/capabilities/prices/data terms before use.
 # Add an entry under models, verify it, obtain explicit user consent, then map a role.

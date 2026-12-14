@@ -176,3 +176,17 @@ Full numeric tables, budget ceilings, projection assumptions and limitations are
 in `docs/V5.md` and `docs/DECISIONS.md`. Private logs, outputs and selection live
 under ignored `work/v5/`. Production 8k defaults and frozen A2 baselines were not
 changed; future v2 stages must load the validated separate context selection.
+
+## V3.1 additive services engineering — 2026-12-14
+
+No package, runtime, model or driver was installed or replaced during Step 1.
+Existing three environment locks remain applicable; all three `pip check` runs
+pass. Ruff is still **0.14.2**. The new optional `local-tokenizer` extra pins
+transformers **4.57.6**, matching the known version, but is not installed in the
+orchestrator. Its loader is local-files-only and disables remote custom code.
+vLLM is mock-tested only; no `lnab-vllm` environment was created.
+
+New service declarations reference the existing b13069 binary SHA256 and
+intentionally blocked live build strings. Verifying those strings and accepting
+the approved 27B GGUF require the separate disk/GPU gate and actual bring-up.
+Neither model loading nor new asset downloading occurred in Step 1.

@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import hashlib
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -126,7 +127,8 @@ def gpu_lock(work: Path | None = None):
 
 
 class Service:
-    def __init__(self, args: list[str], port: int, cwd: Path, log: Path, env: dict | None = None):
+    def __init__(self, args: list[str], port: int, cwd: Path, log: Path, env: dict | None = None,
+                 *, ready=None, ready_timeout_s=240, base_url=None, log_output=True):
         self.args, self.port, self.cwd, self.log = args, port, cwd, log
         self.env = {**os.environ, **(env or {})}
         self.process: subprocess.Popen | None = None
@@ -134,37 +136,54 @@ class Service:
         self.before: dict | None = None
         self.after: dict | None = None
         self.output = None
+        self.ready, self.ready_timeout_s = ready, ready_timeout_s
+        self.base_url, self.log_output = base_url, log_output
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        return self.base_url or f"http://127.0.0.1:{self.port}"
 
     def __enter__(self):
-        with socket.socket() as sock:
-            if sock.connect_ex(("127.0.0.1", self.port)) == 0:
-                raise RuntimeError(f"Port {self.port} already in use; refusing to reuse another service")
+        from lnab.services.admission import assert_external_stopped
+        assert_external_stopped(self.cwd)
+        if self.base_url:
+            try:
+                with socket.create_connection((urlsplit(self.base_url).hostname, self.port), timeout=2):
+                    raise RuntimeError(f"Port {self.port} already in use; refusing to reuse another service")
+            except ConnectionRefusedError:
+                pass
+        else:
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", self.port)) == 0:
+                    raise RuntimeError(f"Port {self.port} already in use; refusing to reuse another service")
         self.before = gpu_memory()
-        self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.output = self.log.open("w")
+        if self.log_output:
+            self.log.parent.mkdir(parents=True, exist_ok=True)
+            self.output = self.log.open("w")
         start = time.perf_counter()
         parent_pid = os.getpid()
         try:
             self.process = subprocess.Popen(self.args, cwd=self.cwd, env=self.env,
-                                            stdout=self.output, stderr=subprocess.STDOUT,
+                                            stdout=self.output if self.log_output else subprocess.DEVNULL,
+                                            stderr=subprocess.STDOUT,
                                             start_new_session=True,
                                             pass_fds=(_GPU_LOCK_FD,) if _GPU_LOCK_FD is not None else (),
                                             preexec_fn=lambda: _parent_death_signal(parent_pid))
-            with httpx.Client(trust_env=False, timeout=2) as client:
-                deadline = time.monotonic() + 240
+            with httpx.Client(base_url=self.url, trust_env=False, timeout=2) as client:
+                deadline = time.monotonic() + self.ready_timeout_s
                 while time.monotonic() < deadline:
                     if self.process.poll() is not None:
                         raise RuntimeError(f"Service exited ({self.process.returncode}); see {self.log}")
                     try:
-                        response = client.get(self.url + "/health")
-                        if response.status_code == 200 and response.json().get("status") == "ok":
+                        if self.ready is None:
+                            response = client.get(self.url + "/health")
+                            healthy = response.status_code == 200 and response.json().get("status") == "ok"
+                        else:
+                            healthy = self.ready(client)
+                        if healthy:
                             self.load_seconds = time.perf_counter() - start
                             return self
-                    except (httpx.HTTPError, ValueError):
+                    except (httpx.HTTPError, ValueError, KeyError, TypeError):
                         pass
                     time.sleep(0.25)
             raise RuntimeError(f"Service health timeout; see {self.log}")

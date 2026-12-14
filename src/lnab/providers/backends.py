@@ -53,6 +53,27 @@ class LocalProvider:
         return {**response, "cost": "0", "provider": "llamacpp"}
 
 
+class LocalOpenAIProvider:
+    """Free local transport; paid-API credentials/consent/ledger are never bypassed."""
+    def __init__(self, model, pool, root):
+        self.model, self.pool, self.root = model, pool, root
+
+    def client(self):
+        return self.pool.ensure_openai(self.model)
+
+    def token_count(self, text):
+        return self.client().token_count(text)
+
+    def prompt_tokens(self, prompt, payload, schema=None):
+        prompt = adapt_prompt(self.model, prompt, schema or {}, self.root)
+        return self.client().prompt_tokens(prompt, text_payload(payload), schema)
+
+    def request(self, prompt, payload, schema, budget, *, temperature=0, seed=42, **_):
+        result = self.client().request(adapt_prompt(self.model, prompt, schema, self.root),
+            text_payload(payload), schema=schema, max_tokens=budget.output, temperature=temperature, seed=seed)
+        return {**result, "cost": "0", "provider": "local_openai"}
+
+
 class APIProvider:
     def __init__(self, model, root, work, ledger, *, transport=None):
         self.model, self.root, self.work, self.ledger, self.transport = model, root, work, ledger, transport

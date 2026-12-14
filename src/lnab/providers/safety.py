@@ -19,7 +19,7 @@ def consent_key(model):
 
 
 def authorize(path, model):
-    if model.provider == "llamacpp":
+    if model.provider in {"llamacpp", "local_openai"}:
         raise ValueError("Local models need no paid-provider approval")
     data = json.loads(path.read_text()) if path.exists() else {}
     data[consent_key(model)] = {"provider": model.provider, "data_policy": model.data_policy,

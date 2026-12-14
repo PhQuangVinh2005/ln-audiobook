@@ -10,6 +10,7 @@ import yaml
 from lnab.config import StrictModel
 from lnab.storage import data_hash, file_hash
 from lnab.services.profiles import LLMProfile
+from lnab.services.specs import ServiceSpec
 
 
 class Sampling(StrictModel):
@@ -25,9 +26,9 @@ class Price(StrictModel):
 
 class Model(StrictModel):
     id: str
-    provider: Literal["llamacpp", "openai_compatible", "anthropic", "gemini"]
+    provider: Literal["llamacpp", "local_openai", "openai_compatible", "anthropic", "gemini"]
     model: str
-    model_name: str
+    model_name: str = ""
     version: str
     context_size: int = Field(ge=2048)
     max_output: int = Field(ge=128)
@@ -42,6 +43,10 @@ class Model(StrictModel):
     cost_per_million: Price | None = None
     data_policy: str | None = None
     verified: bool = False
+    service: str | None = None
+    weights: str | None = None
+    weights_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    quant: str | None = None
 
     @model_validator(mode="after")
     def safe(self):
@@ -49,7 +54,15 @@ class Model(StrictModel):
             raise ValueError("Thinking requested on a model without thinking support")
         if self.max_output + max(256, self.context_size // 16) >= self.context_size:
             raise ValueError("Model output/reserve leave no input budget")
-        if self.provider != "llamacpp":
+        if self.provider == "local_openai":
+            if not self.service or self.base_url is not None:
+                raise ValueError("local_openai requires a service reference, not a model base_url")
+            if self.key_env and not self.key_env.isidentifier():
+                raise ValueError("key_env must name an environment variable")
+            self.model_name = self.model_name or self.model
+        elif not self.model_name:
+            raise ValueError("Legacy/API models require model_name")
+        if self.provider not in {"llamacpp", "local_openai"}:
             if not all((self.base_url, self.key_env, self.cost_per_million, self.data_policy)):
                 raise ValueError("API models require endpoint, key_env, verified prices and data_policy")
             url = urlsplit(self.base_url)
@@ -63,12 +76,25 @@ class Model(StrictModel):
         return LLMProfile(context=self.context_size, purpose="analysis" if self.thinking else "translation",
                           thinking=self.thinking, **self.profile)
 
-    def provenance(self, root):
+    def provenance(self, root, *, service=None):
         result = {"registry_id": self.id, "provider": self.provider, "model": self.model,
                   "model_name": self.model_name, "model_version": self.version,
                   "profile": self.runtime_profile().model_dump(), "structured_output": self.structured_output,
                   "sampling": self.sampling.model_dump(), "max_output": self.max_output}
-        if self.provider != "llamacpp":
+        if self.provider == "local_openai":
+            if service is None:
+                raise ValueError("Local model provenance requires its selected service")
+            result.update(service_id=self.service, served_name=self.model, quant=self.quant,
+                          service=service.provenance(root))
+            if self.weights:
+                path = root / self.weights
+                if not path.is_file():
+                    raise ValueError("Configured local weights are unavailable")
+                digest = file_hash(path)
+                if self.weights_sha256 and digest != self.weights_sha256:
+                    raise ValueError("Local weights differ from their pinned SHA256")
+                result["weights_sha256"] = digest
+        elif self.provider != "llamacpp":
             result.update(base_url=self.base_url, data_policy=self.data_policy, verified=self.verified,
                           cost_per_million=self.cost_per_million.model_dump(mode="json"))
         if self.provider == "llamacpp" and (root / self.model).is_file():
@@ -106,6 +132,7 @@ class Role(StrictModel):
 class Registry(StrictModel):
     models: list[Model]
     roles: dict[str, Role]
+    services: dict[str, ServiceSpec] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def references(self):
@@ -117,6 +144,8 @@ class Registry(StrictModel):
         if any(r.model not in ids or r.fallback.model and r.fallback.model not in ids
                for r in self.roles.values()):
             raise ValueError("Role references an unknown model ID")
+        if any(m.provider == "local_openai" and m.service not in self.services for m in self.models):
+            raise ValueError("Local model references an unknown service")
         return self
 
     def entry(self, model_id):
@@ -124,9 +153,13 @@ class Registry(StrictModel):
 
     def fingerprint(self, role, root):
         selected = self.roles[role]
-        return {"primary": self.entry(selected.model).provenance(root),
+        def provenance(mid):
+            model = self.entry(mid)
+            return model.provenance(root, service=self.services[model.service]) if model.provider == "local_openai" else (
+                model.provenance(root))
+        return {"primary": provenance(selected.model),
                 "fallback_policy": selected.fallback.model_dump(mode="json"),
-                "fallback": self.entry(selected.fallback.model).provenance(root)
+                "fallback": provenance(selected.fallback.model)
                 if selected.fallback.mode != "off" and selected.fallback.model else None}
 
 
