@@ -8,7 +8,7 @@ from lnab.storage import data_hash
 from lnab.translation.contracts import STRING, array_schema, enum_schema, object_schema
 from lnab.translation import formatting, rich
 
-T1_VERSION, G1_VERSION = 4, 1
+T1_VERSION, G1_VERSION = 4, 2
 
 
 def discovery_schema(ids, registry):
@@ -21,10 +21,23 @@ def discovery_schema(ids, registry):
     return object_schema({"terms": array_schema(term, 32)})
 
 
-def decision_schema(ids):
-    decision = object_schema({"vi": STRING, "keep_english": enum_schema(("yes", "no")),
-        "match": enum_schema(("literal", "sense")), "forbidden": array_schema(STRING, 8), "reason": STRING})
-    return object_schema({"decisions": object_schema({tid: decision for tid in ids})})
+def decision_schema(terms, policy=None):
+    # Real G1 encodes generic category rules, never a human translation list.
+    decisions = {}
+    for term in terms:
+        if isinstance(term, str):
+            tid, keep, modes = term, None, ("literal", "sense")
+        else:
+            tid = term["id"]
+            keep = policy["categories"][term["category"]] in {"keep_english", "keep_verbatim"}
+            modes = ("literal",) if term["category"] == "screen_text" else (
+                ("sense",) if term["ordinary_meaning"] == "yes" else ("literal", "sense"))
+        decisions[tid] = object_schema({
+            "vi": enum_schema(term["source"]) if keep else {**STRING, "minLength": 1, "maxLength": 240},
+            "keep_english": enum_schema(("yes",) if keep else ("no",) if keep is False else ("yes", "no")),
+            "match": enum_schema(modes), "forbidden": array_schema({**STRING, "maxLength": 180}, 8),
+            "reason": {**STRING, "minLength": 1, "maxLength": 480, "pattern": r"[^\r\n]{1,480}"}})
+    return object_schema({"decisions": object_schema(decisions)})
 
 
 def helpers(rows):
@@ -125,13 +138,16 @@ def validate_decisions(data, terms, policy):
         value = data["decisions"][term["id"]]
         keep = policy["categories"][term["category"]] in {"keep_english", "keep_verbatim"}
         if (value["keep_english"] == "yes") != keep or keep != (term["category"] in KEEP):
-            raise ValueError("Decision contradicts the generic category policy")
+            raise ValueError(f"{term['id']}.keep_english: category {term['category']} requires "
+                             f"{'yes' if keep else 'no'}; observed majority never overrides category policy")
         if not value["vi"].strip() or not value["reason"].strip():
             raise ValueError("Decision requires a rendering and reason")
         if keep and value["vi"] not in term["source"]:
             raise ValueError("Kept English must be an attested source form without a Vietnamese gloss")
         if not keep and re.search(r"<[^>]+>|[*`]|(?:^|\s)_[^_]+_", value["vi"]):
             raise ValueError("A glossary rendering must be plain text, not added markup")
+        if not keep and value["vi"].casefold() in {s.casefold() for s in term["source"]}:
+            raise ValueError(f"{term['id']}.vi: category {term['category']} requires Vietnamese, not unchanged source English")
         if term["ordinary_meaning"] == "yes" and term["category"] != "screen_text" and value["match"] != "sense":
             raise ValueError("Ordinary-word ambiguity requires sense matching")
         if term["category"] == "screen_text" and value["match"] != "literal":

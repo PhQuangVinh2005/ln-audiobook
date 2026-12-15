@@ -2380,3 +2380,26 @@ dependency checks. The CPU replay reconstructs 20 model-discovered registry
 terms from 12 successful windows plus 2 separate recovery projections, reaches
 `ch003-w004`, and makes **zero generation calls**. New isolated run:
 `v33-v01-glossary-v4-20261215`. No gold/manual glossary entry was introduced.
+
+G1 stopped at **14:21:33 +07** after three attempts in the same decision window.
+The model returned `keep_english: yes` for a concept and an unchanged English
+rendering for a category the generic policy requires translated, citing the
+observed V3.2 majority. The validator refused to publish, so no automatic
+glossary or translation output exists from that attempt. This is a real model
+policy error, not a validator defect; the observed-majority seed remains
+evidence only.
+
+G1 version 2 moves the generic category rule into the generation schema:
+kept-English categories allow only attested source forms with `keep_english:
+yes`; translated categories require a Vietnamese rendering with
+`keep_english: no`; screen text stays literal-only and ordinary-word ambiguity
+stays sense-only. No Vietnamese value is supplied or forced — every rendering
+remains the model's choice — and no book term is hardcoded. Reason text is
+bounded to one 480-character line, and validation messages name the field and
+state that an observed majority never overrides policy.
+
+The **99-file** fourth workspace is retained at `work/v3.3-attempt-04/`
+unchanged. Completed discovery and its successful T1 windows are reused after
+frozen/prompt/policy/model identity checks; failed G1 responses remain negative
+and are not imported. All 8,659 protected V3.2 records still match, and no
+translation, P7 or promotion ran.

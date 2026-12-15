@@ -118,7 +118,7 @@ def _decide(ctx, phase, inputs, baseline, policy, existing, discovered, prompt):
                 "contexts": [{"id": sid, "en": index[sid]["text"],
                               "v32": formatting.plain(baseline[sid])} for sid in term["evidence"][:4]]})
         try:
-            response = call(state, name, prompt, payload, terminology.decision_schema([t["id"] for t in selected]),
+            response = call(state, name, prompt, payload, terminology.decision_schema(selected, policy),
                 profile=ctx.profile, validator=lambda data: terminology.validate_decisions(data, selected, policy),
                 resume_validation_batch=False)
         except OutputOverflow:

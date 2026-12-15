@@ -289,13 +289,27 @@ def test_g1_routes_by_generic_policy_not_a_gold_list(category):
              "match": "literal", "forbidden": [], "reason": "Follow this fake category."}
     data = {"decisions": {"term_fake": value}}
     validate_schema(data, terminology.decision_schema(["term_fake"]))
+    constrained = terminology.decision_schema([term], policy)
+    validate_schema(data, constrained)
+    incorrect = copy.deepcopy(data)
+    incorrect["decisions"]["term_fake"]["keep_english"] = "no" if keep else "yes"
+    with pytest.raises(ValueError):
+        validate_schema(incorrect, constrained)
+    incorrect = copy.deepcopy(data)
+    incorrect["decisions"]["term_fake"]["reason"] = "thinking\n"+"long "*200
+    with pytest.raises(ValueError):
+        validate_schema(incorrect, constrained)
     terminology.validate_decisions(data, [term], policy)
     if keep:
         value["vi"] = "Nimbus Grid (lưới mây)"
+        with pytest.raises(ValueError):
+            validate_schema(data, constrained)
         with pytest.raises(ValueError, match="without a Vietnamese gloss"):
             terminology.validate_decisions(data, [term], policy)
     else:
         term["ordinary_meaning"] = "yes"
+        with pytest.raises(ValueError):
+            validate_schema(data, terminology.decision_schema([term], policy))
         with pytest.raises(ValueError, match="sense matching"):
             terminology.validate_decisions(data, [term], policy)
         value["match"] = "sense"
