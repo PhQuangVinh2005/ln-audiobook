@@ -2460,3 +2460,12 @@ The existing run/event stream is resumed. A legitimate policy change since the
 original submission requires a **new explicit request** (new idempotency key)
 for the same run, never a hand edit of the historical job row. Stop after
 volume 1; do not start volume 2.
+
+V3.4 launched after pushing implementation `7a8675e` and the watchdog pause
+refinement `87469a9`. Because config/policy changed legitimately during V3.3, a
+new explicit queue request (job `1f1c605b98d74d5f98abeb457b7c4f8c`) resumes the
+same private run/event stream instead of hand-editing the historical job row.
+Admission: 662 MiB used / 15,246 MiB free, desktop-only contexts, 86 GB free.
+Worker `lnab-v34.service` and watchdog `lnab-v34-watchdog.service` are active.
+Chapter 1–3 cached work made zero calls after restart; the trace resumed at
+chapter 4. Results remain pending; stop after volume 1.
