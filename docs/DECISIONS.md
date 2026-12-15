@@ -2403,3 +2403,12 @@ unchanged. Completed discovery and its successful T1 windows are reused after
 frozen/prompt/policy/model identity checks; failed G1 responses remain negative
 and are not imported. All 8,659 protected V3.2 records still match, and no
 translation, P7 or promotion ran.
+
+G1 version-2 continuation launched: `v33-v01-glossary-v5-20261215`, unit
+`lnab-v33.service`, trace start **2026-12-15T14:30:58.208+07:00**. Completed
+T1 for chapters 1–3 is reused with **zero discovery regeneration calls**
+(20 model-discovered terms: brand 1, command 2, concept 7, screen text 6,
+skill 1, software 3). The first new request is the policy-constrained G1
+window at 4,104 input tokens; admission 662 MiB used / 15,246 MiB free.
+All 8,659 protected V3.2 records remain unchanged. No P7/promotion runs, and
+results remain pending until the worker writes its own report.
