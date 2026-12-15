@@ -2290,3 +2290,12 @@ Implementation gate: **389 tests pass** in 90.00 s, **Ruff 0.14.2** passes,
 three environment dependency checks pass, and the **175-file exact-index
 privacy/phrase audit** and whitespace review pass. Real model inference has
 not begun at this checkpoint. The 8,659-record V3.2 preservation guard passes.
+
+Real launch after pushing implementation `f4f8fb2`: detached user
+`lnab-v33.service`, new run `v33-v01-glossary-20261215`, trace start
+**2026-12-15T13:10:56.335+07:00**. GPU admission **662 MiB used / 15,246 MiB
+free**, permitted desktop contexts only. The first request is T1 ch001-w001
+(7,855 input tokens); zero E1/E1b/P2/P7 or later-chapter generation calls.
+The post-launch 8,659-record preservation check still passes. Reporting and
+owned-service cleanup belong to the detached worker. Results remain pending;
+do not claim completion or resume another volume/chapter scope.
