@@ -210,6 +210,16 @@ def _supervisor(tmp_path, ops, **kwargs):
                       root=tmp_path, ops=ops, **kwargs)
 
 
+def test_owned_service_identification_requires_this_tree(tmp_path):
+    from lnab.watchdog import is_owned_llama
+    root, work = tmp_path, tmp_path/"work"
+    ours = f"{(root/'runtime/llama/llama-server').resolve()} --model {(root/'models/x.gguf').resolve()}"
+    foreign = "/opt/other/llama-server --model /models/other.gguf"
+    assert is_owned_llama(ours, root, work)
+    assert not is_owned_llama(foreign, root, work)
+    assert not is_owned_llama("python lnab worker", root, work)
+
+
 def test_watchdog_restarts_crashed_worker_and_journals(tmp_path):
     ops = FakeOps([_observation(worker_active=False)])
     supervisor = _supervisor(tmp_path, ops, interval=60)

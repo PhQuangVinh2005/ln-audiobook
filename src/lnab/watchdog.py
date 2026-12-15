@@ -65,10 +65,18 @@ def gpu_compute_foreign(root, hidden=()):
         return "non-desktop" in str(exc)
 
 
-def owned_servers(work):
-    """llama-server processes whose command line references this private work tree."""
+def is_owned_llama(command, root, work):
+    """A llama-server is ours only when its argv references this repo/work tree."""
+    if "llama-server" not in command:
+        return False
+    root, work = str(Path(root).resolve()), str(Path(work).resolve())
+    return root in command or work in command
+
+
+def owned_servers(work, *, root=None):
+    """llama-server processes whose command line references this private tree."""
     found = []
-    needle = str(Path(work).resolve())
+    root = Path(root) if root else Path(work).resolve().parent
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -76,7 +84,7 @@ def owned_servers(work):
             command = (entry/"cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
         except OSError:
             continue
-        if "llama-server" in command and (needle in command or "lnab" in command):
+        if is_owned_llama(command, root, work):
             found.append(int(entry.name))
     return found
 
@@ -117,7 +125,7 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
         "longest_call_s": longest or None, "traceback": traceback,
         "traceback_in_project": bool(traceback and "src/lnab" in traceback),
         "log_oom": any(token in line for line in tail for token in ("MemoryError", "out of memory", "Killed")),
-        "server_active": bool(owned_servers(work)), "server_healthy": service_healthy(port),
+        "server_active": bool(owned_servers(work, root=root)), "server_healthy": service_healthy(port),
         "disk_free_gb": shutil.disk_usage(work).free/1e9, "vram_free_mib": vram_free(),
         "foreign_compute": False if terminal else gpu_compute_foreign(root, hidden=hidden_servers),
         "run_terminal": terminal, "run_status": last.get("status"),
@@ -328,7 +336,7 @@ def default_ops(supervisor):
             supervisor.port = supervisor.port or settings.llm.port
             return observe(supervisor.work, supervisor.run_id, supervisor.unit,
                            port=supervisor.port, root=supervisor.root,
-                           hidden_servers=owned_servers(supervisor.work))
+                           hidden_servers=owned_servers(supervisor.work, root=supervisor.root))
         def terminal(self):
             events = tracing.read_events(supervisor.work/"runs"/supervisor.run_id/"events.jsonl")
             return bool(events and events[-1].get("event") == "run_end"
@@ -337,7 +345,7 @@ def default_ops(supervisor):
             _systemctl("stop", supervisor.state.get("worker_unit", supervisor.unit), timeout=900)
         def stop_owned_servers(self):
             import signal
-            for pid in owned_servers(supervisor.work):
+            for pid in owned_servers(supervisor.work, root=supervisor.root):
                 try:
                     os.kill(pid, signal.SIGTERM)
                 except OSError:
