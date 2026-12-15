@@ -137,6 +137,68 @@ def test_discovery_schema_excludes_descriptions_and_validates_source_and_seed():
         terminology.validate_discovery(bad, rows, baseline, [], {})
 
 
+def test_discovery_allows_explanatory_evidence_but_requires_a_literal_anchor():
+    rows = [{"id": "a", "text": "Nimbus Grid starts.", "styles": []},
+            {"id": "b", "text": "It connects the imaginary library.", "styles": []}]
+    baseline = {"a": "Nimbus Grid khởi động.", "b": "Nó kết nối thư viện giả tưởng."}
+    term = {"ref": "new", "source": ["Nimbus Grid"], "category": "software", "sense": "A fake program",
+            "ordinary_meaning": "no", "first_seen": "a", "evidence": ["a", "b"],
+            "observed": [{"segment": "a", "rendering": "Nimbus Grid"}]}
+    terminology.validate_discovery({"terms": [term]}, rows, baseline, [], {})
+    term["first_seen"], term["evidence"] = "b", ["b"]
+    with pytest.raises(ValueError, match="literal anchor"):
+        terminology.validate_discovery({"terms": [term]}, rows, baseline, [], {})
+
+
+def test_screen_source_artifacts_are_not_silently_normalized():
+    rows = [{"id": "a", "text": "The screen read LINK CON- FIRM.", "styles": []}]
+    baseline = {"a": "Màn hình hiện LINK CON- FIRM."}
+    term = {"ref": "new", "source": ["LINK CONFIRM"], "category": "screen_text", "sense": "A fake screen label",
+            "ordinary_meaning": "no", "first_seen": "a", "evidence": ["a"], "observed": []}
+    with pytest.raises(ValueError, match="source hyphens and spaces"):
+        terminology.validate_discovery({"terms": [term]}, rows, baseline, [], {})
+    term["source"] = ["LINK CON- FIRM"]
+    terminology.validate_discovery({"terms": [term]}, rows, baseline, [], {})
+    assert any(value["surface"] == "LINK CON- FIRM" for value in terminology.helpers(rows))
+
+
+def test_import_only_revalidated_successes_preserves_negative_receipts(tmp_path):
+    from lnab.translation.term_recovery import import_successes
+    from lnab.storage import ArtifactConflict, data_hash
+    old_phase, new_phase = tmp_path/"old", tmp_path/"new"
+    frozen, baseline = synthetic_frozen(old_phase/"frozen")
+    policy, models = auto.category_policy(ROOT), {"analysis": "synthetic"}
+    root = BenchStore(old_phase)
+    root.save("identity.json", {"frozen": data_hash(frozen), "policy": policy, "models": models,
+                                "prompts": {"term_discovery": "old synthetic prompt"}})
+    root.save("glossary-before.json", [])
+    state = BenchStore(old_phase/"t1_discovery")
+    row = frozen["rows"][0]
+    term = {"ref": "new", "source": ["Nimbus Grid"], "category": "software", "sense": "A fake program",
+            "ordinary_meaning": "no", "first_seen": row["id"], "evidence": [row["id"]],
+            "observed": [{"segment": row["id"], "rendering": "Nimbus Grid"}]}
+    request = {"payload": {"segments": [{"id": row["id"], "en": row["text"], "v32": baseline[row["id"]]}],
+                           "registry": {}}}
+    for attempt in (0, 1):
+        state.save(f"requests/ch001-w001-{attempt}.json", request)
+        state.save(f"attempts/ch001-w001-{attempt}.json", {"content": "historical response", "started_at": "ORIGINAL"})
+        state.save(f"outcomes/ch001-w001-{attempt}.json",
+                   {"passed": attempt == 1, "reason": "old rule failed" if attempt == 0 else ""})
+    state.save("calls/ch001-w001.json", {"attempts": 2, "data": {"terms": [term]}})
+    state.save("outcomes/ch002-w001-0.json", {"passed": False, "reason": "do not reinterpret"})
+    before = {p: (file_hash(p), p.stat().st_mtime_ns) for p in old_phase.rglob("*") if p.is_file()}
+    receipt = import_successes(old_phase, new_phase, frozen=frozen, baseline=baseline,
+                               policy=policy, models=models, existing=[])
+    assert list(receipt["successful_units"]) == ["ch001-w001"]
+    imported = BenchStore(new_phase/"t1_discovery")
+    assert imported.read("outcomes/ch001-w001-0.json")["passed"] is False
+    assert imported.read("outcomes/ch002-w001-0.json") is None
+    assert all((file_hash(p), p.stat().st_mtime_ns) == info for p, info in before.items())
+    with pytest.raises(ArtifactConflict, match="mismatch"):
+        import_successes(old_phase, tmp_path/"other", frozen=frozen, baseline=baseline,
+                         policy=policy, models={"analysis": "wrong"}, existing=[])
+
+
 @pytest.mark.parametrize("category", auto.CATEGORIES)
 def test_g1_routes_by_generic_policy_not_a_gold_list(category):
     policy = auto.category_policy(ROOT)

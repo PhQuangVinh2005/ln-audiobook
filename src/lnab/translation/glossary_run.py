@@ -190,6 +190,9 @@ def report(ctx, phase, frozen, entries, result):
     blind = fixed_eval.blind_review(phase/"frozen", {"outputs": {"final": baseline}},
                                    result, phase/"review/blind")
     timing = tracing.write_progress(ctx.work, ctx.run_id, phase/"progress.md", book=ctx.book)
+    reused = BenchStore(phase).read("imports/t1-successes.json")
+    prior_timing = tracing.timings(ctx.work, run_id=reused["source_run_id"], book=ctx.book) if (
+        reused and reused.get("source_run_id")) else None
     repair_store = BenchStore(phase/"translation/p6_checks")
     term_repairs = []
     for name in repair_store.ledger["files"]:
@@ -212,6 +215,7 @@ def report(ctx, phase, frozen, entries, result):
                "markup_rejections": sum("markup" in r.get("error", "").lower() for r in result.get("repair_records", []))},
         "changed_segments": len(changed), "blind": blind, "preservation": preservation,
         "p7_calls": 0, "promotion": False, "approvals": 0,
+        "reused_discovery": reused, "prior_attempt_timings": prior_timing,
         "limitations": ["Known rendering counts use T1/G1 attested variants; unresolved segments are explicit, not presumed consistent.",
             "Sense matches are supplied with sense notes; ordinary meanings are not required to use the series rendering.",
             "Lexical no-regression metrics do not certify meaning/prose or blind-review acceptance."]}
@@ -227,7 +231,9 @@ def report(ctx, phase, frozen, entries, result):
         "## Automatic glossary", "", *table, "", "## No-regression / structural metrics", "",
         json_text(comparisons), "## Term consistency (known variants; unresolved cases explicit)", "",
         json_text(value["consistency"]), "## P6 term checks/repairs", "", json_text(value["p6"]),
-        "## Timings", "", (phase/"progress.md").read_text(), "## Preservation", "",
+        "## Timings", "", (phase/"progress.md").read_text(),
+        "## Prior attempt / reused discovery (historical, not new generation)", "",
+        json_text(prior_timing), "## Preservation", "",
         json_text(preservation), "## Limitations", "", *value["limitations"], ""]))
     return value
 

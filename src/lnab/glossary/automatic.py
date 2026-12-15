@@ -182,6 +182,8 @@ class AutoGlossary:
                    for u in user_entries):
                 continue
             previous = lookup.get(entry["id"])
+            if previous:
+                entry["first_seen"] = previous["first_seen"]
             content = {k: v for k, v in entry.items() if k not in {"version", "history"}}
             if previous and content == {k: v for k, v in previous.items() if k not in {"version", "history"}}:
                 continue

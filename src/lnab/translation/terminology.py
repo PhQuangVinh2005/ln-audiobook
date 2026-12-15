@@ -8,7 +8,7 @@ from lnab.storage import data_hash
 from lnab.translation.contracts import STRING, array_schema, enum_schema, object_schema
 from lnab.translation import formatting, rich
 
-T1_VERSION, G1_VERSION = 1, 1
+T1_VERSION, G1_VERSION = 2, 1
 
 
 def discovery_schema(ids, registry):
@@ -32,7 +32,7 @@ def helpers(rows):
     found = Counter()
     for row in rows:
         found.update(re.findall(r"\b[A-Z][A-Za-z'-]+(?:[ -][A-Z][A-Za-z'-]+){1,4}\b", row["text"]))
-        found.update(re.findall(r"\b[A-Z][A-Z0-9]+(?:[ ][A-Z][A-Z0-9]+){0,5}\b", row["text"]))
+        found.update(re.findall(r"\b[A-Z][A-Z0-9]+(?:[- ]+[A-Z][A-Z0-9]+){0,5}\b", row["text"]))
         found.update(s["text"] for s in rich.spans(row) if len(s["text"].split()) <= 3)
         found.update(q["text"] for q in rich.quotes(row) if len(q["text"].split()) <= 5)
     return [{"surface": value, "count": count} for value, count in found.most_common(40)]
@@ -55,10 +55,16 @@ def validate_discovery(data, rows, baseline, cards, registry):
             raise ValueError("Character names/aliases/personas belong to knowledge cards, not terminology")
         if term["ref"] != "new" and term["ref"] not in registry:
             raise ValueError("Unknown term registry reference")
-        if any(sid not in index or not matched_forms(term, index[sid]["text"]) for sid in term["evidence"]):
-            raise ValueError("Every term evidence ID must literally support a source form/lemma")
-        if term["first_seen"] != min(term["evidence"], key=positions.get):
-            raise ValueError("first_seen must be the earliest cited occurrence")
+        if any(sid not in index for sid in term["evidence"]):
+            raise ValueError("evidence: every ID must belong to the supplied source window")
+        anchors = [sid for sid in term["evidence"] if matched_forms(term, index[sid]["text"])]
+        if not anchors or term["first_seen"] not in anchors:
+            instruction = ("Copy on-screen text exactly, including source hyphens and spaces; do not normalize it."
+                           if term["category"] == "screen_text" else
+                           "Cite at least one literal source occurrence; other evidence may explain its sense.")
+            raise ValueError(f"{term['first_seen']}.source/first_seen evidence: {term['source']!r} lacks a literal anchor. {instruction}")
+        if term["first_seen"] != min(anchors, key=positions.get):
+            raise ValueError("first_seen must be the earliest cited literal occurrence, not explanatory context")
         if any(not any(matched_forms({"source": [s]}, r["text"]) for r in rows) for s in term["source"]):
             raise ValueError("Invented/unattested term or lemma")
         for observed in term["observed"]:

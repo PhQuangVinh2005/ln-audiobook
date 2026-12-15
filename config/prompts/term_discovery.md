@@ -10,8 +10,13 @@ Exclude ordinary descriptive phrases; a description of a person's appearance
 is NOT a term. Candidate helpers are suggestions, never a required/gold list.
 
 Return attested surface forms and useful lemmas, a category, one-line sense,
-the earliest cited segment, supporting IDs, and verbatim Vietnamese rendering
+the earliest cited LITERAL occurrence, supporting IDs, and verbatim Vietnamese rendering
 snippets from the matching V3.2 segments. Do not invent terms or translations.
+At least first_seen must literally contain the term. Other evidence may be
+nearby explanatory context and need not repeat it. Observed rendering snippets
+must come from a segment that literally contains the term, not just its definition.
+For screen_text, COPY THE SOURCE EXACTLY, including hyphens, spaces, case and
+punctuation. Do not silently normalize a spelling or PDF line-wrap artifact.
 List observed variants independently, without deciding which is best yet.
 ordinary_meaning=yes when the word also has ordinary non-series senses.
 Use an existing registry ref for an already known term; use new only for a

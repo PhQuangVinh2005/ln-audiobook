@@ -2299,3 +2299,39 @@ free**, permitted desktop contexts only. The first request is T1 ch001-w001
 The post-launch 8,659-record preservation check still passes. Reporting and
 owned-service cleanup belong to the detached worker. Results remain pending;
 do not claim completion or resume another volume/chapter scope.
+
+### V3.3 T1 contract correction and continuation
+
+The first detached attempt exited at **13:17:20 +07** after three T1 chapter-2
+window-1 validation failures. Successful chapter-1 discovery remains saved;
+G1/P3–P6 did not run. The owned model was released. All **8,659 protected
+file records** remain unchanged; no glossary was published.
+
+Diagnosis: one overly strict validator required every evidence segment to
+repeat the term, incorrectly rejecting nearby definition/explanation evidence.
+Separately, the model normalized an on-screen string's extracted hyphen/space
+form, violating the user's verbatim-source policy. The latter is a real model
+contract error, not permission to normalize the source silently.
+
+T1 contract version 2 requires a literal first occurrence/evidence anchor but
+allows additional explanatory evidence. Observed V3.2 snippets remain literally
+grounded. Error feedback/prompt now specify the offending fields and exact
+screen-source preservation. Generic ALL-CAPS suggestions retain hyphen/space
+artifacts. No term values are manually substituted or forced.
+
+The user says Continue. A new isolated attempt may reuse ONLY successful T1
+units after matching source/model/policy/existing-glossary fingerprints and
+revalidation. Imported receipt bytes, negative outcomes and historical timing
+remain unchanged and explicitly attributed; failed-only calls are not promoted.
+The failed workspace is archived before the new run. New/changed glossary
+first_seen preserves its original first occurrence. Scope and all previous
+no-P7/promotion/approval/later-chapter constraints remain unchanged.
+
+Continuation validation: **392 tests pass** in 89.80 s; pinned Ruff **0.14.2**
+and all three dependency checks pass. The failed workspace is retained at
+`work/v3.3-attempt-01/`, all **50 original files** hash/mtime unchanged.
+Four successful chapter-1 T1 units were independently revalidated and imported
+with exact bytes, retaining 211.255 historical request seconds separately.
+No failed-only call became a success. New isolated run ID:
+`v33-v01-glossary-v2-20261215`; original frozen hash/592 targets/75 chunks
+and all 8,659 protected records still match. No generation during recovery.
