@@ -14,7 +14,7 @@ from lnab.glossary.automatic import AutoGlossary, category_policy, matched_forms
 from lnab.providers.router import ModelRouter
 from lnab.services.hardware import preflight
 from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
-from lnab.translation import fixed_eval, formatting, terminology, rich
+from lnab.translation import fixed_eval, formatting, terminology, rich, term_recovery
 from lnab.translation.inference import OutputOverflow, call
 
 VERSION = 1
@@ -68,10 +68,17 @@ def _discover(ctx, phase, inputs, baseline, policy, existing, prompt):
                           "v32": formatting.plain(baseline[r["id"]])} for r in rows]}
         schema = terminology.discovery_schema([r["id"] for r in rows], payload["registry"])
         try:
-            response = call(state, name, prompt, payload, schema, profile=ctx.profile,
-                validator=lambda value: terminology.validate_discovery(
-                    value, rows, baseline, inputs["all_cards"], payload["registry"]),
-                resume_validation_batch=False)
+            recovered = term_recovery.read_recovery(state, name, [r["id"] for r in rows])
+            if recovered:
+                response = {"data": recovered["data"]}
+                terminology.validate_discovery(response["data"], rows, baseline, inputs["all_cards"], payload["registry"])
+                tracing.emit("discovery_recovered", stage="t1_discovery", unit=name, chapter=rows[0]["chapter"],
+                             reason_code=recovered["reason"], cached=True, count=len(response["data"]["terms"]))
+            else:
+                response = call(state, name, prompt, payload, schema, profile=ctx.profile,
+                    validator=lambda value: terminology.validate_discovery(
+                        value, rows, baseline, inputs["all_cards"], payload["registry"]),
+                    resume_validation_batch=False)
         except OutputOverflow:
             if len(rows) == 1:
                 raise
@@ -191,8 +198,8 @@ def report(ctx, phase, frozen, entries, result):
                                    result, phase/"review/blind")
     timing = tracing.write_progress(ctx.work, ctx.run_id, phase/"progress.md", book=ctx.book)
     reused = BenchStore(phase).read("imports/t1-successes.json")
-    prior_timing = tracing.timings(ctx.work, run_id=reused["source_run_id"], book=ctx.book) if (
-        reused and reused.get("source_run_id")) else None
+    prior_timing = [tracing.timings(ctx.work, run_id=run_id, book=ctx.book)
+                   for run_id in reused.get("source_run_ids", [reused.get("source_run_id")]) if run_id] if reused else []
     repair_store = BenchStore(phase/"translation/p6_checks")
     term_repairs = []
     for name in repair_store.ledger["files"]:
@@ -259,6 +266,7 @@ def run(settings, root, work, phase, *, book, series_id, run_id, pool, cancel_ch
     prompts = {name: (root/f"config/prompts/{name}.md").read_text()
                for name in ("term_discovery", "term_decision")}
     identity = {"version": VERSION, "frozen": data_hash(frozen), "policy": policy, "prompts": prompts,
+                "stage_versions": {"t1": terminology.T1_VERSION, "g1": terminology.G1_VERSION},
                 "models": {role: router.fingerprint(role) for role in ("analysis", "translation", "refine")}}
     old = store.read("identity.json")
     if old and old != identity:

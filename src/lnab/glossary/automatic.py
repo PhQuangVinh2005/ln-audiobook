@@ -12,6 +12,7 @@ from lnab.storage import ArtifactConflict, atomic_write, data_hash
 CATEGORIES = ("software", "brand", "system", "command", "skill", "screen_text",
               "concept", "nickname", "insult")
 KEEP = {"software", "brand", "system", "command", "skill", "screen_text"}
+IDENTIFIER_CATEGORIES = {"software", "brand", "system"}
 FIELDS = ("id", "source", "category", "sense", "vi", "keep_english", "match",
           "forbidden", "first_seen", "evidence", "status", "version", "history")
 
@@ -67,7 +68,12 @@ def matched_forms(entry, text):
             r"(?<!\w)"+re.escape(form)+r"(?!\w)", text)))
     tokens = words(text)
     keys = forms_key(entry["source"])
-    found = []
+    # A named program may be the literal stem of a versioned filename:
+    # "Nimbus Grid2044.EXE" is a source occurrence of "Nimbus Grid", but
+    # "Gridiron" is not an occurrence of "Grid". Do not normalize source text.
+    found = list(dict.fromkeys(m[0] for form in entry["source"] for m in (
+        re.finditer(r"(?<!\w)"+re.escape(form)+r"(?=\d[\w.-]*(?!\w))", text, re.I)
+        if entry.get("category") in IDENTIFIER_CATEGORIES else ())))
     for size in sorted({len(k) for k in keys if k}):
         for i in range(len(tokens)-size+1):
             selected = tokens[i:i+size]
@@ -114,8 +120,12 @@ def issues(entry, source, target):
     result = ["forbidden_variant:"+v for v in entry.get("forbidden", []) if contains(target, v)]
     if entry.get("match", "literal") == "literal":
         required = matched if entry.get("category") == "screen_text" else [entry["vi"]]
-        result += ["missing_rendering:"+v for v in required
-                   if not contains(target, v, verbatim=entry.get("category") == "screen_text")]
+        def present(value):
+            if contains(target, value, verbatim=entry.get("category") == "screen_text"):
+                return True
+            return bool(matched_forms({"source": [value], "category": entry["category"]}, target)) if (
+                entry.get("keep_english") and entry.get("category") in IDENTIFIER_CATEGORIES) else False
+        result += ["missing_rendering:"+v for v in required if not present(v)]
     return result
 
 

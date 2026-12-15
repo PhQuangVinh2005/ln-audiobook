@@ -8,7 +8,7 @@ from lnab.storage import data_hash
 from lnab.translation.contracts import STRING, array_schema, enum_schema, object_schema
 from lnab.translation import formatting, rich
 
-T1_VERSION, G1_VERSION = 2, 1
+T1_VERSION, G1_VERSION = 3, 1
 
 
 def discovery_schema(ids, registry):
@@ -65,7 +65,7 @@ def validate_discovery(data, rows, baseline, cards, registry):
             raise ValueError(f"{term['first_seen']}.source/first_seen evidence: {term['source']!r} lacks a literal anchor. {instruction}")
         if term["first_seen"] != min(anchors, key=positions.get):
             raise ValueError("first_seen must be the earliest cited literal occurrence, not explanatory context")
-        if any(not any(matched_forms({"source": [s]}, r["text"]) for r in rows) for s in term["source"]):
+        if any(not any(matched_forms({**term, "source": [s]}, r["text"]) for r in rows) for s in term["source"]):
             raise ValueError("Invented/unattested term or lemma")
         for observed in term["observed"]:
             sid, value = observed["segment"], observed["rendering"]

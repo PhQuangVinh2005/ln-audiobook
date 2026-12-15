@@ -162,6 +162,23 @@ def test_screen_source_artifacts_are_not_silently_normalized():
     assert any(value["surface"] == "LINK CON- FIRM" for value in terminology.helpers(rows))
 
 
+def test_named_software_in_versioned_identifier_is_a_literal_source_occurrence():
+    term = entry(source=["Nimbus Grid"], category="software", vi="Nimbus Grid",
+                 keep_english=True, match="literal", forbidden=[])
+    assert auto.matched_forms(term, "OPEN NIMBUS GRID2044.EXE?") == ["NIMBUS GRID"]
+    assert auto.issues(term, "OPEN NIMBUS GRID2044.EXE?", "OPEN NIMBUS GRID2044.EXE?") == []
+    assert auto.matched_forms(term, "Nimbus Gridiron") == []
+    assert not auto.matched_forms({**term, "category": "concept"}, "Nimbus Grid2044.EXE")
+    rows = [{"id": "a", "text": "OPEN NIMBUS GRID2044.EXE?", "styles": []}]
+    discovery = {"ref": "new", "source": ["Nimbus Grid"], "category": "software",
+        "sense": "A fake program", "ordinary_meaning": "no", "first_seen": "a",
+        "evidence": ["a"], "observed": [{"segment": "a", "rendering": "NIMBUS GRID2044.EXE"}]}
+    terminology.validate_discovery({"terms": [discovery]}, rows, {"a": "OPEN NIMBUS GRID2044.EXE?"}, [], {})
+    screen = {**term, "source": ["OPEN NIMBUS GRID2044.EXE?"], "category": "screen_text"}
+    assert auto.matched_forms(screen, rows[0]["text"]) == [rows[0]["text"]]
+    assert not auto.matched_forms(screen, "OPEN NIMBUS GRID2044.EXE")
+
+
 def test_import_only_revalidated_successes_preserves_negative_receipts(tmp_path):
     from lnab.translation.term_recovery import import_successes
     from lnab.storage import ArtifactConflict, data_hash
@@ -197,6 +214,48 @@ def test_import_only_revalidated_successes_preserves_negative_receipts(tmp_path)
     with pytest.raises(ArtifactConflict, match="mismatch"):
         import_successes(old_phase, tmp_path/"other", frozen=frozen, baseline=baseline,
                          policy=policy, models={"analysis": "wrong"}, existing=[])
+
+
+def test_false_negative_recovery_is_separate_not_a_successful_call(tmp_path):
+    from lnab.translation.term_recovery import recover_identifier_false_negatives, read_recovery
+    from lnab.storage import ArtifactConflict, data_hash
+    old_phase, new_phase = tmp_path/"old", tmp_path/"new"
+    rows = [{"id": "c001-s0001", "text": "OPEN NIMBUS GRID2044.EXE?", "styles": [], "chapter": 1}]
+    frozen, baseline = {"rows": rows, "all_cards": []}, {"c001-s0001": "OPEN NIMBUS GRID2044.EXE?"}
+    policy, models = auto.category_policy(ROOT), {"analysis": "synthetic"}
+    root = BenchStore(old_phase)
+    root.save("identity.json", {"frozen": data_hash(frozen), "policy": policy, "models": models})
+    root.save("glossary-before.json", [])
+    term = {"ref": "new", "source": ["Nimbus Grid"], "category": "software", "sense": "A fake program",
+        "ordinary_meaning": "no", "first_seen": rows[0]["id"], "evidence": [rows[0]["id"]],
+        "observed": [{"segment": rows[0]["id"], "rendering": "NIMBUS GRID2044.EXE"}]}
+    screen = {**term, "source": ["OPEN NIMBUS GRID2044.EXE?"], "category": "screen_text", "observed": []}
+    payload = {"segments": [{"id": rows[0]["id"], "en": rows[0]["text"], "v32": baseline[rows[0]["id"]]}],
+               "registry": {}}
+    old = BenchStore(old_phase/"t1_discovery")
+    for n in range(3):
+        old.save(f"requests/ch001-w001-{n}.json", {"payload": payload,
+            "schema": terminology.discovery_schema([rows[0]["id"]], {})})
+        old.save(f"attempts/ch001-w001-{n}.json", {"content": json.dumps({"terms": [term, screen]}),
+            "finish_reason": "stop", "reasoning": ""})
+        old.save(f"outcomes/ch001-w001-{n}.json", {"passed": False,
+            "reason": "c001-s0001.source/first_seen evidence: ['Nimbus Grid'] lacks a literal anchor"})
+    protected = {p: (file_hash(p), p.stat().st_mtime_ns) for p in old_phase.rglob("*") if p.is_file()}
+    result = recover_identifier_false_negatives(old_phase, new_phase, frozen=frozen, baseline=baseline,
+                                               policy=policy, models=models, existing=[])
+    assert result == ["ch001-w001"]
+    new = BenchStore(new_phase/"t1_discovery")
+    assert new.read("calls/ch001-w001.json") is None
+    assert not (new_phase/"t1_discovery/outcomes").exists()
+    receipt = read_recovery(new, "ch001-w001", [rows[0]["id"]])
+    assert receipt["original_outcome_still_failed"] and receipt["data"]["terms"] == [term, screen]
+    assert all((file_hash(p), p.stat().st_mtime_ns) == value for p, value in protected.items())
+    with pytest.raises(ArtifactConflict, match="mismatch"):
+        recover_identifier_false_negatives(old_phase, tmp_path/"bad", frozen=frozen, baseline=baseline,
+                                           policy=policy, models={"bad": "model"}, existing=[])
+    next(p for p in protected if "outcomes" in str(p)).write_text("edited")
+    with pytest.raises(ArtifactConflict, match="Edited"):
+        read_recovery(new, "ch001-w001", [rows[0]["id"]])
 
 
 @pytest.mark.parametrize("category", auto.CATEGORIES)

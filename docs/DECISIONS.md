@@ -2335,3 +2335,28 @@ with exact bytes, retaining 211.255 historical request seconds separately.
 No failed-only call became a success. New isolated run ID:
 `v33-v01-glossary-v2-20261215`; original frozen hash/592 targets/75 chunks
 and all 8,659 protected records still match. No generation during recovery.
+
+The second attempt stopped at **13:59:17 +07** during T1 chapter-2 window-2,
+after passing the earlier blocker. Its software term occurred as the stem of
+a versioned filename; the strict whole-word matcher falsely rejected it.
+T1 version 3 adds a narrow named software/brand/system numeric-version suffix
+match, never arbitrary alphabetic substrings. Verbatim screen requirements
+remain unchanged, and the isolated root identity includes explicit T1/G1 versions.
+
+The **59-file** second workspace is retained at `work/v3.3-attempt-02/`.
+Five successful T1 units are reused. Chapter-2 window-2 is recovered via a
+separate deterministic projection of an existing complete schema-valid
+response, after full corrected grounding checks and exact source/model/policy/
+baseline agreement. The projection references all original attempt/outcome
+hashes; it is NOT a successful-call receipt or a rewrite of the three negative
+outcomes. Both prior run event streams remain separately timed. No book term
+is manually supplied and no further generation occurs during this recovery.
+All 8,659 protected V3.2 records remain unchanged; no G1/translation ran yet.
+
+Version-3 repair validation: **394 tests pass** in 89.18 s; Ruff **0.14.2**
+and all three dependency checks pass. A guarded CPU probe reaches the next
+new unit `ch002-w003` with **zero generation calls**, replaying five imported
+successes and the distinct corrected-contract recovery. It reconstructs 13
+model-discovered terms, not a supplied gold list. The new isolated run is
+`v33-v01-glossary-v3-20261215`; all original upstream/592-target/75-chunk and
+8,659-record preservation checks remain intact.
