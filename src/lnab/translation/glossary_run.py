@@ -38,7 +38,7 @@ def prepare(ctx, work, phase):
     if not (frozen/"inputs.json").is_file():
         source = literary.saved(ctx, "v2_source", "v2-source")["segments"]
         targets = [r["id"] for r in source if r["chapter"] in {1, 2, 3}]
-        fixed_eval.freeze(ctx, work, frozen, targets)
+        fixed_eval.freeze(ctx, work, frozen, targets, adaptive_glossary=True)
     inputs = BenchStore(frozen).read("inputs.json")
     if set(r["chapter"] for r in inputs["rows"]) != {1, 2, 3}:
         raise ValueError("Frozen glossary run must contain chapters 1–3 only")

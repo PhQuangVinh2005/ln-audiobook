@@ -23,7 +23,7 @@ CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+")
 QUOTES = re.compile(r'“[^”]*”|"[^"]*"|‘[^’]*’', re.S)
 
 
-def freeze(ctx, work, folder, targets):
+def freeze(ctx, work, folder, targets, *, adaptive_glossary=False):
     store = BenchStore(folder)
     if store.read("inputs.json"):
         raise ArtifactConflict("Fixed set already exists; inspect/reuse it, never silently refreeze")
@@ -33,7 +33,7 @@ def freeze(ctx, work, folder, targets):
         raise ValueError("Targets must reference saved source IDs")
     series = work/"series"/ctx.series_id
     knowledge = KnowledgeStore(series).snapshot().load()
-    _, _, glossary = context.load_policy(ctx.root, series)
+    _, _, glossary = context.load_policy(ctx.root, series, adaptive_glossary=adaptive_glossary)
     import yaml
     calques = yaml.safe_load((ctx.root/"config/calques.yaml").read_text()) or []
     inputs = {"version": VERSION, "targets": targets, "rows": [r for r in source if r["id"] in targets],

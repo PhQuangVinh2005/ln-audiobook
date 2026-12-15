@@ -215,21 +215,28 @@ def recent_sentences(history, limit=8):
     return rows[-limit:]
 
 
-def assemble(segments, *, style, style_rules=(), glossary=(), history=(), memory=None):
+def assemble(segments, *, style, style_rules=(), glossary=(), history=(), memory=None,
+             adaptive_glossary=False):
+    """V3.2 production payload unless the isolated V3.3 experiment opts in."""
     text = " ".join(s["plain"] for s in segments)
+    entries = prompt_entries(glossary, text) if adaptive_glossary else [
+        g for g in glossary if any(appears(n, text) for n in g["source"])]
     return {"precedence_and_policy": POLICY, "style": style,
             "approved_style_rules": [r for r in style_rules if r.get("status") == "approved"],
             "segments": segments,
-            "glossary": prompt_entries(glossary, text),
+            "glossary": entries,
             "recent_bilingual_sentences": recent_sentences(history),
             "story_memory": memory or {}, "retrieved_edit_examples": []}
 
 
-def fit(client, prompt, payload, schema):
+def fit(client, prompt, payload, schema, *, require_glossary=False):
     """Drop lowest-priority optional memory; never truncate targets/cards/policy."""
     payload = copy.deepcopy(payload)
     dropped = []
-    for key in ("retrieved_edit_examples", "story_memory", "recent_bilingual_sentences"):
+    keys = ["retrieved_edit_examples", "story_memory", "recent_bilingual_sentences"]
+    if not require_glossary:
+        keys.append("glossary")  # exact V3.2 production budget order
+    for key in keys:
         measured = client.prompt_tokens(prompt, json.dumps(payload, ensure_ascii=False), schema)
         if measured <= client.budget.input:
             return payload, {"prompt_tokens": measured, "dropped": dropped}
@@ -243,11 +250,18 @@ def fit(client, prompt, payload, schema):
     return payload, {"prompt_tokens": measured, "dropped": dropped}
 
 
-def load_policy(root, series):
+def load_policy(root, series, *, adaptive_glossary=False):
     def load(path, default):
         return (yaml.safe_load(path.read_text()) or default) if path.exists() else default
-    # Explicit legacy global terms are user policy too and shadow equivalent auto terms.
+    # Exact V3.2 production policy: explicit legacy terms only. The automatic
+    # V3.3 glossary is an explicit experiment opt-in, never a production input.
     legacy = load(root / "config/glossary.yaml", [])
+    if not adaptive_glossary:
+        # Keep production payload/identity exactly V3.2: the later generic
+        # glossary-policy block is inert here and must not enter P3 style bytes.
+        style = load(root / "config/style.yaml", {})
+        style = {key: value for key, value in style.items() if key != "glossary_policy"}
+        return (style, load(series / "style_rules.yaml", []), legacy)
     adaptive = AutoGlossary(series).resolved()
     adaptive = [e for e in adaptive if not any(
         forms_key(e["source"]).intersection(forms_key(g["source"])) for g in legacy)]

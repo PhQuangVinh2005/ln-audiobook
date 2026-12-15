@@ -11,7 +11,7 @@ from lnab.providers.registry import load_registry
 from lnab.providers.router import ModelRouter
 from lnab.services.hardware import preflight
 from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text, library_lock
-from lnab.translation import literary, pipeline
+from lnab.translation import literary, pipeline, term_drift
 
 
 def archive(root, work, book_id):
@@ -52,6 +52,35 @@ def archive(root, work, book_id):
     return manifest
 
 
+def report_phase(work, run_id):
+    """Private report directory for this run; V3.2 stays the default."""
+    marker = work/"runs"/run_id/"report-phase.json"
+    name = json.loads(marker.read_text())["phase"] if marker.is_file() else "v3.2"
+    if not name.replace("-", "").replace(".", "").isalnum():
+        raise ArtifactConflict("Invalid report phase name")
+    return work/name
+
+
+def _degradations(phase):
+    path = phase/"degradations.json"
+    return json.loads(path.read_text()) if path.is_file() else []
+
+
+def _save_degradations(phase, ctx):
+    rows = getattr(ctx, "degradations", [])
+    if not rows:
+        return _degradations(phase)
+    known = _degradations(phase)
+    signatures = {(r["chapter"], r["stage"], r["unit"], r["kind"], tuple(r["ids"])) for r in known}
+    for row in rows:
+        signature = (row["chapter"], row["stage"], row["unit"], row["kind"], tuple(row["ids"]))
+        if signature not in signatures:
+            known.append(row)
+            signatures.add(signature)
+    atomic_write(phase/"degradations.json", json_text(known))
+    return known
+
+
 def policy_fingerprint(root):
     return {str(p.relative_to(root)): file_hash(p) for p in (root/"config").rglob("*")
             if p.is_file() and p.name != "local.yaml" and not p.name.startswith("local-")}
@@ -80,7 +109,7 @@ def ensure_human_unchanged(store, snapshot):
 def report(ctx, work, run_id, numbers, *, status, blocked=()):
     """Executed by the worker after every chapter, including partial/failed runs."""
     from lnab.translation.fixed_eval import score
-    phase = work/"v3.2"
+    phase = report_phase(work, run_id)
     phase.mkdir(parents=True, exist_ok=True)
     timing = tracing.write_progress(work, run_id, phase/"progress.md", book=ctx.paths.root.name)
     source = literary.saved(ctx, "v2_source", "v2-source")["segments"]
@@ -129,7 +158,32 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
             if row["estimated_hours"] is not None:
                 row["estimated_hours"] += row["segments"]*bootstrap/timing["segments_done"]/3600
                 row["scope"] = "Measured volume-1 E1/E1b request + P2-P7 chapter wall seconds per segment; extrapolation, not guarantee"
+    events = tracing.read_events(work/"runs"/run_id/"events.jsonl")
+    per_chapter = {}
+    for row in events:
+        if row["event"] != "call_end" or not row.get("chapter"):
+            continue
+        bucket = per_chapter.setdefault(str(row["chapter"]), {"calls": 0, "request_s": 0.0,
+            "prompt_tokens": 0, "completion_tokens": 0, "decode_tok_s": []})
+        bucket["calls"] += 1
+        bucket["request_s"] += row.get("duration_s", 0) or 0
+        bucket["prompt_tokens"] += row.get("prompt_tokens", 0) or 0
+        bucket["completion_tokens"] += row.get("completion_tokens", 0) or 0
+        if row.get("decode_tok_s"):
+            bucket["decode_tok_s"].append(row["decode_tok_s"])
+    for bucket in per_chapter.values():
+        values = bucket.pop("decode_tok_s")
+        bucket["decode_median_tok_s"] = sorted(values)[len(values)//2] if values else None
+    incidents = phase/"incidents.md"
+    autofix = phase/"autofix.json"
+    export = phase/"export"/ctx.paths.root.name/f"{ctx.paths.root.name}.vi.md"
     result = {"run_id": run_id, "status": status, "chapters_done": complete, "blocked_chapters": list(blocked),
+        "degradations": _degradations(phase), "per_chapter_calls": per_chapter,
+        "incidents_path": str(incidents) if incidents.is_file() else None,
+        "incidents_tail": incidents.read_text().splitlines()[-40:] if incidents.is_file() else [],
+        "autofix": json.loads(autofix.read_text()) if autofix.is_file() else {"fixes": []},
+        "term_drift": term_drift.summary(work),
+        "volume_export": str(export) if export.is_file() else None,
         "p2_degraded_by_chapter": {n: r["degraded_segments"] for n, r in timing["chapters"].items()},
         "timings": timing, "scores": scores, "unknown_parent_counts": unknown, "parent_units": len(hints),
         "unknown_quote_counts": quote_unknown, "speech_quote_units": len(quote_units),
@@ -147,11 +201,46 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
             "speech_quotes": quote_unknown, "speech_quote_denominator": len(quote_units), "rates": unknown_rates}),
         "", "## Chapter 1–3 vs V3 9B reference", "",
         json_text({"new": comparison and comparison["counts"], "old": reference and reference["scores"]["counts"]}),
+        "", "## Per-chapter calls/tokens (events)", "", json_text(per_chapter),
+        "", "## Degradations (never invented content)", "", json_text(_degradations(phase)),
+        "", "## Incidents and recoveries", "", *(result["incidents_tail"] or ["No incidents recorded."]),
+        "", "## Automatic code fixes", "", json_text(result["autofix"]),
+        "", "## Term drift summary", "", json_text(result["term_drift"]),
+        "", "## Full-volume Markdown export", "", result["volume_export"] or "not written (incomplete run)",
         "", "## Volumes 2–26 projection (no inference authorized)", "", json_text(projection),
         "", "Knowledge remains proposed/provisional. Reading heads/approvals unchanged. No audio.",
         "Lexical flags are not semantic acceptance; paired anchors may be empty. Human review intentionally not required for this run.", ""]
     atomic_write(phase/"report.md", "\n".join(lines))
     return result
+
+
+def volume_export(ctx, phase, numbers):
+    """Deterministic whole-volume Markdown export, chapters in order."""
+    source = literary.saved(ctx, "v2_source", "v2-source")["segments"]
+    parts = []
+    for number in numbers:
+        chapter = json.loads(ctx.paths.path(f"segments/ch{number:03d}.json").read_text())
+        rows = [r for r in source if r["chapter"] == number]
+        output = literary.checked_candidate(ctx, number)
+        parts.append(literary._markdown(chapter["title_en"], rows, output).strip())
+    path = phase/"export"/ctx.paths.root.name/f"{ctx.paths.root.name}.vi.md"
+    atomic_write(path, "\n\n".join(parts) + "\n")
+    return path
+
+
+def _drift(ctx, work, numbers):
+    """Cumulative private observability; reads completed text, never writes state."""
+    source = literary.saved(ctx, "v2_source", "v2-source")["segments"]
+    outputs = {}
+    for number in numbers:
+        job = ctx.state.job(f"ch{number:03d}", "p7_memory")
+        if job and job["status"] == "DONE":
+            try:
+                outputs.update(literary.checked_candidate(ctx, number))
+            except Exception:
+                continue
+    done = sorted({r["chapter"] for r in source if r["id"] in outputs})
+    term_drift.write(work, ctx.paths.root.name, source, outputs, done)
 
 
 def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_check):
@@ -162,7 +251,8 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
            r.fallback.mode != "off" for r in registry.roles.values()):
         raise ValueError("Unattended volume text run requires local thinking-off roles without fallback")
     trace = tracing.Trace(work, run_id, book=book_id)
-    phase = work/"v3.2"
+    phase = report_phase(work, run_id)
+    phase.mkdir(parents=True, exist_ok=True)
     with library_lock(work), trace.active():
         if not (phase/"archive"/book_id/"manifest.json").is_file():
             archive(root, work, book_id)
@@ -203,6 +293,7 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                 if previous and old and old["status"] == "DONE":
                     continue
                 start = perf_counter()
+                ctx.current_chapter = number
                 ctx.failure_context = {"chapter": number, "stage": "p2_analysis", "unit": f"ch{number:03d}"}
                 tracing.emit("chapter_start", chapter=number)
                 pipeline.run(ctx, [number], None, work, action="analyze", explicit=explicit,
@@ -219,7 +310,10 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                     atomic_write(export, literary._markdown(chapter.title_en, rows, output))
                 tracing.emit("chapter_end", chapter=number, status="done", segments=len(chapter.segments),
                              duration_s=perf_counter()-start)
+                _save_degradations(phase, ctx)
+                _drift(ctx, work, numbers)
                 report(ctx, work, run_id, numbers, status="running")
+            volume_export(ctx, phase, numbers)
             tracing.emit("run_end", status="done")
             return report(ctx, work, run_id, numbers, status="done")
         except BaseException as exc:

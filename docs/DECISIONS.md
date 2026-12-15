@@ -2428,3 +2428,35 @@ Therefore the result is reported as mixed, not as a no-regression success;
 no glossary completeness or literary acceptance is claimed. Private evidence,
 report and blind review stay under `work/`; ratings and approvals remain blank.
 Stop here for the user's review.
+
+## V3.4 authorization — finish volume 1 with V3.2 production + self-healing run
+
+The user's final decision makes **V3.2 the production translation
+configuration**; the V3.3 automatic glossary is **not adopted**. Resuming the
+existing private run for volume 1 chapters 4–10 (afterword included as
+production defines it) is authorized: chapters 1–3, E1 and E1b stay cached with
+zero model calls. Text only, one GPU service, no audio, no approvals, no
+promotion of V3.3 outputs, no other volume.
+
+Production now loads **no automatic glossary** and runs **no adaptive term
+checks/repairs**. The V3.3 glossary is an explicit opt-in used only by
+`lnab glossary-run`; its private file/outputs stay untouched, unused. The
+budget fit restores the exact V3.2 drop order (glossary optional last), and the
+inert generic `glossary_policy` block is stripped from production style payloads
+so new chapter identities use V3.2 style bytes. The no-markup P6 repair guard
+remains only for adaptive entries; production P6 is unchanged.
+
+New generic behaviour: per-chapter term-drift observability (no prompts/no
+writes), bounded in-pipeline degradation (`untranslated_failed` with visible
+English, `refine_skipped`, `memory_stale`, one owned-service restart for
+transport errors, existing P2 and P6 policies), a detached watchdog with
+operational restart/pause limits and a visible STATUS, and a two-fix maximum
+headless autofix escalation on a local branch. No fallback invents content and
+none changes successful/cached identities. `work/library.db` is operational
+queue control; SQLite header counters change when the queue opens, so it is
+never claimed byte-identical, while every book/series record remains guarded.
+
+The existing run/event stream is resumed. A legitimate policy change since the
+original submission requires a **new explicit request** (new idempotency key)
+for the same run, never a hand edit of the historical job row. Stop after
+volume 1; do not start volume 2.

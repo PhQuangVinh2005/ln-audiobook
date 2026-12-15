@@ -6,7 +6,7 @@ import shutil
 from lnab.probe import command, gpu_memory
 
 
-def admit_desktop(snapshot):
+def admit_desktop(snapshot, ignore_pids=()):
     allowed = []
     desktop = {"/usr/libexec/gnome-remote-desktop-daemon", "/usr/bin/gnome-shell",
                "/usr/bin/Xwayland", "/usr/bin/ptyxis", "/usr/bin/gnome-terminal-server",
@@ -17,6 +17,8 @@ def admit_desktop(snapshot):
         if len(fields) != 2 or not fields[0].strip().isdigit():
             raise RuntimeError("Cannot identify GPU compute process; refusing launch")
         pid = int(fields[0])
+        if pid in set(ignore_pids):
+            continue
         try:
             executable = str(Path(f"/proc/{pid}/exe").resolve(strict=True))
             args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
@@ -35,12 +37,12 @@ def admit_desktop(snapshot):
     return allowed
 
 
-def preflight(root, required_bytes=0):
+def preflight(root, required_bytes=0, ignore_pids=()):
     snapshot = gpu_memory()
     inspection = command(["nvidia-smi"])
     if inspection["returncode"] != 0:
         raise RuntimeError("nvidia-smi failed; refusing launch")
-    allowed = admit_desktop(snapshot)
+    allowed = admit_desktop(snapshot, ignore_pids=ignore_pids)
     free = shutil.disk_usage(root).free
     if free < required_bytes + 1024**3:
         raise RuntimeError("Insufficient disk for approved asset plus 1 GiB reserve")

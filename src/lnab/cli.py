@@ -164,6 +164,25 @@ def run_control(
 
 
 @app.command()
+def watchdog(
+    run: Annotated[str, typer.Option(help="Private run ID to supervise")],
+    book: Annotated[str, typer.Option(help="Book ID for progress/reporting")],
+    unit: Annotated[str, typer.Option(help="Worker systemd user unit")] = "lnab-v34",
+    interval: Annotated[int, typer.Option(min=10, help="Seconds between checks")] = 60,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Detached supervisor: restart owned work, pause for foreign/disk, bounded autofix."""
+    from lnab.storage import validate_id
+    from lnab.watchdog import Supervisor
+    settings, root = load_config(config)
+    validate_id(run)
+    supervisor = Supervisor(work=work or resolve(root, settings.paths.work), run_id=run,
+                            book=book, unit=unit, root=root, interval=interval)
+    typer.echo(json.dumps(supervisor.run(), indent=2))
+
+
+@app.command()
 def timings(
     run: Annotated[str | None, typer.Option(help="Private run ID")] = None,
     book: Annotated[str | None, typer.Option()] = None,

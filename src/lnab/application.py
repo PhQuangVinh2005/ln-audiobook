@@ -460,7 +460,12 @@ def submit_volume_text(book_id, settings, root, work, *, run_id, regenerate=Fals
             "settings": settings.model_dump(), "root": str(root.resolve()),
             "source_inputs": chapters, "policy_files": policy_fingerprint(root),
             "chapters": ",".join(sorted(chapters, key=int))}
-        job = Queue(work).submit(book_id, request, idempotency_key="volume-text-"+run_id)
+        # A later explicit resume after a legitimate policy/source change is a
+        # NEW request; keep the same private run/event stream but never reuse a
+        # stale idempotency key or mutate the historical job row.
+        key = "volume-text-" + run_id + "-" + data_hash(
+            [request["policy_files"], request["source_inputs"]])[:16]
+        job = Queue(work).submit(book_id, request, idempotency_key=key)
         atomic_write(work/"runs"/run_id/"job.json", json_text({"id": job["id"], "run_id": run_id, "book": book_id}))
         return {key: job[key] for key in ("id", "status", "duplicate")}
 

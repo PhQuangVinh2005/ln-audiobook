@@ -12,7 +12,7 @@ from lnab.cache import BlockedWork, StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.stages.s6_translate import validate_output
 from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
-from lnab.translation import checks, context, formatting, memory
+from lnab.translation import checks, context, formatting, memory, recovery
 from lnab.translation.contracts import STRING, object_schema
 from lnab.translation.inference import OutputOverflow, call, metrics, validate_schema
 from lnab.translation.pass_state import PassState, identity
@@ -53,8 +53,24 @@ def _state(ctx, number, stage, version, inputs, prompts, *, role=None, explicit=
 def _call(state, name, prompt, payload, output_schema, *, role, one=False, validator=None):
     state.ctx.v2_active = (state.unit, state.stage)
     profile = state.ctx.models.registry.entry(state.ctx.models.registry.roles[role].model).runtime_profile()
-    return call(state, name, prompt, payload, output_schema, profile=profile, role=role,
-                validator=validator, max_attempts=1 if one else None)
+    def invoke():
+        return call(state, name, prompt, payload, output_schema, profile=profile, role=role,
+                    validator=validator, max_attempts=1 if one else None)
+    try:
+        return invoke()
+    except ValueError as exc:
+        # Bounded transport recovery: restart only the owned service once per
+        # chapter, then retry the same logical call. Validation errors never
+        # trigger a restart.
+        import re as _re
+        match = _re.fullmatch(r"ch(\d+)", state.unit)
+        chapter = int(match.group(1)) if match else getattr(state.ctx, "current_chapter", None)
+        if chapter is None or not recovery.transport_error(exc):
+            raise
+        if not recovery.restart_owned(state.ctx, chapter=chapter, stage=state.stage,
+                                      unit=state.unit, exc=exc):
+            raise
+        return invoke()
 
 
 def _propose(ctx, series, state, records):
@@ -246,27 +262,41 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                                    all_cards=store.load()["characters"])
 
         def translate_chunk(selected, label, scene_memory):
+            ids = [r["id"] for r in selected]
+
+            def fallback(stage, exc):
+                """Split, then keep visible English for one still-failing segment."""
+                tracing.emit("split", chapter=number, stage=stage, unit=label)
+                if len(selected) > 1:
+                    middle = len(selected) // 2
+                    translate_chunk(selected[:middle], label + "a", scene_memory)
+                    translate_chunk(selected[middle:], label + "b", scene_memory)
+                    return
+                row = selected[0]
+                final[row["id"]] = recovery.untranslated(row)
+                recovery.degraded(ctx, chapter=number, stage=stage, unit=label,
+                                  kind="untranslated_failed", identifiers=[row["id"]], error=str(exc))
+
             payload = context.assemble([contexts[r["id"]] for r in selected], style=style,
                                       style_rules=style_rules, glossary=glossary, history=history,
                                       memory={**story, "current_scene_so_far": scene_memory})
-            ids = [r["id"] for r in selected]
             try:
                 fitted, fit_stats = context.fit(ctx.models.role("translation"), prompts["draft"], payload, schema(ids))
                 p3.save(f"chunks/{label}.json", {"context": fitted, "budget": fit_stats})
                 d = _call(p4, label, prompts["draft"], fitted, schema(ids), role="translation",
                           validator=lambda data: validate_output(data, ids))["data"]
-                edit_payload = {**fitted, "draft": d}
+            except (OutputOverflow, ValueError) as exc:
+                fallback("p4_draft", exc)
+                return
+            edit_payload = {**fitted, "draft": d}
+            try:
                 edit_payload, _ = context.fit(ctx.models.role("refine"), prompts["refine"], edit_payload, schema(ids))
                 v = _call(p5, label, prompts["refine"], edit_payload, schema(ids), role="refine",
                           validator=lambda data: validate_output(data, ids))["data"]
-            except OutputOverflow:
-                tracing.emit("split", chapter=number, stage="p4_draft", unit=label)
-                if len(selected) == 1:
-                    raise
-                middle = len(selected) // 2
-                translate_chunk(selected[:middle], label + "a", scene_memory)
-                translate_chunk(selected[middle:], label + "b", scene_memory)
-                return
+            except (OutputOverflow, ValueError) as exc:
+                v = dict(d)
+                recovery.degraded(ctx, chapter=number, stage="p5_refine", unit=label,
+                                  kind="refine_skipped", identifiers=ids, error=str(exc))
             draft.update(d)
             refined.update(v)
             checked = check(selected, v)
@@ -337,7 +367,20 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                     "segments": [{"id": r["id"], "en": r["text"], "vi": formatting.markdown(final[r["id"]])}
                                  for r in pending]}
                 local_index = {r["id"]: {**r, "vi": formatting.markdown(final[r["id"]])} for r in pending}
-                filtered = _memory_slice(p7, label, prompts["memory"], mem_payload, local_index)
+                filtered = None
+                try:
+                    filtered = _memory_slice(p7, label, prompts["memory"], mem_payload, local_index)
+                except (ValueError, OutputOverflow) as exc:
+                    recovery.degraded(ctx, chapter=number, stage="p7_memory", unit=label,
+                                      kind="memory_stale", identifiers=[r["id"] for r in pending],
+                                      error=str(exc))
+                if filtered is None:
+                    memories.append({"scene_id": scene["id"], "through": pending[-1]["id"],
+                                     "summary_en": current.get("summary_en", ""),
+                                     "summary_vi": current.get("summary_vi", ""),
+                                     "degraded": "memory_stale"})
+                    pending = []
+                    continue
                 result = filtered["data"]
                 rejected_memory.extend(filtered["rejected"])
                 current = {k: result[k] for k in ("summary_en", "summary_vi")}
@@ -350,7 +393,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
             ctx.state.set_status(p4.unit, "p4_draft", "STALE", "Knowledge changed during V3")
             raise StaleWork("Knowledge changed during V3; outputs retained, explicit regeneration required")
         story = {"previous_chapter": {"chapter": number, "scenes": chapter_summaries},
-                 "proper_nouns": [n for m in memories for n in m["proper_nouns"]][-50:]}
+                 "proper_nouns": [n for m in memories for n in m.get("proper_nouns", [])][-50:]}
         report = {"chapter": number, "segments": len(rows), "chunks": len(chunk_stats),
                   "passes": {p.stage: metrics(p) for p in (p4, p5, p6, p7)},
                   "checks": check_rows, "final_checks": check(rows, final),
@@ -358,9 +401,13 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                   "repairs_accepted": sum(v["accepted"] for r in check_rows for v in r["repairs"]),
                   "draft_kept_segments": sum(len(r["draft_kept"]) for r in check_rows),
                   "rejected_memory_claims": len(rejected_memory),
+                  "degradations": [d for d in getattr(ctx, "degradations", []) if d["chapter"] == number],
                   "chapter_wall_seconds": perf_counter() - started, "automatic_approvals": 0}
         for p, candidate in ((p4, draft), (p5, refined), (p6, final)):
-            p.writer.write(p.path("chapter.vi.md"), _markdown(chapter.title_en, rows, candidate))
+            # A degraded segment has no draft/refine text; keep its visible
+            # English fallback in every candidate file rather than failing.
+            merged = {sid: candidate.get(sid) or final[sid] for sid in (r["id"] for r in rows)}
+            p.writer.write(p.path("chapter.vi.md"), _markdown(chapter.title_en, rows, merged))
         p3.finish({"contexts": contexts, "chunks": chunk_stats})
         p4.finish({"segments": draft, "provenance": ctx.models.fingerprint("translation"), **metrics(p4)})
         p5.finish({"segments": refined, "provenance": ctx.models.fingerprint("refine"), **metrics(p5)})

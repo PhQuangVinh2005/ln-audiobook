@@ -262,10 +262,25 @@ def timings(work, *, run_id=None, book=None):
             "last_event": rows[-1] if rows else None}
 
 
+def watchdog_status(work, run_id):
+    """Optional visible supervisor status written by the detached watchdog."""
+    path = work/"runs"/run_id/"status.json"
+    if not path.is_file():
+        return None
+    try:
+        import json as _json
+        data = _json.loads(path.read_text())
+    except (ValueError, OSError):
+        return None
+    return f"{data.get('status', 'UNKNOWN')} — {data.get('reason', '')[:200]}"
+
+
 def write_progress(work, run_id, destination, *, book):
     report = timings(work, run_id=run_id, book=book)
     atomic_write(destination.with_suffix(".json"), json_text(report))
+    supervisor = watchdog_status(work, run_id)
     lines = ["# Production progress", "", f"Run: {run_id}", f"Status: {report['status']}",
+             *([f"STATUS: {supervisor}"] if supervisor else []),
              f"Start: {report['start_time_local']}", f"Segments: {report['segments_done']}/{report['segments_total']}",
              f"ETA (Asia/Bangkok): {report['eta_local'] or 'unavailable while stopped or before first completed chapter'}", "",
              "| Stage | Wall min | Request min | Calls | Retries | Failures | Splits | Degraded segments | Output tokens | Decode tok/s |",

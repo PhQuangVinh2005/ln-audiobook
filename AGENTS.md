@@ -2,19 +2,20 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V3.3 adaptive automatic glossary, volume 1 chapters 1–3 ONLY**.
-Implement separate T1/G1, automatic private glossary/version updates (no human
-term approval; explicit user entries always win), then isolated frozen-input
-P3–P6 for all 592 segments. No E1/E1b/P2 regeneration, P7, promotion, approvals,
-chapters 4–10, other volumes or audio. V3.2 outputs/heads/identities stay byte-
-identical; freeze its knowledge/P2/P7/story/recent bilingual context. Only the
-glossary changes. Required sense-aware P3 glossary, selective segment STALE
-(never auto-rerun), bounded P6 term repair with no added markup. Category policy
-is generic in config/style.yaml; glossary contents/evidence/history stay private.
-Use measured 27B/32k/q8_0/thinking off, unchanged sampling, one GPU and desktop-
-aware admission, full timestamps. Commit/push generic code/tests/docs only.
-Stop after glossary, consistency, no-regression, timings, changed-only and
-15-passage blind A/B report. See docs/V33.md. No forced gold list.
+Current authorization: **V3.4 finish volume 1 chapters 4–10 with V3.2 production + self-healing**.
+V3.2 is the production configuration; the V3.3 automatic glossary is NOT
+adopted and must never load in production (explicit opt-in only for
+`lnab glossary-run`). Resume the existing run for volume 1 chapters 4–10
+(afterword as production defines it); chapters 1–3/E1/E1b cached with zero
+calls. Text-only whole-volume Markdown; no audio, approvals, promotion, other
+volumes, chapters outside 1–10, paid API or model changes. One GPU service,
+desktop admission, full timestamps, detached systemd user services, stop only
+owned processes. Self-healing is bounded: transport restart, P4 split/visible
+English marker, P5 draft kept, P2/P6 policies preserved, P7 previous memory;
+watchdog restarts/pauses with limits; at most two local autofix branches.
+STALE is never auto-rerun; successful/cached identities stay unchanged.
+Commit/push generic code/tests/docs only; private glossary/outputs stay ignored.
+See docs/V34.md and docs/V33.md.
 Previous status: **V3.2 chapters 1–3 complete; worker/model stopped**.
 The latest user request authorizes read-only review/comparison of the new
 chapters against archived 9B candidates. No further inference, edits, approvals
