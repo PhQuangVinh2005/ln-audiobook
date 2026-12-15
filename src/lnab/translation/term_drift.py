@@ -54,7 +54,10 @@ def _t1_terms(work):
         data = json.loads(path.read_text())
     except (ValueError, OSError):
         return []
-    return data.get("terms", [])
+    terms = data.get("terms", [])
+    # The stopped V3.3 discovery receipt stores terms by ID; older fixtures may
+    # store a list. Normalise read-only, never write the receipt.
+    return list(terms.values()) if isinstance(terms, dict) else terms
 
 
 def _renderings(term):

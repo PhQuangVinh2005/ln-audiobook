@@ -71,6 +71,16 @@ def test_production_p3_payload_has_empty_glossary_even_with_auto_file(tmp_path, 
     assert (work/"v3.2/export/school/school.vi.md").is_file()
 
 
+def test_term_drift_accepts_the_id_keyed_v33_receipt(tmp_path):
+    rows = [{"id": "c004-s0001", "chapter": 4, "text": "Nimbus Grid again.", "styles": []}]
+    outputs = {"c004-s0001": "Lưới Mây lại."}
+    (tmp_path/"v3.3/t1_discovery").mkdir(parents=True)
+    (tmp_path/"v3.3/t1_discovery/result.json").write_text(json.dumps({"terms": {"term_fake": {
+        "source": ["Nimbus Grid"], "observed": [{"segment": "c004-s0001", "rendering": "Nimbus Grid"}]}}}))
+    data = term_drift.write(tmp_path, "book", rows, outputs, [4])
+    assert data["terms"]
+
+
 def test_term_drift_is_observability_only(tmp_path):
     rows = [
         {"id": "c001-s0001", "chapter": 1, "text": "Nimbus Grid accelerates.",

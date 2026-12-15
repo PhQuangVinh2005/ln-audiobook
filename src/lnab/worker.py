@@ -121,6 +121,10 @@ def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=Serv
                     status = "QUEUED" if stopping.is_set() and not queue.get(job["id"])["cancel_requested"] else "CANCELLED"
                     queue.finish(job["id"], owner, status, error=str(exc))
                 except Exception as exc:
+                    # Leave a real traceback in the private worker log so the
+                    # watchdog can distinguish a code error from a crash.
+                    import traceback
+                    traceback.print_exc()
                     queue.finish(job["id"], owner, "FAILED", error=f"{type(exc).__name__}: {exc}")
                 finally:
                     done.set()
