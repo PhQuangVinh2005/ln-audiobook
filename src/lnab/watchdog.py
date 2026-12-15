@@ -73,6 +73,17 @@ def is_owned_llama(command, root, work):
     return root in command or work in command
 
 
+def llm_service_port(settings, root):
+    """The managed service's real port, not the legacy settings.llm fallback."""
+    try:
+        from lnab.providers.registry import load_registry
+        registry = load_registry(Path(root)/settings.models_registry)
+        entry = registry.entry(registry.roles["translation"].model)
+        return registry.services[entry.service].port
+    except Exception:
+        return settings.llm.port
+
+
 def owned_servers(work, *, root=None):
     """llama-server processes whose command line references this private tree."""
     found = []
@@ -333,7 +344,7 @@ def default_ops(supervisor):
         disk_min_gb = 5.0
         def observe(self):
             settings, _ = load_config(supervisor.root/"config/default.yaml")
-            supervisor.port = supervisor.port or settings.llm.port
+            supervisor.port = supervisor.port or llm_service_port(settings, supervisor.root)
             return observe(supervisor.work, supervisor.run_id, supervisor.unit,
                            port=supervisor.port, root=supervisor.root,
                            hidden_servers=owned_servers(supervisor.work, root=supervisor.root))

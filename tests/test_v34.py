@@ -210,6 +210,16 @@ def _supervisor(tmp_path, ops, **kwargs):
                       root=tmp_path, ops=ops, **kwargs)
 
 
+def test_watchdog_uses_the_managed_service_port_not_legacy_llm_port():
+    from lnab.config import load_config
+    from lnab.providers.registry import load_registry
+    from lnab.watchdog import llm_service_port
+    settings, _ = load_config(ROOT/"config/default.yaml")
+    registry = load_registry(ROOT/settings.models_registry)
+    entry = registry.entry(registry.roles["translation"].model)
+    assert llm_service_port(settings, ROOT) == registry.services[entry.service].port
+
+
 def test_owned_service_identification_requires_this_tree(tmp_path):
     from lnab.watchdog import is_owned_llama
     root, work = tmp_path, tmp_path/"work"
