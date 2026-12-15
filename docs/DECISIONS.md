@@ -2186,3 +2186,20 @@ It reached chapter 2 without E1/E1b or chapter-1 generation. Shared progress/CLI
 resume ETA: **2026-12-15T14:50:48.757+07:00**, roughly 7 h 57 min, extrapolated
 from the completed chapter-1 rate (15.8804 P2–P7 wall seconds/segment).
 This is not a quality/completion claim; the same detached volume-1 run continues.
+
+### Latest scope reduction — stop after chapter 3
+
+The user now directs the running job to finish chapter 3, then terminate for
+later review/comparison. This supersedes permission to continue chapters 4–10.
+The current inference is not interrupted. A detached user-systemd event watcher
+is armed to request the existing safe pause immediately on the chapter-3
+completion checkpoint (after P7, preservation checks and Markdown export).
+It observes actual filesystem events, not an estimated completion-time timer;
+the drained worker then releases only its owned service. The pause marker is
+retained, and no automatic resume or review/comparison is authorized.
+
+The private operational controller was tested CPU-only for no premature pause,
+chapter-completion triggering, real inotify delivery, waiting for owned-service
+release, and zero later-chapter calls. Ruff 0.14.2 passes for the controller.
+No production stage/prompt/model identity, sampling, inference receipt, source,
+human decision or running pipeline code was changed to install this stop.
