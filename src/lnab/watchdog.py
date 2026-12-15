@@ -100,7 +100,9 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
     log = work/"v3.4/worker.log"
     tail = log.read_text(errors="replace").splitlines()[-200:] if log.is_file() else []
     traceback = "\n".join(tail[-80:]) if any("Traceback (most recent call last)" in line for line in tail) else None
-    terminal = last.get("event") == "run_end"
+    pause = work/"runs"/run_id/"pause"
+    paused = pause.is_file() and pause.read_text().strip() == "requested"
+    terminal = last.get("event") == "run_end" and last.get("status") == "done"
     chapter = None
     for row in reversed(events):
         if row["event"] == "chapter_start":
@@ -118,13 +120,14 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
         "server_active": bool(owned_servers(work)), "server_healthy": service_healthy(port),
         "disk_free_gb": shutil.disk_usage(work).free/1e9, "vram_free_mib": vram_free(),
         "foreign_compute": False if terminal else gpu_compute_foreign(root, hidden=hidden_servers),
-        "run_terminal": terminal, "run_status": last.get("status") if terminal else None,
+        "run_terminal": terminal, "run_status": last.get("status"),
+        "paused": paused,
         "chapter": chapter, "last_event": last.get("event"),
     }
 
 
 def classify(obs, *, disk_min_gb=5.0, idle_hung_s=900):
-    if obs["run_terminal"]:
+    if obs["run_terminal"] or obs.get("paused"):
         return None
     if obs["foreign_compute"]:
         return "external_gpu_process"
@@ -136,7 +139,7 @@ def classify(obs, *, disk_min_gb=5.0, idle_hung_s=900):
         return "oom"
     if not obs["worker_active"]:
         return "crashed"
-    expect_server = obs["active_call_age_s"] is not None or (obs["heartbeat_age_s"] or 0) < 300
+    expect_server = obs["active_call_age_s"] is not None and obs["active_call_age_s"] > 30
     if expect_server and (not obs["server_active"] or not obs["server_healthy"]):
         return "server_down"
     if obs["active_call_age_s"] is not None:
@@ -328,7 +331,8 @@ def default_ops(supervisor):
                            hidden_servers=owned_servers(supervisor.work))
         def terminal(self):
             events = tracing.read_events(supervisor.work/"runs"/supervisor.run_id/"events.jsonl")
-            return bool(events and events[-1].get("event") == "run_end")
+            return bool(events and events[-1].get("event") == "run_end"
+                        and events[-1].get("status") == "done")
         def stop_worker(self):
             _systemctl("stop", supervisor.state.get("worker_unit", supervisor.unit), timeout=900)
         def stop_owned_servers(self):

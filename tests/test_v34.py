@@ -163,7 +163,7 @@ def _observation(**overrides):
     ({"disk_free_gb": 1.0}, "disk_low"),
     ({"traceback": "Traceback src/lnab/x.py", "traceback_in_project": True}, "code_error"),
     ({"worker_active": False, "heartbeat_age_s": 5}, "crashed"),
-    ({"server_active": False}, "server_down"),
+    ({"server_active": False, "active_call_age_s": 60}, "server_down"),
     ({"active_call_age_s": 1000, "longest_call_s": 100}, "hung"),
     ({"active_call_age_s": None, "heartbeat_age_s": 1000}, "hung"),
     ({"run_terminal": True}, None),
