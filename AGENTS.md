@@ -2,11 +2,15 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V3.2 volume-1 text run, STOP after chapter 3**.
+Current status: **V3.2 chapters 1–3 complete; worker/model stopped**.
+The latest user request authorizes read-only review/comparison of the new
+chapters against archived 9B candidates. No further inference, edits, approvals
+or chapters 4–10. Private review packet: work/v3.2/review/README.md.
 Latest user limit: finish the in-flight chapter 3 through P7 and Markdown export,
 then terminate the worker/release its owned model; no chapter 4–10 inference.
-A detached chapter-completion stop watcher is armed; see private work/v3.2/CONTROL.md.
-Do not resume beyond chapter 3 or start review/comparison without a new request.
+The stop watcher completed at 09:39 local with zero later-chapter generation;
+both user services are inactive. See private work/v3.2/CONTROL.md.
+Do not resume beyond chapter 3 or approve/revise text without a new request.
 The earlier full-volume production authorization below is limited by this stop.
 All roles use measured qwen38-27b-q3, 32k/q8_0/thinking off; sampling unchanged.
 Explicit rerun from E1/E1b/P2 through P7 is authorized, including STALE work.

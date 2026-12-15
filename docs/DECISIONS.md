@@ -2203,3 +2203,45 @@ chapter-completion triggering, real inotify delivery, waiting for owned-service
 release, and zero later-chapter calls. Ruff 0.14.2 passes for the controller.
 No production stage/prompt/model identity, sampling, inference receipt, source,
 human decision or running pipeline code was changed to install this stop.
+
+### Stop verified and read-only comparison authorized
+
+Chapter 3 finished and the owned model was released at
+**2026-12-15T09:39:32.548+07:00**. Both user units are inactive/successful.
+Chapters 1–3 have **592/592** segments through P7/export. The durable stop
+receipt verifies **zero later-chapter generation calls**. The terminal queue
+CANCELLED / run paused labels reflect the requested stop; do not automatically
+resume the remaining volume.
+
+The user's next request authorizes review/comparison of this saved output.
+Private `work/v3.2/review/` contains full chapter side-by-sides (archived V3
+9B final, new 27B draft, P5 and final), **30 unrated randomized A/B passages**,
+cross-context scores, residual evidence and unblinded assistant observations.
+Original V3/V3.1 blind reviews and ratings are retained, not overwritten.
+This work creates **zero inference calls, approvals, edits or production writes**.
+
+On identical 592-segment source: quote alignment **172/320 → 318/320**; italic
+alignment **124/215 → 201/215**; leaked markers **37 → 0**; CJK-leakage
+segments **5 → 0**. Merged font runs and empty anchors are not equated with
+missing translated words. The old reference counts and coverage reproduce
+exactly. Since E1/P2/P3 changed, this is not a controlled model-only ablation.
+Both candidates were scored under both saved contexts: hard flags **191/40**
+under old context and **203/27** under new. Address-flag conclusions are
+context-dependent; raw counts are not confirmed semantic errors.
+
+The assistant inspected all **30 residual flagged segments** plus **8 additional
+targeted segments**, not the entire book. The flagged cases comprise 13 genuine
+internal alignment/style-identity problems, 3 approved direct-address deviations
+and 14 likely word-list/number false positives. Further meaning/prose concerns
+remain outside the checker diagnoses. These observations are explicitly
+unblinded, not approved gold; all human A/B ratings remain blank.
+Structural improvement is established, **literary acceptance is not**.
+
+Preservation checks cover **8,619 files** with unchanged hashes and mtimes,
+including book/series state, archive and earlier reviews. Protected human
+knowledge, overrides and reading heads remain intact. Full validation:
+**359 tests pass** in 89.98 s; pinned Ruff 0.14.2 and three dependency checks pass.
+The **167-file exact-index privacy/phrase audit** also passes; only generic
+status/findings documentation is published, never the private comparison text.
+No model, prompt, schema, validator, source, output or chapter-4–10 inference
+change is authorized by this review. Stop for reader review/next instruction.
