@@ -45,6 +45,12 @@ def test_lemma_and_literal_vs_sense_without_forcing_ordinary_meanings():
     assert auto.issues(screen, "It said ACCESS DENIED.", "access denied") == ["missing_rendering:ACCESS DENIED"]
     assert not auto.matched_forms(screen, "They denied access.")
     assert auto.matched_forms({**screen, "source": ["ACCESS DENIED!"]}, "It said ACCESS DENIED!") == ["ACCESS DENIED!"]
+    phrase = {"source": ["prism points"], "category": "concept"}
+    assert auto.matched_forms(phrase, "Prism… points?") == ["Prism… points"]
+    assert auto.matched_forms(phrase, "prism... points") == ["prism... points"]
+    assert not auto.matched_forms(phrase, "Prism. Points are counted later.")
+    assert not auto.matched_forms(phrase, "Prism, points")
+    assert not auto.matched_forms({**phrase, "category": "screen_text"}, "Prism… points")
 
 
 def test_auto_versions_history_and_only_related_segments_become_stale(tmp_path):
@@ -216,7 +222,8 @@ def test_import_only_revalidated_successes_preserves_negative_receipts(tmp_path)
                          policy=policy, models={"analysis": "wrong"}, existing=[])
 
 
-def test_false_negative_recovery_is_separate_not_a_successful_call(tmp_path):
+@pytest.mark.parametrize("case", ["identifier", "ellipsis"])
+def test_false_negative_recovery_is_separate_not_a_successful_call(tmp_path, case):
     from lnab.translation.term_recovery import recover_identifier_false_negatives, read_recovery
     from lnab.storage import ArtifactConflict, data_hash
     old_phase, new_phase = tmp_path/"old", tmp_path/"new"
@@ -224,12 +231,17 @@ def test_false_negative_recovery_is_separate_not_a_successful_call(tmp_path):
     frozen, baseline = {"rows": rows, "all_cards": []}, {"c001-s0001": "OPEN NIMBUS GRID2044.EXE?"}
     policy, models = auto.category_policy(ROOT), {"analysis": "synthetic"}
     root = BenchStore(old_phase)
-    root.save("identity.json", {"frozen": data_hash(frozen), "policy": policy, "models": models})
     root.save("glossary-before.json", [])
     term = {"ref": "new", "source": ["Nimbus Grid"], "category": "software", "sense": "A fake program",
         "ordinary_meaning": "no", "first_seen": rows[0]["id"], "evidence": [rows[0]["id"]],
         "observed": [{"segment": rows[0]["id"], "rendering": "NIMBUS GRID2044.EXE"}]}
     screen = {**term, "source": ["OPEN NIMBUS GRID2044.EXE?"], "category": "screen_text", "observed": []}
+    if case == "ellipsis":
+        rows[0]["text"] = "It said OPEN NIMBUS GRID2044.EXE? Then Prism… points?"
+        baseline[rows[0]["id"]] = "OPEN NIMBUS GRID2044.EXE? Rồi điểm lăng kính?"
+        term.update(source=["Prism points"], category="concept", sense="A fake score",
+                    observed=[{"segment": rows[0]["id"], "rendering": "điểm lăng kính"}])
+    root.save("identity.json", {"frozen": data_hash(frozen), "policy": policy, "models": models})
     payload = {"segments": [{"id": rows[0]["id"], "en": rows[0]["text"], "v32": baseline[rows[0]["id"]]}],
                "registry": {}}
     old = BenchStore(old_phase/"t1_discovery")
@@ -249,6 +261,15 @@ def test_false_negative_recovery_is_separate_not_a_successful_call(tmp_path):
     assert not (new_phase/"t1_discovery/outcomes").exists()
     receipt = read_recovery(new, "ch001-w001", [rows[0]["id"]])
     assert receipt["original_outcome_still_failed"] and receipt["data"]["terms"] == [term, screen]
+    from lnab.translation.term_recovery import import_recoveries
+    imported = tmp_path/"projection-next"
+    assert import_recoveries(old_phase, imported, frozen=frozen, baseline=baseline,
+                            policy=policy, models=models, existing=[]) == []
+    root_new = BenchStore(new_phase)
+    root_new.save("identity.json", root.read("identity.json"))
+    root_new.save("glossary-before.json", [])
+    assert import_recoveries(new_phase, imported, frozen=frozen, baseline=baseline,
+                            policy=policy, models=models, existing=[]) == ["ch001-w001"]
     assert all((file_hash(p), p.stat().st_mtime_ns) == value for p, value in protected.items())
     with pytest.raises(ArtifactConflict, match="mismatch"):
         recover_identifier_false_negatives(old_phase, tmp_path/"bad", frozen=frozen, baseline=baseline,

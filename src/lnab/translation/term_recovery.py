@@ -1,5 +1,6 @@
 """Verified import of successful T1 receipts after a discovery-contract correction."""
 import json
+from pathlib import Path
 import re
 
 from lnab.context_benchmark import BenchStore
@@ -64,7 +65,7 @@ def import_successes(old_phase, new_phase, *, frozen, baseline, policy, models, 
 
 
 def recover_identifier_false_negatives(old_phase, new_phase, *, frozen, baseline, policy, models, existing):
-    """Separate deterministic projection; historical failed calls NEVER become successes."""
+    """Recover known numeric-identifier/speech-ellipsis grounding false negatives."""
     root = BenchStore(old_phase)
     identity = root.read("identity.json")
     if (not identity or identity["frozen"] != data_hash(frozen) or identity["policy"] != policy or
@@ -100,23 +101,58 @@ def recover_identifier_false_negatives(old_phase, new_phase, *, frozen, baseline
                                                request["payload"]["registry"])
             except (ValueError, KeyError, TypeError):
                 continue
-            # Only the documented numeric-version identifier bug qualifies.
-            # Every changed first_seen match must be a named identifier, not a
-            # relaxed screen/character policy or an invented source.
-            changed = [term for term in data["terms"] if not matched_forms(
+            # Only the documented numeric-version and speech-ellipsis match
+            # defects qualify. Screen/character policies are never relaxed.
+            identifiers = [term for term in data["terms"] if not matched_forms(
                 {**term, "category": "concept"} if term["category"] in {"software", "brand", "system"}
                 else term, index[term["first_seen"]]["text"])]
-            if not changed or any(t["category"] not in {"software", "brand", "system"} for t in changed):
+            ellipses = [term for term in data["terms"] if term["category"] != "screen_text" and
+                        not matched_forms(term, index[term["first_seen"]]["text"], speech_ellipsis=False)]
+            if (not identifiers and not ellipses or
+                    any(t["category"] not in {"software", "brand", "system"} for t in identifiers)):
                 continue
             sources = {str(old_phase/"t1_discovery"/name): old.ledger["files"][name]
                        for attempt in range(3) for folder in ("requests", "attempts", "outcomes")
                        if (name := f"{folder}/{unit}-{attempt}.json") in old.ledger["files"]}
             new.save(f"recoveries/{unit}.json", {"data": data, "contract_version": terminology.T1_VERSION,
-                "reason": "literal_named_identifier_false_negative", "source_files": sources,
+                "reason": "speech_ellipsis_false_negative" if ellipses else "literal_named_identifier_false_negative",
+                "source_files": sources,
                 "targets": [r["id"] for r in rows], "original_outcome_still_failed": True,
                 "no_generation_or_historical_rewrite": True})
             recovered.append(unit)
             break
+    return recovered
+
+
+def import_recoveries(old_phase, new_phase, *, frozen, baseline, policy, models, existing):
+    """Revalidate an earlier projection under a new contract without editing it."""
+    root = BenchStore(old_phase)
+    identity = root.read("identity.json")
+    if (not identity or identity["frozen"] != data_hash(frozen) or identity["policy"] != policy or
+            identity["models"] != models or root.read("glossary-before.json") != existing):
+        raise ArtifactConflict("Discovery projection source/model/policy/glossary mismatch")
+    old, new = BenchStore(old_phase/"t1_discovery"), BenchStore(new_phase/"t1_discovery")
+    index = {r["id"]: r for r in frozen["rows"]}
+    registry = {}
+    recovered = []
+    for name in sorted(old.ledger["files"]):
+        if not name.startswith("recoveries/"):
+            continue
+        receipt = old.read(name)
+        if any(not Path(p).is_file() or file_hash(Path(p)) != digest for p, digest in receipt["source_files"].items()):
+            raise ArtifactConflict("Edited discovery recovery source retained")
+        # Registry refs are validated against source requests by the original
+        # projection; collect those refs for the unchanged data's semantic check.
+        for path in receipt["source_files"]:
+            if "/requests/" in path:
+                request = json.loads(Path(path).read_text())
+                registry.update(request["payload"]["registry"])
+        rows = [index[sid] for sid in receipt["targets"]]
+        validate_schema(receipt["data"], terminology.discovery_schema(receipt["targets"], registry))
+        terminology.validate_discovery(receipt["data"], rows, baseline, frozen["all_cards"], registry)
+        sources = {**receipt["source_files"], str(old_phase/"t1_discovery"/name): old.ledger["files"][name]}
+        new.save(name, {**receipt, "contract_version": terminology.T1_VERSION, "source_files": sources})
+        recovered.append(name.removeprefix("recoveries/").removesuffix(".json"))
     return recovered
 
 
@@ -126,7 +162,6 @@ def read_recovery(state, unit, targets):
         return None
     if receipt["targets"] != targets or receipt["contract_version"] != terminology.T1_VERSION:
         raise ArtifactConflict("T1 recovery contract/target mismatch")
-    from pathlib import Path
     if any(not Path(p).is_file() or file_hash(Path(p)) != digest for p, digest in receipt["source_files"].items()):
         raise ArtifactConflict("Edited discovery recovery source retained")
     return receipt

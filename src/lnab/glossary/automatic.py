@@ -62,7 +62,7 @@ def forms_key(forms):
     return {tuple(stem(w[0]) for w in words(form)) for form in forms}
 
 
-def matched_forms(entry, text):
+def matched_forms(entry, text, *, speech_ellipsis=True):
     if entry.get("category") == "screen_text":
         return list(dict.fromkeys(m[0] for form in entry["source"] for m in re.finditer(
             r"(?<!\w)"+re.escape(form)+r"(?!\w)", text)))
@@ -80,7 +80,8 @@ def matched_forms(entry, text):
             if tuple(stem(w[0]) for w in selected) not in keys:
                 continue
             value = text[selected[0].start():selected[-1].end()]
-            if any(not re.fullmatch(r"[\s-]+", text[a.end():b.start()])
+            separator = r"(?:[\s-]|…|\.\.\.)+" if speech_ellipsis else r"[\s-]+"
+            if any(not re.fullmatch(separator, text[a.end():b.start()])
                    for a, b in zip(selected, selected[1:])):
                 continue
             if value not in found:

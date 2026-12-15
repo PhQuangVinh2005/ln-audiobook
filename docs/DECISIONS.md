@@ -2360,3 +2360,23 @@ successes and the distinct corrected-contract recovery. It reconstructs 13
 model-discovered terms, not a supplied gold list. The new isolated run is
 `v33-v01-glossary-v3-20261215`; all original upstream/592-target/75-chunk and
 8,659-record preservation checks remain intact.
+
+The third attempt reached T1 chapter-3 window-3 and stopped at **14:11:59 +07**.
+Its first_seen term contains a speech ellipsis between adjacent words; the
+matcher wrongly rejected that valid occurrence. T1 version 4 permits only
+Unicode/three-dot speech ellipses as additional interword separators, not
+single sentence-ending dots, commas or arbitrary text. Screen text stays exact.
+This corrects source matching rather than inventing or manually rendering terms.
+
+The **88-file** third workspace is retained at `work/v3.3-attempt-03/` unchanged.
+Twelve successful windows and the independently revalidated earlier projection
+are reused. The ellipsis response is separately projected after full corrected
+validation; all negative historical outcomes remain negative, and all prior
+event streams are separately attributed. All 8,659 V3.2 protected records
+remain unchanged. Next new generation is ch003-w004; no G1/translation yet.
+
+Version-4 validation passes **395 tests** in 90.82 s, Ruff **0.14.2**, and three
+dependency checks. The CPU replay reconstructs 20 model-discovered registry
+terms from 12 successful windows plus 2 separate recovery projections, reaches
+`ch003-w004`, and makes **zero generation calls**. New isolated run:
+`v33-v01-glossary-v4-20261215`. No gold/manual glossary entry was introduced.

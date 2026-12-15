@@ -8,7 +8,7 @@ from lnab.storage import data_hash
 from lnab.translation.contracts import STRING, array_schema, enum_schema, object_schema
 from lnab.translation import formatting, rich
 
-T1_VERSION, G1_VERSION = 3, 1
+T1_VERSION, G1_VERSION = 4, 1
 
 
 def discovery_schema(ids, registry):
