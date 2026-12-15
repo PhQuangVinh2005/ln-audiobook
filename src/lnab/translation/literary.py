@@ -284,9 +284,13 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                 failure = p6.read(f"repairs/{sid}.json")
                 if failure is None:
                     try:
+                        def repair_valid(data):
+                            validate_output(data, [sid])
+                            if any("match" in g for g in glossary):
+                                formatting.repair_guard(v[sid], data[sid])
                         repaired = _call(p6, repair_name, prompts["refine"], repair_payload, schema([sid]),
-                                         role="refine", one=True,
-                                         validator=lambda data: validate_output(data, [sid]))["data"]
+                                          role="refine", one=True,
+                                          validator=repair_valid)["data"]
                         better = checks.choose(check([target], {sid: v[sid]}), check([target], repaired))
                         failure = {"id": sid, "accepted": better, "output": repaired, "error": ""}
                     except (ValueError, OutputOverflow) as exc:

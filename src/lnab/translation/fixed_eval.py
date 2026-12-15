@@ -193,9 +193,10 @@ class EvalState:
                 "request_seconds": sum(r["seconds"] for r in outcomes), **validity}
 
 
-def run(settings, root, work, frozen, folder, registry, model_id, pool):
+def run(settings, root, work, frozen, folder, registry, model_id, pool, *,
+        frozen_inputs=None, adaptive_glossary=False, on_chunk=None):
     p3_started = perf_counter()
-    inputs = verify_frozen(root, frozen)
+    inputs = copy.deepcopy(frozen_inputs) if frozen_inputs is not None else verify_frozen(root, frozen)
     p3_seconds = perf_counter() - p3_started
     model = registry.entry(model_id)
     if model.provider not in {"llamacpp", "local_openai"}:
@@ -208,7 +209,9 @@ def run(settings, root, work, frozen, folder, registry, model_id, pool):
     router = ModelRouter(settings, root, work, pool, registry=registry)
     identity = {"version": VERSION, "frozen_inputs": data_hash(inputs),
                 "translation": router.fingerprint("translation"), "refine": router.fingerprint("refine"),
-                "budget": Budget.from_model(model).__dict__}
+                 "budget": Budget.from_model(model).__dict__}
+    if adaptive_glossary:
+        identity["adaptive_glossary_version"] = 1
     existing = states.read("identity.json")
     if existing and existing != identity:
         raise ArtifactConflict("Evaluation identity changed; refuse regeneration")
@@ -233,18 +236,27 @@ def run(settings, root, work, frozen, folder, registry, model_id, pool):
         return checks.evaluate(rows, inputs["contexts"], output, glossary=inputs["glossary"],
                                calques=inputs["calques"], all_cards=inputs["all_cards"])
     index = {r["id"]: r for r in inputs["rows"]}
-    def invoke(stage, name, prompt, payload, ids, one=False):
+    def invoke(stage, name, prompt, payload, ids, one=False, original=None):
+        def validate(data):
+            validate_output(data, ids)
+            if adaptive_glossary and original is not None:
+                for sid in ids:
+                    formatting.repair_guard(original[sid], data[sid])
         return call(passes[stage], name, prompt, payload, literary.schema(ids), profile=model.runtime_profile(),
-            role="translation" if stage == "p4_draft" else "refine", max_attempts=1 if one else None,
-            validator=lambda data: validate_output(data, ids))["data"]
+             role="translation" if stage == "p4_draft" else "refine", max_attempts=1 if one else None,
+             validator=validate)["data"]
     for chunk in inputs["chunks"]:
         ids, name = chunk["ids"], chunk["name"]
+        if on_chunk:
+            on_chunk(name, ids, "start")
         old_chunk = states.read(f"chunks/{name}.json")
         if old_chunk:
             for candidate in outputs:
                 outputs[candidate].update(old_chunk["outputs"][candidate])
             repairs.extend(old_chunk["repairs"])
             selected_draft.extend(old_chunk["draft_selections"])
+            if on_chunk:
+                on_chunk(name, ids, "cached")
             continue
         rows = [index[sid] for sid in ids]
         payload = copy.deepcopy(chunk["payload"])
@@ -268,12 +280,17 @@ def run(settings, root, work, frozen, folder, registry, model_id, pool):
             # Match production repair payload: omit current-scene extract, keep frozen story.
             repair["story_memory"] = {k: val for k, val in repair["story_memory"].items()
                                       if k != "current_scene_so_far"}
-            repair["glossary"] = [g for g in inputs["glossary"] if any(
-                appears(term, index[sid]["text"]) for term in g["source"])]
+            if adaptive_glossary:
+                from lnab.glossary.automatic import prompt_entries
+                repair["glossary"] = prompt_entries(inputs["glossary"], index[sid]["text"])
+            else:
+                repair["glossary"] = [g for g in inputs["glossary"] if any(
+                    appears(term, index[sid]["text"]) for term in g["source"])]
             old = passes["p6_checks"].read(f"repairs/{sid}.json")
             if old is None:
                 try:
-                    value = invoke("p6_checks", "repair-" + sid, inputs["prompts"]["refine"], repair, [sid], one=True)
+                    value = invoke("p6_checks", "repair-" + sid, inputs["prompts"]["refine"], repair, [sid],
+                                   one=True, original={sid: v[sid]})
                     old = {"id": sid, "accepted": checks.choose(evaluate(target, {sid: v[sid]}),
                            evaluate(target, value)), "output": value, "error": ""}
                 except ValueError as exc:
@@ -292,7 +309,9 @@ def run(settings, root, work, frozen, folder, registry, model_id, pool):
         states.save(f"chunks/{name}.json", {"outputs": {"draft": d, "refined": v, "final": chosen},
             "repairs": repairs[repair_start:], "draft_selections": selected_draft[selection_start:],
             "stage_seconds": {"p4_draft": p4_seconds, "p5_refine": p5_seconds,
-                              "p6_checks": perf_counter() - stage_start}})
+                               "p6_checks": perf_counter() - stage_start}})
+        if on_chunk:
+            on_chunk(name, ids, "done")
     result = {"targets": len(inputs["targets"]), "budget": identity["budget"],
               "outputs": outputs, "scores": {n: score(inputs, value) for n, value in outputs.items()},
               "passes": {n: p.metrics() for n, p in passes.items()},
@@ -302,7 +321,9 @@ def run(settings, root, work, frozen, folder, registry, model_id, pool):
                    for n in states.ledger["files"] if n.startswith("chunks/"))
                    for stage in passes}},
               "p3_timing_scope": "Frozen-payload load and policy verification, not original V3 context construction.",
-              "p7_calls": 0, "review_calls": 0, "production_writes": 0}
+               "p7_calls": 0, "review_calls": 0, "production_writes": 0}
+    if adaptive_glossary:
+        result["repair_records"] = repairs
     states.save("result.json", result)
     return result
 

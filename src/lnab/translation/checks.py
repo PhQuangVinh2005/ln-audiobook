@@ -6,6 +6,7 @@ from lnab.stages.s6_translate import quality_flags, validate_output
 from lnab.translation import formatting
 from lnab.translation.evidence import appears, real_name_tokens
 from lnab.translation.context import names
+from lnab.glossary.automatic import issues
 
 STAGE_VERSION = 1
 SELF = {"tôi", "tớ", "tao", "mình", "con", "em", "cháu"}
@@ -52,7 +53,10 @@ def evaluate(rows, contexts, output, *, glossary=(), calques=(), all_cards=()):
                 if real_name_tokens(name) and appears(name, row["text"]) and not appears(name, clean):
                     flag("name", "source_name_missing_or_changed:" + name)
         for term in glossary:
-            if any(appears(n, row["text"]) for n in term["source"]) and not appears(term["vi"], clean):
+            if "match" in term:
+                for error in issues(term, row["text"], clean):
+                    flag("term", term["id"]+":"+error)
+            elif any(appears(n, row["text"]) for n in term["source"]) and not appears(term["vi"], clean):
                 flag("term", "glossary_term_changed:" + term["vi"])
         for title in ctx.get("protected_titles", []):
             if title and not appears(title, clean):

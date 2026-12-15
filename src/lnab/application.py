@@ -34,6 +34,13 @@ def select_source(source: Path, filename: str | None = None) -> Path:
     return source
 
 
+def run_glossary_experiment(book_id, settings, root, work, *, run_id, operation="run",
+                            chapters="1-3", services=None):
+    from lnab.glossary_run import execute
+    return execute(book_id, settings, root, work, run_id=run_id, operation=operation,
+                   chapters=chapters, services=services)
+
+
 def import_book(source: Path, settings: Settings, work: Path, *,
                 book_id: str | None = None, filename: str | None = None,
                 series_id: str | None = None, volume: int | None = None) -> dict:

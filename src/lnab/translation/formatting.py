@@ -4,6 +4,7 @@ Anchors may overlap (quotes and font ranges need not nest). They are not XML.
 Only source-derived IDs are accepted; rendering never exposes anchor syntax.
 """
 import re
+from collections import Counter
 
 from lnab.translation import rich
 
@@ -55,4 +56,22 @@ def plain(text):
 
 def markdown(text):
     return TAG.sub(lambda m: "" if re.match(r"</?q:", m[0]) else
-                   "**" if re.match(r"</?b:", m[0]) else "*", text)
+                    "**" if re.match(r"</?b:", m[0]) else "*", text)
+
+
+def repair_guard(before, after):
+    """A terminology repair cannot introduce HTML, anchors or emphasis markup."""
+    if TAG.findall(before) != TAG.findall(after):
+        raise ValueError("Repair changed inline markup; preserve existing anchors exactly")
+    clean = TAG.sub("", after)
+    if re.search(r"<(?:/?[A-Za-z][^>]*|!--.*?--|![A-Za-z][^>]*)>", clean, re.S):
+        raise ValueError("Repair introduced HTML markup")
+    def emphasis(text):
+        return Counter(re.findall(r"\*+|(?<!\w)_+|_+(?!\w)|`+|~{2,}", TAG.sub("", text)))
+    if emphasis(after)-emphasis(before):
+        raise ValueError("Repair introduced emphasis markup")
+    def other_markup(text):
+        return Counter(re.findall(r"!?\[[^\]]*\]\([^)]*\)|(?m:^[ \t]{0,3}(?:#{1,6}|>|[-+*]) )",
+                                  TAG.sub("", text)))
+    if other_markup(after)-other_markup(before):
+        raise ValueError("Repair introduced Markdown markup")

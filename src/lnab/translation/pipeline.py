@@ -6,6 +6,7 @@ from time import perf_counter
 from lnab.catalog import connect
 from lnab.cache import CacheIdentity, StaleWork
 from lnab.glossary.store import KnowledgeStore
+from lnab.glossary.automatic import attribution_style, attribution_style_hash
 from lnab.storage import data_hash, file_hash, validate_id
 from lnab.services.profiles import LLMProfile
 from lnab.translation import analysis, attribution, consolidation, enrichment, scenes
@@ -138,12 +139,13 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate
             old_result = json.loads(ctx.paths.path(old_path).read_text())
             store.remember_engine(old_result["candidates"], Path(old_path).parent.name)
     root = Path(ctx.root)
-    style = (root / "config/style.yaml").read_text()
+    style = attribution_style(root)
     rubric = (root / "config/prompts/address_rubric.md").read_text()
     extract_prompt = (root / "config/prompts/enrich.md").read_text() + "\n" + style + "\n" + rubric
     prompts = {name: file_hash(root / path) for name, path in {
         "extract": "config/prompts/enrich.md", "rubric": "config/prompts/address_rubric.md",
-        "style": "config/style.yaml"}.items()}
+         "style": "config/style.yaml"}.items()}
+    prompts["style"] = attribution_style_hash(root)
     first_sid = source["segments"][0]["id"]
     initial = store.visible({r["id"]: r for r in source["segments"]}, first_sid,
                             book=ctx.paths.root.name, volume=ctx.volume)

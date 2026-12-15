@@ -2245,3 +2245,48 @@ The **167-file exact-index privacy/phrase audit** also passes; only generic
 status/findings documentation is published, never the private comparison text.
 No model, prompt, schema, validator, source, output or chapter-4–10 inference
 change is authorized by this review. Stop for reader review/next instruction.
+
+## V3.3 authorization — automatic adaptive series terminology
+
+The user's new instruction authorizes a separate **T1 discovery → G1 decision**
+pipeline and an isolated glossary-only P3–P6 rerun of volume 1 chapters 1–3,
+**592 segments**. Automatic glossary entries need no human approval and are
+not disguised as approved human facts. Explicit user entries win; there is
+no forced gold list. Category policy is generic in `config/style.yaml`.
+Term contents/evidence/renderings/history are private book facts under work/.
+
+E1/E1b/P2 and protected V3.2 book/series records, heads, identities, candidates,
+exports and reviews must remain byte-identical. Existing P2/knowledge/P7/story/
+recent bilingual context is frozen. No P7 generation, promotion, approvals,
+audio, chapters 4–10, other volumes, paid calls, training or downloads.
+One local measured 27B/32k/q8_0/thinking-off service, unchanged sampling,
+desktop admission and V3.2 timestamp/events rules apply. Stop after the report.
+
+The CPU freeze contains **592 targets / 75 exact original chunk payloads**;
+none of the original chunks dropped optional context. Preservation guards
+cover **8,659 file records** (some archive/book paths overlap); no differences.
+The new policy block is excluded from attribution-stage style bytes/hashes,
+retaining the previous E1/E1b/P2 style identity component. T1/G1 never publish
+character knowledge or write production stage state.
+
+Implementation adds private versioned auto/user precedence, source/lemma
+grounding, category routing, observed V3.2 seed counts, new/changed-only G1,
+segment-only STALE dependency tracking with no automatic rerun, required
+sense-aware P3 glossary context and deterministic P6 term flags. Adaptive
+repairs are one request and cannot add/change inline anchors, HTML, emphasis,
+links or Markdown block markup. Negative receipts remain negative.
+The isolated usage ledger is book/run namespaced, not production promotion.
+
+The translation driver uses exact frozen payloads, changing only their
+`glossary` field (plus the resulting new P4 draft supplied to P5). It does not
+feed its own new bilingual history or regenerate P7. Reporting supplies known
+rendering/forbidden counts with explicit unresolved cases, L1–L6/structural
+differences, term repair outcomes, stage timing/tokens/rates, changed-only
+side-by-side and 15 unrated A/B passages with a separate key. See docs/V33.md.
+Real inference/report acceptance follows validation, not this implementation
+checkpoint. No claim of glossary completeness or literary acceptance.
+
+Implementation gate: **389 tests pass** in 90.00 s, **Ruff 0.14.2** passes,
+three environment dependency checks pass, and the **175-file exact-index
+privacy/phrase audit** and whitespace review pass. Real model inference has
+not begun at this checkpoint. The 8,659-record V3.2 preservation guard passes.

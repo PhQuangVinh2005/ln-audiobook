@@ -7,6 +7,7 @@ import yaml
 
 from lnab.translation import cues, formatting, rich
 from lnab.translation.evidence import appears, position, visible
+from lnab.glossary.automatic import AutoGlossary, forms_key, prompt_entries
 
 STAGE_VERSION = 1
 POLICY = (
@@ -219,7 +220,7 @@ def assemble(segments, *, style, style_rules=(), glossary=(), history=(), memory
     return {"precedence_and_policy": POLICY, "style": style,
             "approved_style_rules": [r for r in style_rules if r.get("status") == "approved"],
             "segments": segments,
-            "glossary": [g for g in glossary if any(appears(n, text) for n in g["source"])],
+            "glossary": prompt_entries(glossary, text),
             "recent_bilingual_sentences": recent_sentences(history),
             "story_memory": memory or {}, "retrieved_edit_examples": []}
 
@@ -228,7 +229,7 @@ def fit(client, prompt, payload, schema):
     """Drop lowest-priority optional memory; never truncate targets/cards/policy."""
     payload = copy.deepcopy(payload)
     dropped = []
-    for key in ("retrieved_edit_examples", "story_memory", "recent_bilingual_sentences", "glossary"):
+    for key in ("retrieved_edit_examples", "story_memory", "recent_bilingual_sentences"):
         measured = client.prompt_tokens(prompt, json.dumps(payload, ensure_ascii=False), schema)
         if measured <= client.budget.input:
             return payload, {"prompt_tokens": measured, "dropped": dropped}
@@ -245,5 +246,10 @@ def fit(client, prompt, payload, schema):
 def load_policy(root, series):
     def load(path, default):
         return (yaml.safe_load(path.read_text()) or default) if path.exists() else default
+    # Explicit legacy global terms are user policy too and shadow equivalent auto terms.
+    legacy = load(root / "config/glossary.yaml", [])
+    adaptive = AutoGlossary(series).resolved()
+    adaptive = [e for e in adaptive if not any(
+        forms_key(e["source"]).intersection(forms_key(g["source"])) for g in legacy)]
     return (load(root / "config/style.yaml", {}), load(series / "style_rules.yaml", []),
-            load(root / "config/glossary.yaml", []))
+            [*adaptive, *legacy])

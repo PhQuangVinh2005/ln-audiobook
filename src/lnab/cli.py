@@ -23,6 +23,27 @@ def main():
 
 
 @app.command()
+def glossary_run(
+    book: str,
+    run: Annotated[str, typer.Option(help="New isolated V3.3 run ID")],
+    operation: Annotated[str, typer.Option(help="prepare (CPU), run, or status")] = "run",
+    chapters: Annotated[str, typer.Option()] = "1-3",
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Adaptive private series glossary; frozen volume-1 chapters 1–3, no P7."""
+    from lnab.application import run_glossary_experiment
+    try:
+        settings, root = load_config(config)
+        result = run_glossary_experiment(book, settings, root, work or resolve(root, settings.paths.work),
+                                        run_id=run, operation=operation, chapters=chapters)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"glossary-run failed: {exc}")
+        raise typer.Exit(1)
+
+
+@app.command()
 def doctor(
     config: Annotated[Path, typer.Option(help="Repository-relative settings")] = Path("config/default.yaml"),
     pdf: Annotated[Path | None, typer.Option(help="Private book PDF used only for a smoke page")] = None,

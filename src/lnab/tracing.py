@@ -255,7 +255,9 @@ def timings(work, *, run_id=None, book=None):
             "status": status, "degraded_segments": len(degraded),
             "eta_anchor_utc": anchor.isoformat(timespec="milliseconds") if anchor else None,
             "eta_local": eta.astimezone(LOCAL).isoformat(timespec="milliseconds") if eta else None,
-            "eta_scope": "Remaining P2-P7 at completed-chapter rate; E1/E1b bootstrap excluded.",
+            "eta_scope": ("Remaining P3-P6 at completed-chapter rate; T1/G1 excluded."
+                          if "t1_discovery" in stages else
+                          "Remaining P2-P7 at completed-chapter rate; E1/E1b bootstrap excluded."),
             "active_stages": list(active_stages.values()), "active_calls": list(active_calls.values()),
             "last_event": rows[-1] if rows else None}
 

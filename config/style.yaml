@@ -20,3 +20,21 @@ audio: require_current_chapter_approval
 knowledge: series_wide_chronological_snapshots_no_future_spoilers
 approved_edit: mark_later_dependent_translations_and_summaries_stale
 retranslation: explicit_user_request_only
+glossary_policy:
+  version: 1
+  mode: automatic_adaptive_no_human_approval
+  manual_overrides: always_win
+  prefer_existing_majority_when_policy_compliant: true
+  vietnamese_gloss_on_first_kept_english_occurrence: false
+  categories:
+    software: keep_english
+    brand: keep_english
+    system: keep_english
+    command: keep_english
+    skill: keep_english
+    screen_text: keep_verbatim
+    concept: translate_vietnamese
+    nickname: translate_preserving_tone
+    insult: translate_preserving_tone
+  exclude: [character_name, character_alias, avatar_persona, plain_description]
+  ordinary_word_senses: use_sense_match_not_literal_enforcement
