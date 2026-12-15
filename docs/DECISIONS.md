@@ -2412,3 +2412,19 @@ skill 1, software 3). The first new request is the policy-constrained G1
 window at 4,104 input tokens; admission 662 MiB used / 15,246 MiB free.
 All 8,659 protected V3.2 records remain unchanged. No P7/promotion runs, and
 results remain pending until the worker writes its own report.
+
+V3.3 completed in isolated run `v33-v01-glossary-v5-20261215` after
+**1 h 47 m 30 s**; owned unit inactive and model released. Scope stayed volume 1
+chapters 1–3 (592 segments), with zero P7 calls, promotions, approvals, audio,
+later chapters or other volumes, and the 8,659-record preservation guard passes.
+
+Automatic discovery/decision published **20 private entries** across six
+categories with no human term approval and no gold list. **197 segments
+changed**. Known forbidden occurrences across entries fell 33 → 7, but one
+concept was not applied consistently (16 segments; bounded repair did not fix
+it), and structural checks regressed slightly (quote anchors 318 → 313,
+italic-anchor flags 13 → 18) while italic mapping improved 201 → 204.
+Therefore the result is reported as mixed, not as a no-regression success;
+no glossary completeness or literary acceptance is claimed. Private evidence,
+report and blind review stay under `work/`; ratings and approvals remain blank.
+Stop here for the user's review.
