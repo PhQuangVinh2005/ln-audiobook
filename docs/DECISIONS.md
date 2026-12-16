@@ -2491,3 +2491,26 @@ normalisation and traceback logging (`9cce351`), and completed-run recognition
 safe-stopped **after** completion; outputs/exports were already final. Status
 was corrected to STOPPED "run finished: volume 1 complete". Stop here: no
 volume 2, no audio, no approvals.
+
+## V4.0 — vLLM experiment and TTS phrasing test
+
+Authorized scope: install vLLM + the official GGUF plugin in a new env and test the
+existing 3-bit GGUF, then run an isolated TTS phrasing comparison. Production stays
+llama.cpp; no promotion/approval/audio production, no volume 2.
+
+vLLM 0.35.0 + plugin PR #143 loads the GGUF (12.75 GiB) and passes live dialect tests
+at 8k, but cannot serve inference on 16 GB: KV at 32k needs 1.46 GiB, and the 8k
+fallback OOMs on a 340 MiB plugin dequantization buffer (15.02/15.53 GiB). The 60-target
+quality comparison could not run. llama.cpp measured 8.2/16.9/34.5 s prefill and
+28.1/26.6/24.4 tok/s decode at 8k/16k/31k; concurrency 1/2/4 aggregate 6.8/7.7/8.1
+tok/s, VRAM peak 14.2 GiB. Recommendation: keep llama.cpp; default concurrency 1.
+
+TTS test (private): 50 segments/1,049 words; variants A/B/B-small/C synthesized with
+the consented narrator, zero failures/clipping/silence; ASR CER 6.53/6.66/7.27/7.99%.
+Director B accepted 97/100 with 49 added breaks; B-small 80/100 with 20 fallbacks;
+31% identical chunks, break correlation 0.83. Blind X/Y/Z/W packet and key are
+separate; ratings blank. No production state touched.
+
+Environment-local shims used for vLLM (CUDA 13 rsqrt noexcept patch, cudart symlinks,
+transformers-config import shim, text-only PR #143) are documented in
+docs/ENVIRONMENT.md; no model file was modified and no alternate model downloaded.

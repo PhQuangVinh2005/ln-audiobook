@@ -210,3 +210,17 @@ consuming 23,485 input + 7,168 output tokens. Native prefill/decode was
 **869.62/24.44 tok/s** on that synthetic grammar-constrained workload; this is
 not the literary-evaluation throughput. No package/runtime changes or additional
 download were required. Live build pin: `b13069-aace1f594`.
+
+## V4.0 experiment environments (2026-12-16)
+
+New isolated environments; `lnab`, `lnab-llm` and `lnab-tts` were not modified.
+
+| Environment | Purpose / key versions |
+|---|---|
+| `lnab-vllm` | Python 3.12.16; **vLLM 0.35.0**, **torch 2.14.0** (CUDA 13.0 wheel), CUDA toolkit 13.0.88 (pip nvcc) + runtime 13.0.96, **transformers 5.25.1**, official `vllm-gguf-plugin` from PR #143 head **5f98395** built from source. Local shims: CUDA 13 `rsqrt` noexcept header patch, `libcudart.so`/`lib64` symlinks, text-only `--language-model-only` path, and a transformers-config import shim because vLLM 0.35 lacks `vllm.transformers_utils.configs.qwen3_5`. |
+| `lnab-asr` | Python 3.12.16; **faster-whisper 1.2.1**, ctranslate2 4.9.3, numpy 2.5.5. Model **Systran/faster-whisper-small** (multilingual) in `work/t1/asr`, **1,456 MB** on disk. |
+
+Driver at test time: **620.73.04**, GPU RTX 5060 Ti 16,311 MiB, free disk ~79 GB.
+The existing GGUF `models/qwen3.8-27b/Qwen3.8-27B-UD-Q3_K_XL.gguf` was reused
+unchanged (sha256 `7b20f067…5723`). No alternate model was downloaded; the only new
+weights are the 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M GGUF used as the small director.

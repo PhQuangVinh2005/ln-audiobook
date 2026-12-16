@@ -2,7 +2,7 @@
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
-Current authorization: **V3.4 finish volume 1 chapters 4–10 with V3.2 production + self-healing**.
+Current authorization: **V4.0 vLLM/GGUF experiment + isolated TTS phrasing test; production stays llama.cpp**.
 V3.2 is the production configuration; the V3.3 automatic glossary is NOT
 adopted and must never load in production (explicit opt-in only for
 `lnab glossary-run`). Resume the existing run for volume 1 chapters 4–10
@@ -15,7 +15,7 @@ English marker, P5 draft kept, P2/P6 policies preserved, P7 previous memory;
 watchdog restarts/pauses with limits; at most two local autofix branches.
 STALE is never auto-rerun; successful/cached identities stay unchanged.
 Commit/push generic code/tests/docs only; private glossary/outputs stay ignored.
-See docs/V34.md and docs/V33.md.
+See docs/V40.md, docs/V34.md and docs/V33.md. Production default is unchanged; no model switch, no approval, no volume 2.
 Previous status: **V3.2 chapters 1–3 complete; worker/model stopped**.
 The latest user request authorizes read-only review/comparison of the new
 chapters against archived 9B candidates. No further inference, edits, approvals
