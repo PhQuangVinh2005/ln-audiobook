@@ -2469,3 +2469,25 @@ Admission: 662 MiB used / 15,246 MiB free, desktop-only contexts, 86 GB free.
 Worker `lnab-v34.service` and watchdog `lnab-v34-watchdog.service` are active.
 Chapter 1–3 cached work made zero calls after restart; the trace resumed at
 chapter 4. Results remain pending; stop after volume 1.
+
+V3.4 completed volume 1 at **2026-12-16T02:05:25+07:00**: chapters 1–10,
+1,934 segments, full-volume Markdown export, zero degradations, zero automatic
+approvals, zero audio calls and no promotion. Chapters 1–3 and the private V3.3
+glossary stayed unused (zero calls). Production behaviour was V3.2: empty
+production glossary, V3.2 budget order, adaptive checks/repairs off.
+
+Final structural/lexical result: quotes 946/955, italics 1051/1139, address
+1325/1392, leaked anchors 0, CJK 1, hard flags 160 (87 italics/quotes, 57
+address, 12 quality, 2 name, 2 thought-self). Unknown attribution: parent
+speaker 1.9% / addressee 1.2%; speech quotes 5.7% / 3.6%. These are not
+literary acceptance. P2 kept its documented recovery; P4/P7 failures were
+handled without invented content and P7's retained failure is the drift-reader
+bug fixed during the run.
+
+Watchdog defects found in flight were fixed and pushed: owned-service
+identification (`bd60cbe`), managed-service port (`bd128b2`), drift receipt
+normalisation and traceback logging (`9cce351`), and completed-run recognition
+(`9b87e2a`). The final defect restarted an empty worker three times and
+safe-stopped **after** completion; outputs/exports were already final. Status
+was corrected to STOPPED "run finished: volume 1 complete". Stop here: no
+volume 2, no audio, no approvals.
