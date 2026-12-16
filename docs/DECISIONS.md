@@ -2505,7 +2505,7 @@ quality comparison could not run. llama.cpp measured 8.2/16.9/34.5 s prefill and
 28.1/26.6/24.4 tok/s decode at 8k/16k/31k; concurrency 1/2/4 aggregate 6.8/7.7/8.1
 tok/s, VRAM peak 14.2 GiB. Recommendation: keep llama.cpp; default concurrency 1.
 
-TTS test (private): 50 segments/1,049 words; variants A/B/B-small/C synthesized with
+TTS test (private): 50 segments/1,047 words; variants A/B/B-small/C synthesized with
 the consented narrator, zero failures/clipping/silence; ASR CER 6.53/6.66/7.27/7.99%.
 Director B accepted 97/100 with 49 added breaks; B-small 80/100 with 20 fallbacks;
 31% identical chunks, break correlation 0.83. Blind X/Y/Z/W packet and key are
