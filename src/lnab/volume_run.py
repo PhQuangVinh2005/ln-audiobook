@@ -174,13 +174,18 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
     for bucket in per_chapter.values():
         values = bucket.pop("decode_tok_s")
         bucket["decode_median_tok_s"] = sorted(values)[len(values)//2] if values else None
+    for start in (row for row in events if row["event"] == "chapter_start"):
+        end = next((row for row in events if row["event"] == "chapter_end"
+                    and row.get("chapter") == start.get("chapter") and row.get("status") == "done"), None)
+        if end:
+            per_chapter.setdefault(str(start["chapter"]), {})["wall_s"] = end.get("duration_s")
     incidents = phase/"incidents.md"
     autofix = phase/"autofix.json"
     export = phase/"export"/ctx.paths.root.name/f"{ctx.paths.root.name}.vi.md"
     result = {"run_id": run_id, "status": status, "chapters_done": complete, "blocked_chapters": list(blocked),
         "degradations": _degradations(phase), "per_chapter_calls": per_chapter,
         "incidents_path": str(incidents) if incidents.is_file() else None,
-        "incidents_tail": incidents.read_text().splitlines()[-40:] if incidents.is_file() else [],
+        "incidents_tail": incidents.read_text().splitlines() if incidents.is_file() else [],
         "autofix": json.loads(autofix.read_text()) if autofix.is_file() else {"fixes": []},
         "term_drift": term_drift.summary(work),
         "volume_export": str(export) if export.is_file() else None,

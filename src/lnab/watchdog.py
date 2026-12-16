@@ -22,6 +22,16 @@ PAUSE = {"external_gpu_process", "disk_low"}
 CLASSES = OPERATIONAL | PAUSE | {"code_error"}
 
 
+def run_finished(events):
+    """A completed run ignores trailing service/trace shutdown events."""
+    for row in reversed(events):
+        if row.get("event") == "run_end":
+            return row.get("status") == "done"
+        if row.get("event") in {"run_start", "chapter_start", "call_start"}:
+            return False
+    return False
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -121,7 +131,7 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
     traceback = "\n".join(tail[-80:]) if any("Traceback (most recent call last)" in line for line in tail) else None
     pause = work/"runs"/run_id/"pause"
     paused = pause.is_file() and pause.read_text().strip() == "requested"
-    terminal = last.get("event") == "run_end" and last.get("status") == "done"
+    terminal = run_finished(events)
     chapter = None
     for row in reversed(events):
         if row["event"] == "chapter_start":
@@ -350,8 +360,7 @@ def default_ops(supervisor):
                            hidden_servers=owned_servers(supervisor.work, root=supervisor.root))
         def terminal(self):
             events = tracing.read_events(supervisor.work/"runs"/supervisor.run_id/"events.jsonl")
-            return bool(events and events[-1].get("event") == "run_end"
-                        and events[-1].get("status") == "done")
+            return run_finished(events)
         def stop_worker(self):
             _systemctl("stop", supervisor.state.get("worker_unit", supervisor.unit), timeout=900)
         def stop_owned_servers(self):

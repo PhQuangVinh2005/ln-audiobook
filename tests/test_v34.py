@@ -220,6 +220,15 @@ def _supervisor(tmp_path, ops, **kwargs):
                       root=tmp_path, ops=ops, **kwargs)
 
 
+def test_completed_run_ignores_trailing_shutdown_events():
+    from lnab.watchdog import run_finished
+    events = [{"event": "chapter_start", "chapter": 10}, {"event": "run_end", "status": "done"},
+              {"event": "service_stop"}]
+    assert run_finished(events)
+    assert not run_finished(events[:-1] + [{"event": "run_start"}])
+    assert not run_finished([{"event": "run_end", "status": "failed"}, {"event": "service_stop"}])
+
+
 def test_watchdog_uses_the_managed_service_port_not_legacy_llm_port():
     from lnab.config import load_config
     from lnab.providers.registry import load_registry
