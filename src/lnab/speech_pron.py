@@ -7,12 +7,14 @@ import unicodedata
 
 import yaml
 
-from lnab.speech_g2p import compact, installed
+from lnab.speech_g2p import TOKEN as NATIVE_TOKEN, compact, installed
 from lnab.storage import atomic_write, data_hash
 
 DEFAULT_RULES_PATH = Path(__file__).resolve().parents[2] / "config/pronunciation/romaji_vi.yaml"
-# ASCII tokens only, with Unicode boundaries: never match fragments of Vietnamese.
-TOKENS = re.compile(r"(?<!\w)[A-Za-z]+(?:[-'][A-Za-z]+)*(?!\w)")
+# Romaji with optional Hepburn macrons, and Unicode boundaries: never match
+# the ASCII fragments of Vietnamese words.
+LATIN = "A-Za-zĀĪŪĒŌāīūēō"
+TOKENS = re.compile(rf"(?<!\w)[{LATIN}]+(?:[-'][{LATIN}]+)*(?!\w)")
 MORAE = {}
 for _onset, _vowels in {
     "": "aiueo", "k": "aiueo", "g": "aiueo", "s": "aueo", "sh": "i",
@@ -162,7 +164,7 @@ class Pronunciation:
         self.auto = self._load(self.auto_path)
         self.override = self._load(self.override_path)
         self.stats = {"rejected": [], "context_fallbacks": []}
-        self.identity = {"rules": self.rules, "g2p": self.engine.identity,
+        self.identity = {"algorithm_version": 1, "rules": self.rules, "g2p": self.engine.identity,
                          "overrides": self.override, "names": sorted(self.names)}
 
     @staticmethod
@@ -205,7 +207,9 @@ class Pronunciation:
             frequency = english_frequency(base)
             if not attested and frequency >= self.rules["common_english_zipf_threshold"]:
                 continue
-            actual_routes = [t["route"] for t in routes if t["word"].casefold() == base.casefold()]
+            # The native normalizer folds Hepburn macrons before routing.
+            normalized_base = self.engine.pipeline.normalizer.normalize(base).casefold()
+            actual_routes = [t["route"] for t in routes if t["word"].casefold() == normalized_base]
             if not any(route in {"en", "en-oov"} for route in actual_routes):
                 continue
             end = match.end()
@@ -232,7 +236,7 @@ class Pronunciation:
             return spelling
         fingerprint = data_hash(self.identity)
         row = self.auto.get(source, {})
-        if row.get("identity") != fingerprint:
+        if not isinstance(row, dict) or row.get("identity") != fingerprint:
             spelling, detail = respell_romaji(item["morae"], self.rules, self.engine)
             if spelling:
                 spelling = spelling[0].upper() + spelling[1:] if source[0].isupper() else spelling
@@ -246,13 +250,12 @@ class Pronunciation:
         return spelling
 
     def resolve_lexicon(self, texts):
+        effective = {}
         for text in texts:
             for item in self.candidates(normalize_caps_terms(text, self.rules)):
-                self._resolve(item)
+                effective[item["source"]] = self._resolve(item)
         self._save()
-        return {source: row["respelling"] for source, row in self.auto.items()} | {
-            source: row if isinstance(row, str) else row.get("respelling", source)
-            for source, row in self.override.items()}
+        return effective
 
     def apply(self, text):
         text = normalize_caps_terms(text, self.rules)
@@ -276,12 +279,17 @@ class Pronunciation:
                 self.stats["context_fallbacks"].append({"source": item["source"], "reason": str(exc)})
                 continue
             syllables = re.split(r"[-\s]+", spelling.casefold())
-            valid = False
-            for start in range(len(tokens) - len(syllables) + 1):
-                run = tokens[start:start + len(syllables)]
-                if [t["word"].casefold() for t in run] == syllables and all(
-                    t["phonemes"] == compact(self.engine.readings(t["word"])["vi"]) for t in run):
-                    valid = True
+            # Locate THIS occurrence by its normalized prefix, not a substring
+            # search that might find another, correctly pronounced occurrence.
+            prefix = self.engine.pipeline.normalizer.normalize(proposed[:item["start"]])
+            prefix = re.sub(r"</?en>", "", prefix, flags=re.I)
+            preceding = [m.group().casefold() for m in NATIVE_TOKEN.finditer(prefix)
+                         if re.fullmatch(r"\w+(?:['’]\w+)*", m.group())]
+            start = len(preceding)
+            run = tokens[start:start + len(syllables)]
+            valid = ([t["word"].casefold() for t in tokens[:start]] == preceding
+                     and [t["word"].casefold() for t in run] == syllables and all(
+                         t["phonemes"] == compact(self.engine.readings(t["word"])["vi"]) for t in run))
             if valid:
                 text = proposed
             else:
@@ -290,7 +298,7 @@ class Pronunciation:
         return text
 
 
-def e1_names_from_candidates(candidates):
+def e1_names_from_candidates(candidates, *, threshold=2.5):
     # E1 aliases may contain entire evidence sentences. Never attest every word
     # of such a sentence as a name. Require a complete, capitalized name-shaped
     # value (<=4 Hepburn components), with at least one uncommon component.
@@ -304,8 +312,9 @@ def e1_names_from_candidates(candidates):
                     if fact.get("status") != "rejected":
                         values.append(fact["value"])
     shaped = [value.split() for value in values if re.fullmatch(
-        r"[A-Z][a-z]+(?: [A-Z][a-z]+){0,3}", value) and all(parse_romaji(w) for w in value.split())]
-    names = {word for parts in shaped if any(english_frequency(w) < 2.5 for w in parts) for word in parts}
+        r"[A-ZĀĪŪĒŌ][a-zāīūēō]+(?: [A-ZĀĪŪĒŌ][a-zāīūēō]+){0,3}", value)
+        and all(parse_romaji(w) for w in value.split())]
+    names = {word for parts in shaped if any(english_frequency(w) < threshold for w in parts) for word in parts}
     # Common-English-frequency short forms need actual E1 evidence AND a rare
     # full-name prefix, not a blanket exemption for ordinary English terms.
     names.update(word for parts in shaped for word in parts if len(word) >= 3
@@ -319,7 +328,8 @@ def for_context(ctx):
     names = set()
     if ctx.state.job("v2-merge", "e1_merge"):
         from lnab.translation.literary import saved
-        names = e1_names_from_candidates(saved(ctx, "e1_merge", "v2-merge").get("candidates"))
+        names = e1_names_from_candidates(saved(ctx, "e1_merge", "v2-merge").get("candidates"),
+                                        threshold=load_rules()["common_english_zipf_threshold"])
     work = ctx.paths.root.parents[1]
     series = work / ctx.series_id if ctx.series_id else None
     return Pronunciation(names=names, series_dir=series)

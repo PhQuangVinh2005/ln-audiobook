@@ -77,6 +77,10 @@ def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.
                        voice=None, model_identity=None, min_cps=2, max_cps=35,
                        retries=2, cancel_check=lambda: None):
     from lnab.storage import data_hash, file_hash
+    if not isinstance(model_identity, dict) or any(
+        not model_identity.get(key) for key in ("revision", "codec_revision", "sdk_version")
+    ):
+        raise ValueError("Eval caching requires explicit model/codec revisions and sdk_version")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     audio, failures, calls, attempts = [], [], 0, []
@@ -120,6 +124,12 @@ def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.
                 break
             except Exception as exc:
                 error = str(exc)
+                response = getattr(exc, "response", None)
+                if response is not None:
+                    try:
+                        error += ": " + str(response.json().get("error", ""))
+                    except (ValueError, AttributeError):
+                        pass
                 chunk_attempts.append({"chunk": index, "attempt": attempt + 1, "seed": seed,
                                        "reason": error})
         attempts.extend(chunk_attempts)
@@ -128,7 +138,7 @@ def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.
                              "attempts": retries + 1})
             continue
         path.write_bytes(data)
-        stats = {**stats, "identity": identity, "chars": len(chunk), "seed": seed,
+        stats = {**stats, "identity": identity, "chunk_index": index, "chars": len(chunk), "seed": seed,
                  "pause_ms": pause_ms, "attempt_failures": chunk_attempts,
                  "wav_hash": file_hash(path)}
         meta.write_text(json.dumps(stats, indent=2))

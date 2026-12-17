@@ -2561,3 +2561,11 @@ The isolated protocol uses 20 name-heavy sentences plus the exact T1b montage,
 five requested presets, original/respelling × seeds 42/43/44, T=0.8.
 ASR proxies, masks, failures, full private lexicon and listening files are kept
 under `work/t1c/`; no automatic voice selection or production promotion.
+
+T1c synthesis checkpoint: **1,016/1,020** accepted chunks, **4 exhausted HTTP 500
+failures**, 12 failed attempts/8 retries. Three diagnostic replays confirmed raw
+clipping; one failure did not reproduce. No failed audition audio was substituted.
+All five excerpt/sixty pair files are complete because their indices avoid the
+failures. Director: 25 calls, 15 accepted/5 fallbacks, zero net added breaks.
+Thirty-four spellings validate; two real-context occurrences retain originals.
+476 tests and Ruff pass. Final A/B summaries await CPU ASR; narrator remains unset.

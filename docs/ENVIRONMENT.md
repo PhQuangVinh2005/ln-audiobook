@@ -242,3 +242,9 @@ in both orchestration and TTS environments. The read-only dictionary adapter
 refuses unverified versions/layouts. No dictionary is copied into the repository.
 CPU int8 faster-whisper small uses the existing `lnab-asr` cache, with word
 timestamps; TTS is released before ASR. Driver remains 620.73.04.
+
+The installed ASR PyAV API rejects faster-whisper's `metadata_errors` keyword
+when given a file path. T1c therefore uses the same existing ffmpeg-to-16k-PCM
+array path as T1/T1b; no environment change was needed. Synthesis received
+explicit torch seeds, but bit-identical output across service lifetimes is not
+guaranteed: one exhausted HTTP failure did not reproduce on a diagnostic replay.

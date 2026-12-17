@@ -106,18 +106,19 @@ class SeaG2P:
                 options = [(phone, "punct")]
             choices.append(options)
 
-        @lru_cache(maxsize=None)
-        def align(index, offset):
-            if index == len(choices):
-                return () if offset == len(target) else None
-            for phone, route in choices[index]:
-                if target.startswith(phone, offset):
-                    tail = align(index + 1, offset + len(phone))
-                    if tail is not None:
-                        return ((route, phone),) + tail
-            return None
-
-        alignment = align(0, 0)
+        # Iterative matching also supports long pre-chunking segments without
+        # Python recursion-depth dependence. Offsets merge equivalent paths.
+        states = {0: ()}
+        for options in choices:
+            following = {}
+            for offset, prefix in states.items():
+                for phone, route in options:
+                    if target.startswith(phone, offset):
+                        following.setdefault(offset + len(phone), prefix + ((route, phone),))
+            states = following
+            if not states:
+                break
+        alignment = states.get(len(target))
         if alignment is None:
             raise ValueError("sea-g2p output cannot be aligned to installed dictionary; retain source")
         return {"normalized": normalized, "phonemes": actual, "tokens": [

@@ -59,7 +59,8 @@ identical in orchestration and TTS environments.
 
 Every respelled syllable needs a Vietnamese dictionary reading with a syllabic
 nucleus, and the complete name must actually produce that exact sequence.
-Validation is repeated in the surrounding text. Thus a shared word that switches
+Validation is repeated at the exact occurrence in the surrounding text (including
+repeated names). Thus a shared word that switches
 to English is rejected even if it sounds superficially compatible. Bare
 consonant-only dictionary fragments are rejected too. Unknown versions/formats,
 OOV spellings, output-alignment failures or invalid overrides fail closed.
@@ -82,7 +83,9 @@ PyVi is a statistical segmenter, not a complete Vietnamese dictionary. Its
 coverage is not a claim of linguistically perfect boundaries.
 Audition retries keep the **same cell seed**, never borrowing the next seed.
 Input/model/voice identity and WAV hashes prevent stale eval-cache reuse;
-pause metadata survives cached runs. Final and per-attempt failures are separate.
+explicit model/codec revisions and SDK metadata are mandatory for eval caching.
+Pause metadata survives cached runs. Final and per-attempt failures are separate,
+and successful chunks retain their original indices even if another chunk fails.
 
 ## Isolated protocol
 
@@ -114,6 +117,8 @@ Missing/unanchored names are counted; no synthetic name timestamps are invented.
 Pause-before-name excludes sentence-initial names without a preceding word;
 within-name and maximum sentence-internal word gaps are reported separately.
 Means/p90s pool observations across the three seeds; CER is a sentence-level mean.
+Primary A/B tables use only paired-valid voice/seed/sentence cells; all-valid
+summaries and explicit failures are also retained, never silently imputed.
 The exact excerpt is summarized separately, not pooled with the twenty sentences.
 
 These are **ASR/alignment proxies**, not manually verified pronunciation accuracy,
@@ -122,6 +127,42 @@ error and timestamp gaps are approximate. Listen to the pairs before choosing.
 
 ## Results
 
-Engineering checks and isolated measurements are recorded here at completion.
+Engineering: **476 tests pass**, Ruff **0.14.2**, dependency checks pass.
+The three real-GPU-lock tests were rerun after releasing the audition GPU service;
+no lock was bypassed. Final hardening produces exactly the same 34 frozen
+audition texts (zero differences).
+
+Synthesis: **1,016/1,020 chunks accepted**, 30 voice/variant/seed cells.
+There were **12 failed attempts, 8 retry calls, 4 exhausted chunks**. No
+duration-band or client-side empty/silent failures were recorded; all accepted
+WAVs are unclipped.
+Four original HTTP 500 failures remain failed: three diagnostic replays reproduced
+raw clipping (peaks 1.0293, 1.0420, 1.0575); one did not reproduce on a fresh
+service. Replays are diagnostic only, not replacement audition audio.
+
+| Voice | Original accepted/planned | Respelled accepted/planned |
+|---|---:|---:|
+| Thiện Minh | 101/102 | 100/102 |
+| Ngọc Huyền | 102/102 | 102/102 |
+| Xuân Vĩnh | 102/102 | 101/102 |
+| Quỳnh Anh | 102/102 | 102/102 |
+| Quốc Tuấn | 102/102 | 102/102 |
+
+All **5 excerpts + 60 pair files** are available: their chunk indices are outside
+the failures. The exact excerpt preserves **two pre-existing short chunks**.
+
+Director: **25 calls, 15/20 accepted, 5 fallbacks**. Rejected attempts: 6 changed
+words, 2 adjacent punctuation, 2 new short fragments; real-sample word-break
+rejections 0 (synthetic guard tests pass). Net added breaks: **0**; mean added
+breaks/sentence **0.0**. The layer generated **34 validated spellings**, with
+**2 context-route fallbacks** retaining original names in the audition.
+
+GPU-service wall time: director **9.05 s**, TTS **557.82 s**, diagnostic
+**10.65 s** = **577.52 s** total. Accepted synthesis inference **491.13 s**
+for **6,461.52 s** of raw audio (RTF **0.0760**).
+ASR uses T1/T1b's ffmpeg 16k PCM input path: the installed PyAV `open()` does not
+accept faster-whisper's `metadata_errors` argument. No package upgrade/download.
+
+ASR comparison summary is pending the detached CPU job.
 Detailed private inputs, full lexicon, director receipts, gates, ASR alignments,
 timings and preservation receipts remain under `work/t1c/`.

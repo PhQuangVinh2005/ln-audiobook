@@ -87,9 +87,10 @@ def test_s8_chunk_identity_retires_legacy_and_tracks_sdk_and_model(tmp_path):
     settings.tts.voice = "Hải Đăng"
     assert chunk_identity(ctx, chunk).key != current.key
     preset = chunk_identity(ctx, chunk).key
+    sdk = settings.tts.sdk_version
     settings.tts.sdk_version = "synthetic-next"
     assert chunk_identity(ctx, chunk).key != preset
-    settings.tts.sdk_version = t.sdk_version
+    settings.tts.sdk_version = sdk
     settings.tts.revision = "synthetic-model"
     assert chunk_identity(ctx, chunk).key != preset
 
@@ -104,7 +105,9 @@ def test_synthesize_variant_forwards_voice_spec(tmp_path, monkeypatch):
     monkeypatch.setattr(tts_eval, "synthesize", fake)
     spec = {"kind": "preset", "name": "Hải Đăng"}
     result = tts_eval.synthesize_variant(["Xin chào"], tmp_path/"out", url="http://x",
-                                         pause_ms=350, voice=spec)
+                                         pause_ms=350, voice=spec,
+                                         model_identity={"revision": "test", "codec_revision": "test",
+                                                         "sdk_version": "test"})
     assert seen["voice"] == spec and result["calls"] == 1 and not result["failures"]
 
 
