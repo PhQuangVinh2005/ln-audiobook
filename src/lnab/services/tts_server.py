@@ -12,7 +12,10 @@ import json
 import os
 from pathlib import Path
 import time
+from urllib.parse import quote
 import wave
+
+from lnab.services.voices import preset_catalog, resolve_voice_request
 
 
 def main():
@@ -64,6 +67,8 @@ def main():
             elif self.path == "/v1/models":
                 self.reply(200, json.dumps({"object": "list", "data": [
                     {"id": "vieneu-v3-turbo", "object": "model", "owned_by": "vieneu"}]}).encode())
+            elif self.path == "/v1/voices":
+                self.reply(200, json.dumps(preset_catalog(tts), ensure_ascii=False).encode("utf-8"))
             else:
                 self.reply(404, b'{"error":"not found"}')
 
@@ -81,10 +86,16 @@ def main():
                     raise ValueError("input must be a nonempty string <=500 characters")
                 if req.get("response_format", "wav") != "wav":
                     raise ValueError("M0 service supports wav only")
-                if req.get("voice", "narrator") != "narrator":
-                    raise ValueError("Only the consented narrator is enrolled")
                 if req.get("model", "vieneu-v3-turbo") != "vieneu-v3-turbo":
                     raise ValueError("Unknown model")
+                def resolve_preset(name):
+                    resolver = getattr(tts, "resolve_voice_name", None)
+                    if resolver is not None:
+                        return resolver(name)
+                    return next((vid for _, vid in tts.list_preset_voices() if vid == name), None)
+                resolved = resolve_voice_request(req.get("voice"), req.get("voice_spec"),
+                                                 resolve_preset=resolve_preset,
+                                                 default_reference=args.reference)
                 seed = int(req.get("seed", 42))
                 temperature = float(req.get("temperature", .8))
                 if not 0 < temperature <= 2:
@@ -97,7 +108,15 @@ def main():
                 torch.cuda.synchronize()
                 torch.cuda.reset_peak_memory_stats()
                 start = time.perf_counter()
-                audio = tts.infer(text, voice="narrator", temperature=temperature, apply_watermark=False)
+                if resolved["kind"] == "preset":
+                    audio = tts.infer(text, voice=resolved["name"], temperature=temperature,
+                                      apply_watermark=False)
+                elif resolved.get("name") == "narrator":
+                    audio = tts.infer(text, voice="narrator", temperature=temperature,
+                                      apply_watermark=False)
+                else:
+                    audio = tts.infer(text, ref_audio=resolved["reference"], temperature=temperature,
+                                      apply_watermark=False)
                 torch.cuda.synchronize()
                 seconds = time.perf_counter() - start
                 audio = np.asarray(audio, dtype=np.float32).reshape(-1)
@@ -119,6 +138,8 @@ def main():
                     "X-Torch-Peak-Allocated-MiB": torch.cuda.max_memory_allocated() / 1048576,
                     "X-Torch-Peak-Reserved-MiB": torch.cuda.max_memory_reserved() / 1048576,
                     "X-Raw-Peak": peak_raw,
+                    "X-Voice-Kind": resolved["kind"],
+                    "X-Voice-Name": quote(resolved["name"]),
                 })
             except Exception as e:
                 self.reply(500, json.dumps({"error": str(e)}).encode())

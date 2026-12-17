@@ -10,6 +10,7 @@ from lnab.config import resolve
 from lnab.models import StageResult
 from lnab.revisions import require_approval
 from lnab.services.tts_client import synthesize
+from lnab.services.voices import cache_context
 from lnab.storage import file_hash
 
 STAGE_VERSION = 1
@@ -23,7 +24,7 @@ def chunk_identity(ctx, chunk):
         {}, {"seed": settings.seed, "temperature": settings.temperature, "retries": settings.retries,
              "denoise": True, "apply_watermark": False,
              "min_cps": settings.min_chars_per_second, "max_cps": settings.max_chars_per_second},
-        "", {"reference_hash": file_hash(resolve(ctx.root, settings.reference))},
+        "", cache_context(settings, ctx.root, file_hash=file_hash, resolve=resolve),
         {"tts_text": chunk["text"]})
 
 
@@ -105,7 +106,8 @@ def synthesize_chapter(ctx, number, *, explicit=False):
                         ctx.cancel_check()
                         data, stats = synthesize(url, chunk["text"],
                                                  seed=ctx.settings.tts.seed + attempt,
-                                                 temperature=ctx.settings.tts.temperature)
+                                                 temperature=ctx.settings.tts.temperature,
+                                                 voice=ctx.settings.tts.voice_spec)
                         cps = len(chunk["text"]) / stats["duration_seconds"]
                         if not ctx.settings.tts.min_chars_per_second <= cps <= ctx.settings.tts.max_chars_per_second:
                             raise ValueError(f"duration_band: {cps:.2f} chars/s")

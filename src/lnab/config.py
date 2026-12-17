@@ -47,6 +47,9 @@ class TTS(StrictModel):
     consent: bool = True  # Existing narrator consent; other voices are not supported.
     min_chars_per_second: float = Field(1.0, gt=0)
     max_chars_per_second: float = Field(45.0, gt=0)
+    # Optional per-request voice: preset name/dict or local reference clip spec.
+    # None keeps the legacy consented narrator clone and its exact audio identity.
+    voice_spec: dict | str | None = None
 
 
 class Translation(StrictModel):

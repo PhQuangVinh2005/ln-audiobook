@@ -72,7 +72,7 @@ def build_variant(text, strategy, *, director=None, max_chars=220, pause_ms=220)
 
 
 def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.8,
-                       cancel_check=lambda: None):
+                       voice=None, cancel_check=lambda: None):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     audio, failures, calls = [], [], 0
@@ -91,7 +91,7 @@ def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.
             try:
                 calls += 1
                 data, stats = synthesize(url, chunk, seed=seed + attempt,
-                                         temperature=temperature)
+                                         temperature=temperature, voice=voice)
                 break
             except Exception as exc:
                 error = str(exc)

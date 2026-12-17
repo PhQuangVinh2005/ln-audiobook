@@ -2514,3 +2514,22 @@ separate; ratings blank. No production state touched.
 Environment-local shims used for vLLM (CUDA 13 rsqrt noexcept patch, cudart symlinks,
 transformers-config import shim, text-only PR #143) are documented in
 docs/ENVIRONMENT.md; no model file was modified and no alternate model downloaded.
+
+## T1b — preset-voice audition (B-small phrasing)
+
+Authorized: isolated preset-voice audition using the exact T1 B-small chunk texts,
+no director calls, no reference cloning for this test. Implemented per-request voice
+specs (preset name or local reference clip) in the TTS service/adapter; legacy
+narrator clone keeps byte-identical request shape and audio cache identity, while
+preset/clip specs enter the cache context. `GET /v1/voices` exposes SDK metadata.
+
+Installed SDK has **25 presets** (North 15, Central 2, South 8; Natural 11, News 4,
+Storytelling 10), not the model card's 23 (North 13, Central 2, South 8): +2 North.
+The live endpoint lists 26 because the runtime also enrolls the consented narrator.
+Default preset is Hải Đăng (alias Minh Quân).
+
+Rendered 25 short excerpts (all presets, fixed T1 B-small text, 37.7–57.2 s due to
+voice speed; includes narration, attributed dialogue, italic inner monologue, English
+terms, stutter) and 11 full samples (10 Storytelling + default Minh Quân alias);
+zero chunk failures/clipping/silence; CER via same ASR. Index and blank note column:
+`work/t1b/voices.md`. No production path, approval, or audio promotion.
