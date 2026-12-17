@@ -394,8 +394,9 @@ def queued_policy_fingerprint(settings, root):
     paths = {name: root / f"config/prompts/{name}.md" for name in ("translate", "summarize")}
     paths["style"] = root / "config/style.yaml"
     paths["glossary"] = resolve(root, settings.translate.glossary)
-    paths["reference"] = resolve(root, settings.tts.reference)
-    return {name: file_hash(path) if path.is_file() else None for name, path in paths.items()} | {
+    paths["reference"] = (resolve(root, settings.tts.reference)
+                          if settings.tts.enable_clone and settings.tts.reference else None)
+    return {name: (file_hash(path) if path and path.is_file() else None) for name, path in paths.items()} | {
         "stage_versions": {"translate": s6_translate.STAGE_VERSION,
                            "summary": s6_translate.SUMMARY_VERSION,
                            "speech": s7_speech_prep.STAGE_VERSION,

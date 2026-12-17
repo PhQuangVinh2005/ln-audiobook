@@ -16,6 +16,8 @@ DIRECTOR_PROMPT = """Bạn là đạo diễn lời nói tiếng Việt cho một
 Chỉ được thêm hoặc sửa dấu câu (phẩy, chấm, chấm phẩy, ba chấm) và khoảng nghỉ để
 ngắt nhịp đọc. TUYỆT ĐỐI không thêm, bớt hay đổi từ; không thêm thẻ cảm xúc, chú
 thích, markdown hay phiên âm. Trả về duy nhất văn bản đã sửa, giữ nguyên nội dung.
+Không ngắt giữa các âm tiết của một từ tiếng Việt. Không chèn dấu sát dấu câu
+có sẵn. Không tạo mảnh câu dưới ba từ nếu mảnh đó chưa có trong bản gốc.
 
 Văn bản:
 """
@@ -72,10 +74,20 @@ def build_variant(text, strategy, *, director=None, max_chars=220, pause_ms=220)
 
 
 def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.8,
-                       voice=None, cancel_check=lambda: None):
+                       voice=None, model_identity=None, min_cps=2, max_cps=35,
+                       retries=2, cancel_check=lambda: None):
+    from lnab.storage import data_hash, file_hash
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    audio, failures, calls = [], [], 0
+    audio, failures, calls, attempts = [], [], 0, []
+    # Fixed-seed retries: never cross-contaminate the 42/43/44 experiment cells.
+    # Legacy files without this input identity are deliberately unreachable.
+    identity = data_hash({"version": 2, "chunks": chunks, "voice": voice,
+                          "model": model_identity, "seed": seed, "temperature": temperature,
+                          "pause_ms": pause_ms, "min_cps": min_cps, "max_cps": max_cps,
+                          "retries": retries})
+    out_dir = out_dir / identity
+    out_dir.mkdir(parents=True, exist_ok=True)
     for index, chunk in enumerate(chunks, 1):
         cancel_check()
         if not chunk.strip():
@@ -84,25 +96,45 @@ def synthesize_variant(chunks, out_dir, *, url, pause_ms, seed=42, temperature=.
         path = out_dir/f"chunk-{index:03d}.wav"
         meta = out_dir/f"chunk-{index:03d}.json"
         if path.is_file() and meta.is_file():
-            audio.append({**json.loads(meta.read_text()), "path": str(path)})
-            continue
+            cached = json.loads(meta.read_text())
+            if cached.get("identity") == identity and cached.get("wav_hash") == file_hash(path):
+                audio.append({**cached, "path": str(path), "pause_ms": pause_ms})
+                attempts.extend(cached.get("attempt_failures", []))
+                continue
         data, stats, error = None, {}, ""
-        for attempt in range(3):
+        chunk_attempts = []
+        for attempt in range(retries + 1):
             try:
                 calls += 1
-                data, stats = synthesize(url, chunk, seed=seed + attempt,
-                                         temperature=temperature, voice=voice)
+                candidate, stats = synthesize(url, chunk, seed=seed,
+                                              temperature=temperature, voice=voice)
+                duration = stats["duration_seconds"]
+                if duration <= 0:
+                    raise ValueError("empty_audio")
+                cps = len(chunk) / duration
+                if not min_cps <= cps <= max_cps:
+                    raise ValueError(f"duration_band: {cps:.2f} chars/s")
+                if stats.get("clipped_samples"):
+                    raise ValueError("clipping")
+                data = candidate
                 break
             except Exception as exc:
                 error = str(exc)
+                chunk_attempts.append({"chunk": index, "attempt": attempt + 1, "seed": seed,
+                                       "reason": error})
+        attempts.extend(chunk_attempts)
         if data is None:
             failures.append({"chunk": index, "error": error, "text_chars": len(chunk),
-                             "attempts": 3})
+                             "attempts": retries + 1})
             continue
         path.write_bytes(data)
-        meta.write_text(json.dumps({**stats, "chars": len(chunk)}, indent=2))
-        audio.append({**stats, "path": str(path), "chars": len(chunk), "pause_ms": pause_ms})
-    return {"audio": audio, "failures": failures, "calls": calls}
+        stats = {**stats, "identity": identity, "chars": len(chunk), "seed": seed,
+                 "pause_ms": pause_ms, "attempt_failures": chunk_attempts,
+                 "wav_hash": file_hash(path)}
+        meta.write_text(json.dumps(stats, indent=2))
+        audio.append({**stats, "path": str(path)})
+    return {"audio": audio, "failures": failures, "calls": calls,
+            "attempt_failures": attempts, "identity": identity}
 
 
 def assemble(audio, target, *, cancel_check=lambda: None):

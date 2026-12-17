@@ -54,7 +54,7 @@ def numeric_vi(value: str) -> str:
     return integer_vi(int(value))
 
 
-def normalize(text: str, glossary: list[dict]) -> tuple[str, list[str]]:
+def normalize(text: str, glossary: list[dict], *, pronunciation=None) -> tuple[str, list[str]]:
     flags = []
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
@@ -67,6 +67,8 @@ def normalize(text: str, glossary: list[dict]) -> tuple[str, list[str]]:
         hint = entry.get("tts_hint")
         if hint:
             text = re.sub(r"(?<!\w)" + re.escape(entry["vi"]) + r"(?!\w)", hint, text)
+    if pronunciation is not None:
+        text = pronunciation.apply(text)
 
     def date(match):
         day, month, year = map(int, match.groups())
@@ -90,14 +92,14 @@ def normalize(text: str, glossary: list[dict]) -> tuple[str, list[str]]:
     return re.sub(r"\s+", " ", text).strip(), flags
 
 
-def speech_chunks(chapter, settings, glossary):
+def speech_chunks(chapter, settings, glossary, *, pronunciation=None):
     chunks, warnings = [], []
     for segment in chapter.segments:
         if segment.kind == "scene_break":
             chunks.append({"id": segment.id + "-p000", "segment_id": segment.id, "text": "",
                            "pause_ms": settings.audio.scene_pause_ms})
             continue
-        text, flags = normalize(segment.text_vi, glossary)
+        text, flags = normalize(segment.text_vi, glossary, pronunciation=pronunciation)
         warnings.extend(f"{segment.id}:{flag}" for flag in flags)
         parts = split_text(text, settings.tts.max_chars)
         if any(not re.search(r'[.!?…]["”’]?\s*$', part) for part in parts[:-1]):

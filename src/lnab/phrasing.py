@@ -62,12 +62,54 @@ def words(text):
     return re.findall(r"[^\W_]+", text, re.UNICODE)
 
 
+def _word_gaps(text):
+    matches = list(re.finditer(r"[^\W_]+", text, re.UNICODE))
+    ends = [0, *[match.end() for match in matches]]
+    starts = [*[match.start() for match in matches], len(text)]
+    return [text[end:start] for end, start in zip(ends, starts)]
+
+
+def _compound_boundaries(text):
+    # Segment the SOURCE, never the punctuated proposal. Tokenizing the latter
+    # would hide "tăng, tốc" by turning a compound into two apparent words.
+    from pyvi import ViTokenizer
+    segmented = ViTokenizer.tokenize(text)
+    if words(segmented) != words(text):
+        raise ValueError("Director source segmentation changed words")
+    protected, index = set(), 0
+    for match in re.finditer(r"[^\W_]+(?:_[^\W_]+)*", segmented, re.UNICODE):
+        length = len(match.group().split("_"))
+        protected.update(range(index + 1, index + length))
+        index += length
+    return protected
+
+
+def _fragments(gaps):
+    breaks = [0, *[i for i, gap in enumerate(gaps[1:-1], 1)
+                   if re.search(r"[,;:.!?…]|\n", gap)], len(gaps) - 1]
+    return {(a, b) for a, b in zip(breaks, breaks[1:]) if b > a}
+
+
 def validate_director(before, after):
-    """Director may only add/repair punctuation and breaks, never words."""
+    """Punctuation only, no broken Vietnamese compounds or new tiny fragments."""
     if re.search(r"<[^>]+>|\[[^\]]+\]|\{[^}]+\}", after):
         raise ValueError("Director added markup")
     if words(before) != words(after):
         raise ValueError("Director changed the word sequence")
+    source, proposed = _word_gaps(before), _word_gaps(after)
+    protected = _compound_boundaries(before)
+    for index, (old, new) in enumerate(zip(source, proposed)):
+        old_marks = re.findall(r"[,;:.!?…—–]", old)
+        new_marks = re.findall(r"[,;:.!?…—–]", new)
+        inserted = new_marks != old_marks or ("\n" in new and "\n" not in old)
+        if index in protected and inserted and (new_marks or "\n" in new):
+            raise ValueError("Director break_inside_vietnamese_word")
+        if inserted and len(new_marks) > max(1, len(old_marks)):
+            raise ValueError("Director punctuation_adjacent_to_existing_punctuation")
+    existing = _fragments(source)
+    if any(end - start < 3 and (start, end) not in existing
+           for start, end in _fragments(proposed)):
+        raise ValueError("Director new_fragment_under_three_words")
     return True
 
 

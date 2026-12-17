@@ -111,7 +111,8 @@ lnab doctor --pdf "/path/to/your/book.pdf" --page 11 --voice-consent
 The setup script replays exact conda locks when creating a missing environment.
 For a new machine, acquire the TTS/codec snapshots at the revisions above into the
 local paths in `config/default.yaml`; their hashes are inventoried, but private
-assets are never bundled. Supply a consented `voices/narrator.wav`.
+assets are never bundled. T1c uses presets without any reference clip; configure
+`tts.voice` explicitly for approved production audio.
 Existing environments are not silently recreated.
 
 ## Sources verified before use
@@ -224,3 +225,20 @@ Driver at test time: **620.73.04**, GPU RTX 5060 Ti 16,311 MiB, free disk ~79 GB
 The existing GGUF `models/qwen3.8-27b/Qwen3.8-27B-UD-Q3_K_XL.gguf` was reused
 unchanged (sha256 `7b20f067…5723`). No alternate model was downloaded; the only new
 weights are the 1.1 GB Qwen2.5-1.5B-Instruct Q4_K_M GGUF used as the small director.
+
+## T1c pronunciation environment (2026-12-17)
+
+Approved user-space additions in `lnab`: **sea-g2p 0.9.1**, **PyVi 0.1.1**,
+**wordfreq 3.1.1**, and their small dependencies. No system package or new model
+download. All are exact project dependency pins; the expanded pip freeze/portable
+lock records every transitive version. Conda history/explicit exports were
+recaptured; their package plans did not change. Editable metadata was refreshed
+with `--no-deps --no-build-isolation`.
+
+The existing `lnab-tts` SDK remains **VieNeu 3.8.5**, sea-g2p **0.9.1**; neither
+TTS nor LLM environment changed. The 62,829,820-byte installed sea-g2p dictionary
+is SHA256 `4346e690d0711ebc5231e7a42c5c88aaf6e40377e894b4617c018fd81c6f4096`
+in both orchestration and TTS environments. The read-only dictionary adapter
+refuses unverified versions/layouts. No dictionary is copied into the repository.
+CPU int8 faster-whisper small uses the existing `lnab-asr` cache, with word
+timestamps; TTS is released before ASR. Driver remains 620.73.04.

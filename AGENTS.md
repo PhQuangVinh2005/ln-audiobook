@@ -1,5 +1,15 @@
 # LN-Audiobook agent rules
 
+Latest authorization: **T1c isolated five-preset original/respelling audition**.
+Translation V3.2 and all production reading/approval/output state are frozen.
+Implement TTS-only validated pronunciation and stricter B-small validation;
+retire local reference clips by moving, never deleting. Presets only at startup,
+`tts.voice: null` until the user selects the final narrator; no character routing.
+Use read-only V3.4 text/E1 and exact T1b excerpt. Seeds 42/43/44, T=0.8, one GPU
+service, desktop admission, detached work, owned-process cleanup. Generic
+code/config/tests/docs only in public Git; lexicons/text/audio remain in work/.
+Full tests, Ruff, privacy audit, report, commit/push, then STOP. See docs/T1C.md.
+
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.
 Current authorization: **V4.0 vLLM/GGUF experiment + isolated TTS phrasing test; production stays llama.cpp**.

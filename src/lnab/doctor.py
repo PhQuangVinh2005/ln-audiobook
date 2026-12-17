@@ -128,14 +128,12 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
         return report
     try:
         if not settings.doctor.consent:
-            raise ValueError("Voice cloning requires --voice-consent (owned/consented voice only)")
+            raise ValueError("TTS smoke test requires --voice-consent (owned/consented voice only)")
         if not settings.doctor.pdf:
             raise ValueError("Supply --pdf for the private sample book")
         sample = prepare_sample(resolve(root, settings.doctor.pdf), settings.doctor.page,
                                 settings.doctor.dpi, out)
         report["sample"] = {k: v for k, v in sample.items() if k not in ("image", "reference", "source")}
-        reference_clip = resolve(root, settings.tts.reference)
-        report["reference_sha256"] = hashlib.sha256(reference_clip.read_bytes()).hexdigest()
         llm_python = env_python("lnab-llm")
         tts_python = env_python(settings.tts.python_env)
         executable = resolve(root, settings.llm.executable)
@@ -229,8 +227,8 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
             tts_args = [str(tts_python), "-m", "lnab.services.tts_server",
                         "--model", str(resolve(root, settings.tts.model)),
                         "--codec", str(resolve(root, settings.tts.codec)),
-                        "--reference", str(reference_clip),
-                        "--port", str(settings.tts.port), "--voice-consent"]
+                        "--port", str(settings.tts.port), "--voice-consent",
+                        "--sdk-version", settings.tts.sdk_version]
             tts_env = {"PYTHONPATH": str(root / "src"), "HF_HUB_OFFLINE": "1",
                        "PATH": f"{tts_python.parent}:{os.environ['PATH']}",
                        "CONDA_PREFIX": str(tts_python.parent.parent),
@@ -244,13 +242,19 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
                         report["tts_load_seconds"] = service.load_seconds
                         with httpx.Client(trust_env=False) as client:
                             health = client.get(service.url + "/health").json()
+                            catalog = client.get(service.url + "/v1/voices").json()
                         if health.get("backend") != "pytorch" or health.get("device") != "cuda":
                             raise ValueError(f"TTS not using CUDA: {health}")
                         report["tts_health"] = health
+                        names = [entry["name"] for entry in catalog.get("voices", [])]
+                        voice = settings.tts.voice or catalog.get("default") or (names[0] if names else None)
+                        if not voice:
+                            raise ValueError("No preset TTS voice available")
+                        report["tts_voice"] = voice
                         runs = []
                         for i in range(settings.doctor.repeats + 1):
                             with MemorySampler() as memory:
-                                wav, stats = synthesize(service.url, TTS_SENTENCE)
+                                wav, stats = synthesize(service.url, TTS_SENTENCE, voice=voice)
                             (out / f"tts-{i}.wav").write_bytes(wav)
                             runs.append({**stats, "memory": memory.report(service.process.pid)})
                             print(f"  TTS {'first' if i == 0 else f'warm {i}'}: "
@@ -260,7 +264,7 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
                             "status": "pass", "first": runs[0], "warm": runs[1:],
                             "median_rtf_inference": summary_numbers(runs[1:], "rtf_inference"),
                             "median_rtf_http": summary_numbers(runs[1:], "rtf_http"),
-                            "quality_note": "Non-silent, unclipped WAV; human listening/cloning similarity review required."
+                            "quality_note": "Non-silent, unclipped WAV; preset voice smoke test, no clone."
                         }
                 report["tts_service_memory"] = service_memory.report(tts_service.process.pid)
                 report["tts_gpu_after_stop"] = tts_service.after

@@ -2533,3 +2533,31 @@ voice speed; includes narration, attributed dialogue, italic inner monologue, En
 terms, stutter) and 11 full samples (10 Storytelling + default Minh Quân alias);
 zero chunk failures/clipping/silence; CER via same ASR. Index and blank note column:
 `work/t1b/voices.md`. No production path, approval, or audio promotion.
+
+## T1c — preset-only narration and speech pronunciation (2026-12-17)
+
+The user authorizes generic TTS engineering plus an isolated five-preset
+original/respelling audition. Translation V3.2 remains frozen; no production
+outputs, approvals or new volumes. No final narrator has been selected.
+
+Startup now loads presets without enrolling any reference. `tts.reference` is
+optional, `tts.voice: null` refuses S8 clearly, and doctor uses a preset. Clone
+compatibility requires explicit opt-in. Legacy clone cache files are retained
+but unreachable under the v2 audio identity, which includes model/codec revisions,
+voice and SDK version. The discovered reference was moved intact to ignored
+retirement storage; no second configured reference was found, no clip deleted.
+
+TTS-only `speech_pron.py` applies before chunking, with editable generic rules
+and private per-series generated/override lexicons. Full Hepburn parsing,
+filtered E1 evidence or capitalized English Zipf <2.5 candidates, actual native
+sea-g2p output aligned to its installed dictionary, and real-context validation
+replace the rejected IPA-character heuristic. Invalid spellings/overrides stay
+unchanged and are flagged. English terms are preserved. Rules and constraints,
+including the statistical limits of candidate detection, are in `docs/T1C.md`.
+
+B-small validation now rejects source-word breaks, adjacent punctuation and new
+sub-three-word fragments, preserving one retry then fallback and reject reasons.
+The isolated protocol uses 20 name-heavy sentences plus the exact T1b montage,
+five requested presets, original/respelling × seeds 42/43/44, T=0.8.
+ASR proxies, masks, failures, full private lexicon and listening files are kept
+under `work/t1c/`; no automatic voice selection or production promotion.

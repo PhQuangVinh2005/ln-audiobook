@@ -26,6 +26,8 @@ def main():
             if " @ file://" in line:
                 package = line.split(" @ ", 1)[0]
                 line = f"{package}=={versions[package.lower().replace('_', '-')]}"
+            if line.startswith("-e ") and "#egg=ln_audiobook" in line:
+                line = "-e ."
             lines.append(line.replace(f"-e {ROOT}", "-e ."))
         lock = "# Portable normalized pip freeze; raw output is in .pip.freeze.txt.\n"
         (ROOT / f"environment/{name}.pip.lock.txt").write_text(lock + "\n".join(lines) + "\n")

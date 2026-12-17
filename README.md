@@ -2,7 +2,7 @@
 
 Local English novel → reviewed Vietnamese reading text → optional audiobook.
 **M0/A1 and A2 are implemented:** text-layer PDF/EPUB import, chunk-checkpointed
-translation, revision-aware review/approval, speech prep, cached cloned narrator
+translation, revision-aware review/approval, speech prep, cached single-preset
 TTS, chapter MP3, and a durable queue/worker. OCR production stages, series
 relationship extraction, advanced exports and Streamlit remain deferred.
 Real-book audio acceptance is pending the user's review; the real draft is
@@ -29,6 +29,7 @@ lnab review show novel-v01 1
 # Review/edit text/ch001.vi.md (keep the HTML-comment segment markers).
 lnab review import novel-v01 1
 lnab approve novel-v01 1
+# Set tts.voice explicitly in private configuration before requesting audio.
 lnab tts novel-v01 --chapters 1
 lnab export novel-v01 --chapters 1
 pytest -q
@@ -80,7 +81,7 @@ Image-only reading pages are flagged as incomplete/awaiting OCR (Phase B).
 Their original images remain in the immutable PDF/EPUB; A1 does not render them,
 load models or pretend they have been transcribed.
 
-## M0 diagnostics (unchanged)
+## Diagnostics
 
 ```bash
 lnab doctor --help
@@ -90,9 +91,11 @@ pytest -q
 ```
 
 `--page` is the **physical 1-based PDF page**, not its printed page number.
-The default narrator is `voices/narrator.wav`; use `--reference` to override it.
-Only use `--voice-consent` for a voice you own or have permission to clone.
-The first supplied reference was copied locally after the user confirmed permission.
+Doctor uses an installed preset (`--voice` optionally selects it); no reference
+clip is needed. Production has **no default narrator**: `tts.voice: null`
+refuses S8 until a preset is explicitly selected. One voice reads every segment,
+without character/gender routing. Local cloning remains opt-in only; see
+[T1c configuration and pronunciation](docs/T1C.md).
 
 Every invocation creates a new ignored `work/m0/<UTC-run-id>/` containing the
 page image, extracted reference, OCR/translation JSON, synthesized WAVs, logs,
@@ -107,7 +110,7 @@ processes are never stopped. Ports 18081/18082 must be free.
 
 The M0 TTS adapter is a small standard-library HTTP server, not the upstream
 streaming/web application. It implements `/health`, `/v1/models` and the
-OpenAI-shaped `/v1/audio/speech` request for one consented narrator and WAV only.
+OpenAI-shaped `/v1/audio/speech` request for one explicitly selected preset and WAV only.
 It loads pinned local assets offline; it is not a public production service.
 
 ## Acceptance and measurement

@@ -73,7 +73,7 @@ def test_sample_selection_is_deterministic_and_covers_features(tmp_path):
 
 def test_director_edit_accepts_punctuation_and_falls_back_on_word_changes():
     from lnab import tts_eval
-    text = "Cậu bé chạy qua con phố đông người"
+    text = "Cậu bé chạy qua con phố rồi trở về ngôi nhà"
     edited, stats = tts_eval.director_edit(text, lambda prompt: text.replace("phố", "phố,"))
     assert stats["accepted"] and "phố," in edited
     edited, stats = tts_eval.director_edit(text, lambda prompt: "Cậu bé chạy.")

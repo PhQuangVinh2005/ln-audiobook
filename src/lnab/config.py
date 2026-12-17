@@ -34,7 +34,10 @@ class LLM(StrictModel):
 class TTS(StrictModel):
     model: str
     codec: str
-    reference: str
+    reference: str | None = None
+    voice: str | None = None
+    enable_clone: bool = False
+    sdk_version: str = "3.8.5"
     python_env: str = "lnab-tts"
     backend: Literal["pytorch"] = "pytorch"
     port: int = Field(18082, ge=1024, le=65535)
@@ -44,11 +47,11 @@ class TTS(StrictModel):
     temperature: float = Field(0.8, gt=0, le=2)
     seed: int = 42
     retries: int = Field(2, ge=0, le=5)
-    consent: bool = True  # Existing narrator consent; other voices are not supported.
+    consent: bool = True  # Presets permitted; local cloning still needs enable_clone.
     min_chars_per_second: float = Field(1.0, gt=0)
     max_chars_per_second: float = Field(45.0, gt=0)
     # Optional per-request voice: preset name/dict or local reference clip spec.
-    # None keeps the legacy consented narrator clone and its exact audio identity.
+    # None uses tts.voice; neither set means S8 refuses (no narrator default).
     voice_spec: dict | str | None = None
 
 

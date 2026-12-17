@@ -1,0 +1,100 @@
+# Generic editable rule table for TTS-only respelling of Hepburn romaji names
+# into valid Vietnamese syllables. No book-specific names live here.
+version: 1
+
+# Vietnamese spelling of Japanese vowels (a i u e o).
+vowels: {a: "a", i: "i", u: "u", e: "ê", o: "ô"}
+
+# Onset mapping: Japanese onset -> {japanese vowel: Vietnamese onset spelling}.
+# The syllable is onset + vowel; digraph+glide onsets already include the glide.
+onsets:
+  "": {a: "", i: "", u: "", e: "", o: ""}
+  k: {a: "c", i: "k", u: "c", e: "k", o: "c"}
+  g: {a: "g", i: "gh", u: "g", e: "gh", o: "g"}
+  s: {a: "s", i: "s", u: "s", e: "s", o: "s"}
+  t: {a: "t", i: "t", u: "t", e: "t", o: "t"}
+  n: {a: "n", i: "n", u: "n", e: "n", o: "n"}
+  h: {a: "h", i: "h", u: "h", e: "h", o: "h"}
+  m: {a: "m", i: "m", u: "m", e: "m", o: "m"}
+  r: {a: "r", i: "r", u: "r", e: "r", o: "r"}
+  b: {a: "b", i: "b", u: "b", e: "b", o: "b"}
+  p: {a: "p", i: "p", u: "p", e: "p", o: "p"}
+  d: {a: "đ", i: "đ", u: "đ", e: "đ", o: "đ"}
+  z: {a: "d", i: "d", u: "d", e: "d", o: "d"}
+  f: {a: "ph", i: "ph", u: "ph", e: "ph", o: "ph"}
+  w: {a: "o", i: "o", u: "o", e: "o", o: "o"}
+  y: {a: "i", i: "i", u: "i", e: "i", o: "i"}
+  ch: {a: "ch", i: "ch", u: "ch", e: "ch", o: "ch"}
+  sh: {a: "s", i: "s", u: "s", e: "s", o: "s"}
+  j: {a: "gi", i: "gi", u: "gi", e: "gi", o: "gi"}
+  ky: {a: "ki", i: "ki", u: "ki", e: "ki", o: "ki"}
+  gy: {a: "ghi", i: "ghi", u: "ghi", e: "ghi", o: "ghi"}
+  ny: {a: "ni", i: "ni", u: "ni", e: "ni", o: "ni"}
+  hy: {a: "hi", i: "hi", u: "hi", e: "hi", o: "hi"}
+  my: {a: "mi", i: "mi", u: "mi", e: "mi", o: "mi"}
+  ry: {a: "ri", i: "ri", u: "ri", e: "ri", o: "ri"}
+  by: {a: "bi", i: "bi", u: "bi", e: "bi", o: "bi"}
+  py: {a: "pi", i: "pi", u: "pi", e: "pi", o: "pi"}
+
+# Exact mora overrides; the first spelling that validates wins, later entries are alternatives.
+mora_overrides:
+  shi: ["si"]
+  chi: ["chi"]
+  fu: ["phu", "fu"]
+  tsu: ["chư", "chu", "xu"]
+  ji: ["gi"]
+  zu: ["du"]
+
+# Additional alternatives keyed by spelled syllable, used only when validation fails.
+alternatives:
+  "chư": ["chu", "xu"]
+  "phu": ["fu", "pu"]
+  "gi": ["di"]
+  "du": ["zu"]
+  "kiô": ["ki-ô", "kyô"]
+  "riô": ["ri-ô"]
+  "riu": ["ri-u"]
+  "ria": ["ri-a"]
+  "sin": ["xin"]
+  "ghiô": ["ghi-ô"]
+  "ghiu": ["ghi-u"]
+  "ghia": ["ghi-a"]
+  "niô": ["ni-ô"]
+  "niu": ["ni-u"]
+  "hiô": ["hi-ô"]
+  "hiu": ["hi-u"]
+  "miô": ["mi-ô"]
+  "miu": ["mi-u"]
+  "biô": ["bi-ô"]
+  "biu": ["bi-u"]
+  "piô": ["pi-ô"]
+  "piu": ["pi-u"]
+  "pia": ["pi-a"]
+  "iu": ["yu", "i-u"]
+
+# Long vowel collapse: adjacent mora vowel pair -> resulting Japanese vowel.
+long_vowels:
+  ou: "o"
+  oo: "o"
+  ei: "e"
+  ii: "i"
+  uu: "u"
+  aa: "a"
+  ee: "e"
+
+# Final n stays and is attached to the preceding syllable.
+final_n: "n"
+
+# Honorific suffixes (attached with hyphen or standalone after a name).
+honorifics:
+  san: ["xan", "san"]
+  kun: ["cun"]
+  chan: ["chan"]
+  senpai: ["xen-pa-i", "xen-pai"]
+  sensei: ["xen-xê", "xen-xê-i", "xen-xe-i"]
+
+# Documented English common-word threshold (wordfreq Zipf frequency, 0..8).
+common_english_zipf_threshold: 2.5
+
+# Known short acronyms that stay uppercase when caps/digit normalization runs.
+acronyms: [AI, TV, PC, ID, OK, XSB, DNA, CPU, GPU, USB, VRAM, RAM, OS, UI, URL, HP, MP, EXP, LV]

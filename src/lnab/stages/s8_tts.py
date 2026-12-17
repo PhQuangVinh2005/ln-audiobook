@@ -10,17 +10,28 @@ from lnab.config import resolve
 from lnab.models import StageResult
 from lnab.revisions import require_approval
 from lnab.services.tts_client import synthesize
-from lnab.services.voices import cache_context
+from lnab.services.voices import cache_context, configured_voice
 from lnab.storage import file_hash
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
+
+
+def require_voice(settings):
+    voice = configured_voice(settings)
+    if voice is None:
+        raise ValueError("TTS requires an explicit preset voice in settings.tts.voice "
+                          "(no default narrator or clone)")
+    if voice["kind"] == "clone" and not settings.enable_clone:
+        raise ValueError("Clone voices require explicit tts.enable_clone; use a preset voice")
+    return voice
 
 
 def chunk_identity(ctx, chunk):
     settings = ctx.settings.tts
     return CacheIdentity(
         STAGE_VERSION, {"id": "vieneu-v3-turbo", "revision": settings.revision,
-                        "codec_revision": settings.codec_revision, "backend": settings.backend},
+                        "codec_revision": settings.codec_revision, "backend": settings.backend,
+                        "sdk_version": getattr(settings, "sdk_version", "")},
         {}, {"seed": settings.seed, "temperature": settings.temperature, "retries": settings.retries,
              "denoise": True, "apply_watermark": False,
              "min_cps": settings.min_chars_per_second, "max_cps": settings.max_chars_per_second},
@@ -63,6 +74,7 @@ def refresh_audio_identity(ctx, number):
 
 
 def synthesize_chapter(ctx, number, *, explicit=False):
+    voice = require_voice(ctx.settings.tts)
     revision = require_approval(ctx, number)
     unit = f"ch{number:03d}"
     manifest = json.loads(ctx.paths.path(f"speech/{unit}.json").read_text())
@@ -107,7 +119,7 @@ def synthesize_chapter(ctx, number, *, explicit=False):
                         data, stats = synthesize(url, chunk["text"],
                                                  seed=ctx.settings.tts.seed + attempt,
                                                  temperature=ctx.settings.tts.temperature,
-                                                 voice=ctx.settings.tts.voice_spec)
+                                                 voice=voice)
                         cps = len(chunk["text"]) / stats["duration_seconds"]
                         if not ctx.settings.tts.min_chars_per_second <= cps <= ctx.settings.tts.max_chars_per_second:
                             raise ValueError(f"duration_band: {cps:.2f} chars/s")

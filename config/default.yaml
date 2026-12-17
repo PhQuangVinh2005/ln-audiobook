@@ -18,7 +18,8 @@ llm:
 tts:
   model: models/vieneu-v3-turbo
   codec: models/moss-codec
-  reference: voices/narrator.wav
+  voice: null
+  sdk_version: "3.8.5"
   python_env: lnab-tts
   backend: pytorch
   port: 18082
@@ -28,7 +29,7 @@ tts:
   temperature: 0.8
   seed: 42
   retries: 2
-  consent: true  # Existing narrator was explicitly consented; not permission for another voice.
+  consent: true  # Presets permitted; no clone enrollment by default.
 doctor:
   pdf: null  # Set locally with --pdf; never put book content in source control.
   page: 11   # Physical, 1-based PDF page (not printed chapter/page number).

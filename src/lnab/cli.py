@@ -48,8 +48,8 @@ def doctor(
     config: Annotated[Path, typer.Option(help="Repository-relative settings")] = Path("config/default.yaml"),
     pdf: Annotated[Path | None, typer.Option(help="Private book PDF used only for a smoke page")] = None,
     page: Annotated[int | None, typer.Option(min=1, help="Physical PDF page, 1-based")] = None,
-    reference: Annotated[Path | None, typer.Option(help="Consented narrator WAV")] = None,
-    voice_consent: Annotated[bool, typer.Option(help="Confirm ownership/permission for this voice")] = False,
+    voice: Annotated[str | None, typer.Option(help="Preset voice name for the smoke test")] = None,
+    voice_consent: Annotated[bool, typer.Option(help="Confirm consent for the preset voice test")] = False,
     repeats: Annotated[int | None, typer.Option(min=1, max=10, help="Warm repeats after first request")] = None,
     probe_only: Annotated[bool, typer.Option(help="Read-only probe; skip model tests")] = False,
 ):
@@ -61,8 +61,8 @@ def doctor(
             settings.doctor.pdf = str(pdf.resolve())
         if page:
             settings.doctor.page = page
-        if reference:
-            settings.tts.reference = str(reference.resolve())
+        if voice:
+            settings.tts.voice = voice
         if voice_consent:
             settings.doctor.consent = True
         if repeats:

@@ -127,8 +127,12 @@ class ServicePool:
                 args = [str(python), "-m", "lnab.services.tts_server",
                         "--model", str(resolve(root, settings.tts.model)),
                         "--codec", str(resolve(root, settings.tts.codec)),
-                        "--reference", str(resolve(root, settings.tts.reference)),
-                        "--port", str(settings.tts.port), "--voice-consent"]
+                        "--port", str(settings.tts.port), "--voice-consent",
+                        "--sdk-version", settings.tts.sdk_version]
+                if settings.tts.enable_clone and not settings.tts.reference:
+                    raise ValueError("tts.enable_clone requires an explicit tts.reference")
+                if settings.tts.enable_clone and settings.tts.reference:
+                    args += ["--enable-clone", "--reference", str(resolve(root, settings.tts.reference))]
                 env = {"PYTHONPATH": str(root / "src"), "PATH": f"{python.parent}:{os.environ['PATH']}",
                        "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
                        "HF_HUB_DISABLE_TELEMETRY": "1", "CUDA_VISIBLE_DEVICES": "0"}

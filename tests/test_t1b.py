@@ -27,32 +27,33 @@ def test_resolve_voice_request_preset_alias_and_clone(tmp_path):
     presets = {"Hải Đăng": "Hải Đăng", "Minh Quân": "Hải Đăng"}
     resolve_preset = presets.get
     legacy = voices.resolve_voice_request("narrator", None, resolve_preset=resolve_preset,
-                                          default_reference=str(clip))
+                                          default_reference=str(clip), allow_clone=True)
     assert legacy == {"kind": "clone", "name": "narrator", "reference": str(clip)}
     preset = voices.resolve_voice_request("Minh Quân", None, resolve_preset=resolve_preset,
                                           default_reference=str(clip))
     assert preset == {"kind": "preset", "name": "Hải Đăng"}
     custom = voices.resolve_voice_request(None, {"kind": "clone", "reference": str(clip)},
-                                          resolve_preset=resolve_preset, default_reference=str(clip))
+                                          resolve_preset=resolve_preset, default_reference=str(clip),
+                                          allow_clone=True)
     assert custom["kind"] == "clone"
     with pytest.raises(ValueError, match="Unknown preset"):
         voices.resolve_voice_request("Nobody", None, resolve_preset=resolve_preset,
                                      default_reference=str(clip))
     with pytest.raises(ValueError, match="does not exist"):
         voices.resolve_voice_request(None, {"kind": "clone", "reference": str(tmp_path/"missing.wav")},
-                                     resolve_preset=resolve_preset, default_reference=str(clip))
+                                     resolve_preset=resolve_preset, default_reference=str(clip), allow_clone=True)
     with pytest.raises(ValueError, match="local path"):
         voices.normalize_voice_spec({"kind": "clone", "reference": "https://example.test/ref.wav"})
 
 
-def test_cache_context_legacy_is_byte_identical_and_spec_changes_key(tmp_path):
+def test_cache_context_does_not_fall_back_to_clone_and_spec_changes_key(tmp_path):
     reference = tmp_path/"narrator.wav"
     clip = tmp_path/"other.wav"
     reference.write_bytes(b"narrator")
     clip.write_bytes(b"other")
     settings = SimpleNamespace(reference=str(reference), voice_spec=None)
     legacy = voices.cache_context(settings, tmp_path, file_hash=file_hash, resolve=resolve)
-    assert legacy == {"reference_hash": file_hash(reference)}
+    assert legacy == {"voice": None}
     settings.voice_spec = {"kind": "preset", "name": "Hải Đăng"}
     preset = voices.cache_context(settings, tmp_path, file_hash=file_hash, resolve=resolve)
     assert preset == {"voice_spec": {"kind": "preset", "name": "Hải Đăng"}}
@@ -65,7 +66,7 @@ def test_cache_context_legacy_is_byte_identical_and_spec_changes_key(tmp_path):
     assert changed["voice_clip_hash"] != clone["voice_clip_hash"]
 
 
-def test_s8_chunk_identity_keeps_narrator_clone_key():
+def test_s8_chunk_identity_retires_legacy_and_tracks_sdk_and_model(tmp_path):
     from lnab.stages.s8_tts import chunk_identity
     settings, _ = load_config(ROOT/"config/default.yaml")
     assert settings.tts.voice_spec is None
@@ -73,16 +74,24 @@ def test_s8_chunk_identity_keeps_narrator_clone_key():
     chunk = {"text": "Xin chào"}
     current = chunk_identity(ctx, chunk)
     t = settings.tts
+    reference = tmp_path/"synthetic.wav"
+    reference.write_bytes(b"synthetic")
     expected = CacheIdentity(
         1, {"id": "vieneu-v3-turbo", "revision": t.revision, "codec_revision": t.codec_revision,
             "backend": t.backend}, {},
         {"seed": t.seed, "temperature": t.temperature, "retries": t.retries, "denoise": True,
          "apply_watermark": False, "min_cps": t.min_chars_per_second,
          "max_cps": t.max_chars_per_second},
-        "", {"reference_hash": file_hash(resolve(ROOT, t.reference))}, {"tts_text": chunk["text"]})
-    assert current.key == expected.key
-    settings.tts.voice_spec = {"kind": "preset", "name": "Hải Đăng"}
+        "", {"reference_hash": file_hash(reference)}, {"tts_text": chunk["text"]})
+    assert current.key != expected.key
+    settings.tts.voice = "Hải Đăng"
     assert chunk_identity(ctx, chunk).key != current.key
+    preset = chunk_identity(ctx, chunk).key
+    settings.tts.sdk_version = "synthetic-next"
+    assert chunk_identity(ctx, chunk).key != preset
+    settings.tts.sdk_version = t.sdk_version
+    settings.tts.revision = "synthetic-model"
+    assert chunk_identity(ctx, chunk).key != preset
 
 
 def test_synthesize_variant_forwards_voice_spec(tmp_path, monkeypatch):

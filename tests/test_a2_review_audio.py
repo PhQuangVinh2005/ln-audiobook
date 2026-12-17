@@ -59,7 +59,7 @@ def test_approval_speech_tts_and_mp3_cached(tmp_path, monkeypatch):
     prepare_chapter(ctx, 1, explicit=True)
     reference = tmp_path / "reference.wav"
     reference.write_bytes(synthetic_wav())
-    settings.tts.reference = str(reference)
+    settings.tts.voice = "Synthetic preset"
     calls = []
 
     def tts(url, text, **kwargs):
@@ -90,7 +90,7 @@ def test_tts_bounded_retry_and_only_edited_segment_regenerates(tmp_path, monkeyp
     ctx.services.ensure = lambda kind: "http://synthetic"
     reference = tmp_path / "reference.wav"
     reference.write_bytes(synthetic_wav())
-    settings.tts.reference = str(reference)
+    settings.tts.voice = "Synthetic preset"
     prepare_chapter(ctx, 1, explicit=True)
     attempts = []
 

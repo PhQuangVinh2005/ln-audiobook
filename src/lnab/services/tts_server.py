@@ -1,7 +1,7 @@
 """Loopback single-narrator speech service, deliberately without a web framework.
 
-Runs inside lnab-tts. One fixed, consented reference, no uploads, no streaming,
-no UI. The orchestrator uses OpenAI's /v1/audio/speech request shape.
+Runs inside lnab-tts. Presets only by default, no startup clone enrollment.
+Local cloning requires explicit opt-in and consent. No uploads, streaming or UI.
 """
 from __future__ import annotations
 
@@ -22,8 +22,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--codec", required=True)
-    parser.add_argument("--reference", required=True)
+    parser.add_argument("--reference", default=None)
+    parser.add_argument("--enable-clone", action="store_true",
+                        help="Explicit opt-in: enroll the local reference clip as narrator")
     parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--sdk-version", default="3.8.5")
     parser.add_argument("--voice-consent", action="store_true", required=True)
     args = parser.parse_args()
     # Offline is enforced before importing model loaders; all assets are local.
@@ -33,19 +36,30 @@ def main():
     import numpy as np
     import torch
     from vieneu import Vieneu
+    from importlib.metadata import version
+
+    sdk_version = version("vieneu")
+    if sdk_version != args.sdk_version:
+        raise ValueError(f"VieNeu SDK mismatch: expected {args.sdk_version}, installed {sdk_version}")
 
     torch.set_num_threads(4)
     if not torch.cuda.is_available():
         raise RuntimeError("GPU TTS requested but CUDA unavailable; refusing silent CPU fallback")
-    for path in (args.model, args.codec, args.reference):
+    for path in (args.model, args.codec):
         if not Path(path).exists():
             raise FileNotFoundError(path)
+    clone_enabled = bool(args.enable_clone and args.reference)
+    if args.enable_clone and not args.reference:
+        raise ValueError("--enable-clone requires --reference")
+    if clone_enabled and not Path(args.reference).is_file():
+        raise FileNotFoundError(args.reference)
     start = time.perf_counter()
     tts = Vieneu(mode="v3turbo", backbone_repo=args.model,
                  moss_tokenizer=args.codec, model_subfolder="update",
                  backend="pytorch", device="cuda", dtype="bfloat16",
                  max_batch_size=1, max_streams=1)
-    tts.add_voice("narrator", args.reference, denoise=True)
+    if clone_enabled:
+        tts.add_voice("narrator", args.reference, denoise=True)
     torch.cuda.synchronize()
     enrollment_seconds = time.perf_counter() - start
 
@@ -63,7 +77,10 @@ def main():
             if self.path == "/health":
                 self.reply(200, json.dumps({"status": "ok", "backend": tts.backend,
                            "device": str(tts.engine.device), "enrollment_seconds": enrollment_seconds,
-                           "sample_rate": tts.sample_rate}).encode())
+                           "sample_rate": tts.sample_rate,
+                           "sdk_version": sdk_version,
+                           "voice_mode": "presets+clone" if clone_enabled else "presets",
+                           "default_voice": getattr(tts, "_default_voice", None)}).encode())
             elif self.path == "/v1/models":
                 self.reply(200, json.dumps({"object": "list", "data": [
                     {"id": "vieneu-v3-turbo", "object": "model", "owned_by": "vieneu"}]}).encode())
@@ -95,7 +112,8 @@ def main():
                     return next((vid for _, vid in tts.list_preset_voices() if vid == name), None)
                 resolved = resolve_voice_request(req.get("voice"), req.get("voice_spec"),
                                                  resolve_preset=resolve_preset,
-                                                 default_reference=args.reference)
+                                                 default_reference=args.reference or "",
+                                                 allow_clone=clone_enabled)
                 seed = int(req.get("seed", 42))
                 temperature = float(req.get("temperature", .8))
                 if not 0 < temperature <= 2:
@@ -111,7 +129,7 @@ def main():
                 if resolved["kind"] == "preset":
                     audio = tts.infer(text, voice=resolved["name"], temperature=temperature,
                                       apply_watermark=False)
-                elif resolved.get("name") == "narrator":
+                elif resolved.get("name") == "narrator" and clone_enabled:
                     audio = tts.infer(text, voice="narrator", temperature=temperature,
                                       apply_watermark=False)
                 else:

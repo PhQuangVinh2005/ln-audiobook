@@ -1,9 +1,4 @@
-"""Per-request TTS voice specs: legacy narrator clone, preset, or reference clip.
-
-The legacy narrator clone keeps the exact old request shape and cache context so
-existing audio identities stay valid. Any other voice spec is explicit and
-enters both the request and the audio cache identity.
-"""
+"""Single-voice preset selection; local clone compatibility is explicit opt-in."""
 from pathlib import Path
 
 LEGACY = "narrator"
@@ -46,17 +41,21 @@ def request_voice_fields(spec):
     return {"voice_spec": canonical}
 
 
-def resolve_voice_request(voice, voice_spec, *, resolve_preset, default_reference):
+def resolve_voice_request(voice, voice_spec, *, resolve_preset, default_reference="", allow_clone=False):
     """Server-side resolution shared by the HTTP service and synthetic tests."""
     if voice_spec is not None:
         canonical = normalize_voice_spec(voice_spec)
         if canonical is None:
+            if not allow_clone:
+                raise ValueError("Clone narrator is disabled; select an explicit preset voice")
             return {"kind": "clone", "name": LEGACY, "reference": default_reference}
         if canonical["kind"] == "preset":
             name = resolve_preset(canonical["name"])
             if not name:
                 raise ValueError(f"Unknown preset voice: {canonical['name']}")
             return {"kind": "preset", "name": name}
+        if not allow_clone:
+            raise ValueError("Clone reference voices are disabled; select a preset voice")
         reference = canonical["reference"]
         if not Path(reference).is_file():
             raise ValueError("Reference clip does not exist")
@@ -68,6 +67,8 @@ def resolve_voice_request(voice, voice_spec, *, resolve_preset, default_referenc
     if not isinstance(voice, str) or not voice.strip():
         raise ValueError("Invalid voice")
     if voice == LEGACY:
+        if not allow_clone:
+            raise ValueError("No preset voice selected; clone narrator is disabled")
         return {"kind": "clone", "name": LEGACY, "reference": default_reference}
     name = resolve_preset(voice)
     if not name:
@@ -75,17 +76,30 @@ def resolve_voice_request(voice, voice_spec, *, resolve_preset, default_referenc
     return {"kind": "preset", "name": name}
 
 
+def configured_voice(settings):
+    """Effective per-request voice: explicit voice_spec wins, then tts.voice."""
+    spec = normalize_voice_spec(getattr(settings, "voice_spec", None))
+    if spec is not None:
+        return spec
+    voice = getattr(settings, "voice", None)
+    if voice:
+        return normalize_voice_spec(voice)
+    return None
+
+
 def cache_context(settings, root, *, file_hash, resolve):
-    """Audio cache context: byte-identical to the legacy clone when unset."""
-    default_reference = resolve(root, settings.reference)
-    spec = getattr(settings, "voice_spec", None)
-    canonical = normalize_voice_spec(spec)
+    """No implicit clone reference access or legacy cache fallback."""
+    canonical = configured_voice(settings)
     if canonical is None:
-        return {"reference_hash": file_hash(default_reference)}
+        return {"voice": None}
     if canonical["kind"] == "preset":
         return {"voice_spec": {"kind": "preset", "name": canonical["name"]}}
-    clip = resolve(root, canonical["reference"])
-    return {"voice_spec": {"kind": "clone", "reference": canonical["reference"]},
+    reference = getattr(settings, "reference", None)
+    if not canonical.get("reference") and reference:
+        clip = resolve(root, reference)
+    else:
+        clip = resolve(root, canonical["reference"])
+    return {"voice_spec": {"kind": "clone", "reference": canonical["reference"] or reference},
             "voice_clip_hash": file_hash(clip)}
 
 
