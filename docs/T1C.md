@@ -163,6 +163,42 @@ for **6,461.52 s** of raw audio (RTF **0.0760**).
 ASR uses T1/T1b's ffmpeg 16k PCM input path: the installed PyAV `open()` does not
 accept faster-whisper's `metadata_errors` argument. No package upgrade/download.
 
-ASR comparison summary is pending the detached CPU job.
+### Paired-valid ASR summary
+
+All **1,016 accepted WAVs** were transcribed, with **zero empty ASR results**.
+CPU ASR wall time: **1,297.74 s (21.63 min)**. No additional inference is planned.
+Below, `n` is the matched sentence/seed count per variant out of 60.
+CER is masked non-name CER; pause values are milliseconds. Each entry is
+**mean / p90**. The maximum-gap columns summarize per-name/per-sentence maxima.
+
+| Voice | Variant | n | CER % | Before name ms | Within-name max ms | Sentence max ms |
+|---|---|---:|---:|---:|---:|---:|
+| Thiện Minh | Original | 58 | 5.4 / 11.7 | 56.6 / 280 | 10.1 / 0 | 350.0 / 500 |
+| Thiện Minh | Respelled | 58 | 4.8 / 8.9 | 49.4 / 260 | 7.8 / 0 | 335.5 / 420 |
+| Ngọc Huyền | Original | 60 | 5.7 / 11.8 | 55.8 / 288 | 8.6 / 0 | 362.7 / 522 |
+| Ngọc Huyền | Respelled | 60 | 5.4 / 11.6 | 62.4 / 306 | 12.1 / 0 | 339.0 / 480 |
+| Xuân Vĩnh | Original | 59 | 7.8 / 12.6 | 102.2 / 556 | 15.7 / 0 | 627.8 / 820 |
+| Xuân Vĩnh | Respelled | 59 | 8.0 / 15.3 | 110.7 / 598 | 11.2 / 0 | 630.5 / 788 |
+| Quỳnh Anh | Original | 60 | 4.3 / 7.3 | 55.9 / 320 | 10.1 / 0 | 390.0 / 560 |
+| Quỳnh Anh | Respelled | 60 | 4.3 / 8.6 | 63.0 / 320 | 8.5 / 0 | 369.7 / 500 |
+| Quốc Tuấn | Original | 60 | 5.5 / 9.3 | 55.3 / 286 | 14.1 / 0 | 386.0 / 560 |
+| Quốc Tuấn | Respelled | 60 | 5.0 / 10.4 | 53.2 / 320 | 20.7 / 0 | 369.0 / 500 |
+
+Respelling is **not a universal pause improvement**: mean before-name pauses improve
+for two voices and worsen for three; mean CER improves for three, is effectively
+flat for one and worsens for one. Within-name p90 is zero because most aligned
+name spans have no positive word-timestamp gap; means reflect uncommon outliers.
+Original and respelled names can have different ASR tokenizations, so these
+within-name gaps are not a direct acoustic continuity measurement.
+There are **10–21 unanchored names per table cell**, excluded from name-pause
+statistics but counted in the detailed report. These are noisy ASR proxies,
+not a narrator ranking or proof of correct pronunciation. Human listening remains
+necessary; no final voice or production audio is selected.
+
+**Preservation:** SHA256 checks passed for **8,229** snapshotted source/state,
+series and export artifacts, **zero differences**. GPU returned to desktop-only
+**372 MiB used / 15,536 MiB free**; all T1c units are inactive.
+Listening index: `work/t1c/listen.md`. Full private report (including the complete
+34-entry lexicon and separate exact-excerpt summaries): `work/t1c/report.md`.
 Detailed private inputs, full lexicon, director receipts, gates, ASR alignments,
 timings and preservation receipts remain under `work/t1c/`.

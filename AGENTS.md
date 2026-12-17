@@ -9,6 +9,10 @@ Use read-only V3.4 text/E1 and exact T1b excerpt. Seeds 42/43/44, T=0.8, one GPU
 service, desktop admission, detached work, owned-process cleanup. Generic
 code/config/tests/docs only in public Git; lexicons/text/audio remain in work/.
 Full tests, Ruff, privacy audit, report, commit/push, then STOP. See docs/T1C.md.
+T1c is complete: 1,016/1,020 accepted chunks, four failures retained, all 65
+listening files and ASR reports private. 476 tests pass; 8,229 frozen artifacts
+are hash-unchanged. Services stopped; final narrator remains unset. Do not start
+more inference, production audio or another volume without a new request.
 
 The original build specification is `docs/BUILD_SPEC.md`. The approved amendments
 in `docs/DECISIONS.md` supersede its milestone order and conflicting policies.

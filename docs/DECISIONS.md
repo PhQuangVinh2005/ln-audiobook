@@ -2569,3 +2569,17 @@ All five excerpt/sixty pair files are complete because their indices avoid the
 failures. Director: 25 calls, 15 accepted/5 fallbacks, zero net added breaks.
 Thirty-four spellings validate; two real-context occurrences retain originals.
 476 tests and Ruff pass. Final A/B summaries await CPU ASR; narrator remains unset.
+
+T1c completion: CPU ASR finished all 1,016 valid chunks in **1,297.74 s**, with
+zero empty results. Paired-valid comparisons (58/60/59/60/60 sentence-seed pairs
+per voice) avoid imputing failed cells. Mean masked non-name CER original→respelled:
+Thiện Minh **5.4→4.8%**, Ngọc Huyền **5.7→5.4%**, Xuân Vĩnh **7.8→8.0%**,
+Quỳnh Anh **4.3→4.3%**, Quốc Tuấn **5.5→5.0%**. Pause effects are mixed, not a
+universal improvement; full mean/p90 tables and ASR-alignment limits are in
+`docs/T1C.md`. Private full lexicon/director/failure/timing report and all 65
+listening files: `work/t1c/report.md` / `work/t1c/listen.md`.
+
+**8,229 snapshotted source/state/series/export artifacts are SHA256-unchanged**.
+All owned services are stopped; desktop-only GPU baseline restored. No final
+narrator selected (`tts.voice` remains null), no approval, production output,
+translation change or additional volume. **STOP after generic final commit/push.**
