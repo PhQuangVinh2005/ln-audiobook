@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass
 import io
 from pathlib import Path
 import re
+import warnings
 
 import numpy as np
 
@@ -31,7 +32,12 @@ class Rhythm:
 def decode_wav(data):
     """Accept original PCM and unclipped float WAVs, including peaks above 1."""
     from scipy.io import wavfile
-    rate, audio = wavfile.read(io.BytesIO(data) if isinstance(data, bytes) else data)
+    with warnings.catch_warnings():
+        # libsndfile float WAVs include optional PEAK metadata; samples are read
+        # unchanged. This is not suppression of sample-clipping/data errors.
+        warnings.filterwarnings("ignore", message=r"Chunk \(non-data\) not understood, skipping it.",
+                                category=wavfile.WavFileWarning)
+        rate, audio = wavfile.read(io.BytesIO(data) if isinstance(data, bytes) else data)
     if audio.ndim != 1:
         raise ValueError("Expected mono WAV")
     if np.issubdtype(audio.dtype, np.signedinteger):
@@ -124,7 +130,7 @@ def metrics(audio, rate, config, text=""):
         duration = (end_sample - start_sample) / rate
         if duration >= config.min_pause_ms / 1000:
             runs.append({"start": start_sample/rate, "end": end_sample/rate,
-                         "seconds": duration, "edge": first == 0 or end == len(quiet)})
+                         "seconds": duration, "edge": bool(first == 0 or end == len(quiet))})
     internal = [r["seconds"] for r in runs if not r["edge"]]
     duration = len(audio)/rate
     silent_samples = sum(min(frame, len(audio)-int(start)) for start, flag in zip(starts, quiet) if flag)

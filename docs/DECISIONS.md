@@ -2602,3 +2602,29 @@ The user's shared TTS environment now has transformers 5.24.1, not the previous
 VieNeu pin. No installation/downgrade is authorized there; observe compatibility.
 Avoid upstream byte re-chunking/API seed bug through our external adapter,
 not clone edits. Configurable rhythm remains audition-only.
+
+T2 completed on 2026-12-18: **41 listening files**, using one contiguous
+c002-s0054–c002-s0065 passage (2,637 normalized characters, hash recorded in
+`docs/T2.md`), 19 source-aligned chunks and six name sentences from that passage.
+Four freshly generated preset references are 8.93–9.67 s; the additional documented
+author demo is 1.88 s and explicitly not equal reference coverage.
+
+Both engines worked in the user's existing shared environment without changes.
+Zero synthesis failures/retries; seed 42 throughout. VieNeu/F5 RTF **0.0792/0.2534**,
+sampled service peaks **1,530/2,142 MiB**, GPU-service wall **93.41/312.29 s**.
+Logged whole-chunk attenuation handled **12/93** unique chunks; 43 F5 raw outputs
+exceeded full scale and were not discarded. A CPU numpy-boolean serialization
+bug was fixed and tested; cached WAVs were assembled without repeated inference.
+
+The new assembly reduces T1c mean pauses **449–512→330–378 ms**, but the requested
+~200 ms target is not met. New-passage means remain **297–372 ms**; actual duration
+**127.5–159.5 s**, not uniformly 2.5–3.5 min under the requested character budget.
+Do not disguise that with speed changes or filler. VieNeu hyphen/space variants
+have identical native phoneme sequences on all 19 chunks. ASR was optional and
+not run; the user judges name flow and narrator preference by listening.
+
+Full tables/licences/limits: `docs/T2.md`; private packet/report:
+`work/t2/listen.md`, `work/t2/report.md`. **509 tests**, Ruff and privacy pass;
+**12,178 protected files unchanged**, F5 user changes preserved, environment
+freezes identical. GPU services stopped, desktop baseline restored. Translation,
+approvals and production output unchanged; no narrator chosen. **STOP after push.**

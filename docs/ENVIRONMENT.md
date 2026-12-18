@@ -248,3 +248,22 @@ when given a file path. T1c therefore uses the same existing ffmpeg-to-16k-PCM
 array path as T1/T1b; no environment change was needed. Synthesis received
 explicit torch seeds, but bit-identical output across service lifetimes is not
 guaranteed: one exhausted HTTP failure did not reproduce on a diagnostic replay.
+
+## T2 observed environment (2026-12-18)
+
+The user installed their F5 checkout into the existing `lnab-tts` environment
+before T2. Observed: F5 **1.0.1**, torch/torchaudio **2.8.0+cu128**, numpy
+**1.26.4**, transformers **5.24.1**, Vocos **0.1.0**, torchdiffeq **0.2.5**,
+x-transformers **2.31.20**, soundfile **0.13.1**, VieNeu **3.8.5**, sea-g2p **0.9.1**.
+This differs from T1c's known-good dependency lock; T2 does not overwrite that
+historical lock or install/downgrade anything in the user's environment.
+
+Read-only before/after pip freezes and conda history/explicit exports are private
+under `work/t2/`. Existing environment distribution metadata and the F5 checkout,
+including user modifications/checkpoint, are hash-snapshotted. Python bytecode,
+HF module, matplotlib, jieba and temporary caches are directed away from the
+user's checkout/environment. Machine paths are only in ignored local config.
+
+The host-only `audio-eval` extra declares numpy/scipy DSP requirements; installed
+host versions already satisfy it, so T2 makes no package installation. F5 model,
+vocabulary, architecture and Vocos revisions/digests/licences are in `docs/T2.md`.

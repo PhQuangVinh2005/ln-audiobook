@@ -10,6 +10,11 @@ shared source-aligned chunks, configurable trimming/gaps/attenuation for both
 engines. One owned GPU service, desktop admission, durable detached runs. All
 book text/audio/reference/lexicon/absolute local paths stay ignored. Step-0
 inventory completed before GPU work; no downloads required. See docs/T2.md.
+T2 is complete: 41 private listening files, zero synthesis failures/retries;
+509 tests pass, 12,178 protected files unchanged. Mean pause target remains unmet
+(new passage 297–372 ms); report this honestly. F5 checkout/env stayed unchanged,
+all services stopped, narrator remains unselected. Commit/push generic results
+then STOP for user review; no further inference or production switch.
 
 Latest authorization: **T1c isolated five-preset original/respelling audition**.
 Translation V3.2 and all production reading/approval/output state are frozen.

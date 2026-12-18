@@ -57,6 +57,7 @@ def test_gap_metadata_and_no_final_gap(tmp_path):
 
 
 def test_pause_metrics_exclude_edges_from_mean():
+    import json
     rate = 24000
     samples = np.r_[np.zeros(rate//5), tone(), np.zeros(round(.2*rate)),
                     tone(), np.zeros(round(.3*rate))]
@@ -65,6 +66,7 @@ def test_pause_metrics_exclude_edges_from_mean():
     assert stats["mean_pause_ms"] == pytest.approx(200)
     assert stats["pause_share_pct"] == pytest.approx(100*.7/2.7)
     assert stats["syllable_rate_proxy"] == pytest.approx(2)
+    assert json.loads(json.dumps(stats))["pauses"][0]["edge"] is True
 
 
 def test_packing_preserves_quotes_paragraphs_and_words():
