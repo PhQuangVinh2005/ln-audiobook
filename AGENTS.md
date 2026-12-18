@@ -1,5 +1,16 @@
 # LN-Audiobook agent rules
 
+Latest authorization: **T2 isolated F5 vs VieNeu listening packet**, no production
+engine switch. Translation V3.2, reading text, approvals and production audio
+remain frozen. F5 checkout and its existing environment are read-only; never pull,
+edit or install there. Only freshly generated preset references, documented
+author demo clips or explicitly labelled user-owned clips are allowed. Unknown
+or online-narrator references are excluded. No director; contiguous passage,
+shared source-aligned chunks, configurable trimming/gaps/attenuation for both
+engines. One owned GPU service, desktop admission, durable detached runs. All
+book text/audio/reference/lexicon/absolute local paths stay ignored. Step-0
+inventory completed before GPU work; no downloads required. See docs/T2.md.
+
 Latest authorization: **T1c isolated five-preset original/respelling audition**.
 Translation V3.2 and all production reading/approval/output state are frozen.
 Implement TTS-only validated pronunciation and stricter B-small validation;

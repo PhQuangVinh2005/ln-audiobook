@@ -1,0 +1,27 @@
+# Isolated listening experiments only; never an S8 engine switch.
+chunking:
+  target_chars: 200
+  sentence_limit: 220
+rhythm:
+  threshold_dbfs: -45
+  frame_ms: 10
+  padding_ms: 30
+  chunk_gap_ms: 180
+  paragraph_gap_ms: 450
+  scene_gap_ms: 1200
+  peak_dbfs: -1.5
+  min_pause_ms: 150
+synthesis:
+  seed: 42
+  retry_seed: 43
+  retries: 1
+  vieneu_temperature: 0.8
+  f5_nfe: 32
+  f5_cfg: 2.0
+  f5_speed: 1.0
+  f5_sway: -1.0
+  f5_target_rms: 0.1
+loudness:
+  lufs: -16
+  true_peak_db: -1.5
+  bitrate: 128k

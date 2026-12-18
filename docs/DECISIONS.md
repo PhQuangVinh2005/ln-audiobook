@@ -2583,3 +2583,22 @@ listening files: `work/t1c/report.md` / `work/t1c/listen.md`.
 All owned services are stopped; desktop-only GPU baseline restored. No final
 narrator selected (`tts.voice` remains null), no approval, production output,
 translation change or additional volume. **STOP after generic final commit/push.**
+
+## T2 — authorized isolated F5 vs VieNeu rhythm/name listening packet
+
+One contiguous private passage, no director, four synthetic preset references
+plus a documented author demo, shared rhythm/attenuation and retimed T1c WAVs.
+Translation V3.2, approvals, production outputs and S8 engine selection stay
+unchanged. User F5 checkout/environment are **read-only**, including user changes.
+
+Inventory: **hynt F5-TTS-Vietnamese-ViVoice 1000h**, 1.35 GB verified against
+pinned HF revision/LFS digest, cached 24 kHz Vocos; no downloads needed.
+**Weights: CC-BY-NC-SA-4.0**, non-commercial research/experimentation only.
+F5 code/Vocos MIT. VieNeu's pinned Apache-2.0 card permits reuse of generated
+preset audio; no specific ban on synthetic preset conditioning found. No online
+narrator reference is authorized. Exact sources/limitations are in `docs/T2.md`.
+
+The user's shared TTS environment now has transformers 5.24.1, not the previous
+VieNeu pin. No installation/downgrade is authorized there; observe compatibility.
+Avoid upstream byte re-chunking/API seed bug through our external adapter,
+not clone edits. Configurable rhythm remains audition-only.
