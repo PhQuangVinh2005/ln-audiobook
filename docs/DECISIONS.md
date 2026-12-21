@@ -2711,3 +2711,25 @@ Full tables/licences/limits: `docs/T2.md`; private packet/report:
 **12,178 protected files unchanged**, F5 user changes preserved, environment
 freezes identical. GPU services stopped, desktop baseline restored. Translation,
 approvals and production output unchanged; no narrator chosen. **STOP after push.**
+
+## T3 — production narration and approved Chapter 1 pilot
+
+Use the saved V3.2/V3.4 literary candidate as an unapproved reading revision,
+with verified provenance. Human approval of the current revision gates audio;
+marked Markdown imports preserve history and invalidate dependent work. STALE
+work requires an explicit regeneration request.
+
+Select **F5 author demo A** locally as the single production narrator, with
+original Romaji spelling and lowercase F5 speech text. Keep the tracked voice
+null and retain the other F5 profiles, Piper, and the explicitly budgeted cloud
+speech adapter. Use four-tier pauses of **180 / 320 / 550 / 1,200 ms**, with
+sentence-first chunks, reusable WAVs, and an AAC-LC M4B with a chapter TOC and
+synchronized subtitle streams and sidecars. Release F5 before CPU ASR.
+
+The approved Chapter 1 pilot produced **26:47.663** of audio from **287 chunks**
+with no F5 retries. Cache replay used zero inference calls. Final loudness was
+**−16.04 LUFS / −1.59 dBTP**. Qualifying pause share was **12.34%**, below the
+**19–22%** preference; mean qualifying pause was **358.8 ms**. Masked CPU ASR CER
+was **3.59%**, with **7** chunks flagged for review. **545 tests**, pinned Ruff,
+staged privacy, and protected SHA256 checks passed. See [T3](T3.md) for methods
+and measurements. **Stop after push for Chapter 1 listening review.**

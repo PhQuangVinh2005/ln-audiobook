@@ -114,20 +114,22 @@ def encode_m4b(ffmpeg, source_wav, target, *, rhythm, cues, chapters, title, scr
     srt_path, metadata_path = scratch / "subtitles.srt", scratch / "ffmetadata.txt"
     srt_path.write_text(build_srt(cues), encoding="utf-8")
     metadata_path.write_text(build_ffmetadata(title, chapters), encoding="utf-8")
+    # AAC can raise reconstructed peaks; leave headroom before encoding.
+    encoder_peak = max(-9.0, rhythm.peak_limit_dbtp - .3)
     measured, filter_ = loudnorm_measure(
         ffmpeg, source_wav, lufs=rhythm.target_lufs,
-        true_peak_db=rhythm.peak_limit_dbtp, lra=rhythm.target_lra,
+        true_peak_db=encoder_peak, lra=rhythm.target_lra,
         cancel_check=cancel_check)
     # Loudnorm's dynamic resampler can add a short tail. Keep the decoded clock
     # anchored to the source assembly, independently of encoder packet padding.
     samples = round(chapters[-1]["end_s"] * 48000)
-    filter_ += f",aresample=48000,apad,atrim=end_sample={samples}"
+    filter_ += f",aresample=48000,apad,atrim=end_sample={samples},asetpts=N/SR/TB"
     cancel_check()
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-n", "-i", str(source_wav),
            "-i", str(metadata_path)]
     audio_options = ["-map", "0:a:0", "-map_metadata", "1", "-map_chapters", "1",
         "-af", filter_, "-ar", "48000", "-ac", "1", "-c:a", "aac", "-b:a", "128k",
-        "-t", f"{chapters[-1]['end_s']:.9f}", "-movie_timescale", "48000",
+        "-movie_timescale", "48000",
         "-movflags", "+faststart", "-metadata", f"title={title}", "-metadata", "artist=LN-Audiobook"]
     subtitle_options = ["-map", "2:s:0", "-c:s", "mov_text", "-metadata:s:s:0", "language=vie",
         "-metadata:s:s:0", "title=Vietnamese", "-disposition:s:0", "default",
@@ -146,6 +148,7 @@ def encode_m4b(ffmpeg, source_wav, target, *, rhythm, cues, chapters, title, scr
     return {"first_pass": measured, "second_pass": json.loads(values[-1]) if values else {},
             "requested_lufs": rhythm.target_lufs,
             "true_peak_limit_db": rhythm.peak_limit_dbtp, "target_lra": rhythm.target_lra,
+            "encoder_true_peak_target_db": encoder_peak,
             "filter": filter_, "codec": "aac", "profile": "LC", "bitrate": "128k",
             "sample_rate": 48000, "channels": 1, "subtitle_codec": "mov_text" if embedded else None,
             "subtitle_language": "vie" if embedded else None, "chapters": len(chapters)}

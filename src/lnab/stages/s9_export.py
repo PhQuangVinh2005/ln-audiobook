@@ -16,7 +16,7 @@ from lnab.models import StageResult
 from lnab.revisions import load_chapter, markdown, plain_text, require_approval
 from lnab.storage import file_hash
 
-STAGE_VERSION = 3
+STAGE_VERSION = 4
 
 
 def _manifest(ctx, number, revision):
