@@ -3,6 +3,15 @@ from decimal import Decimal
 import json
 
 from lnab.storage import atomic_write, data_hash, json_text, validate_id
+from lnab.secrets import SecretStore
+
+
+def provider_key(root, name, *, store=None):
+    """Fresh lookup on every request: rotating a key never requires a restart."""
+    key = (store if store is not None else SecretStore(root / "config/local.secrets.yaml")).get_secret(name)
+    if key and (not key.isascii() or any(ord(c) < 33 or ord(c) > 126 for c in key)):
+        raise ValueError("Invalid provider credential; value withheld")
+    return key
 
 
 class ProviderApprovalRequired(RuntimeError):

@@ -13,6 +13,51 @@ from lnab.storage import (ArtifactConflict, BookPaths, atomic_copy, atomic_write
                           file_hash, json_text, library_lock, validate_id)
 
 
+def manage_secrets(root, operation, *, name=None, value=None, secrets_path=None):
+    """Shared CLI/UI boundary; only masked statuses leave read/list operations."""
+    from dataclasses import asdict
+    from lnab.secrets import SecretStore
+    from lnab.providers.registry import load_registry
+    store = SecretStore(secrets_path or root / "config/local.secrets.yaml")
+    if operation == "set":
+        store.set_secret(name, value)
+        return {"name": name, "saved": True}
+    if operation == "unset":
+        return {"name": name, "removed": store.unset_secret(name)}
+    if operation != "list":
+        raise ValueError("Unknown secret operation")
+    data = load_registry(root / "config/models.yaml")
+    names = {m.key_env for m in data.models if m.key_env}
+    names.update(p.api_key_env for p in getattr(data, "speech", {}).values())
+    names.add("HF_TOKEN")  # Gated model-asset provider, also managed by the UI/CLI.
+    return [asdict(s) for s in store.list_secret_statuses(sorted(names))]
+
+
+def update_local_overrides(root, changes):
+    """Future UI calls this, then reloads settings/registry at the render boundary."""
+    from lnab.config import Settings
+    from lnab.local_config import LocalOverrides, deep_merge
+    import yaml
+    defaults = yaml.safe_load((root / "config/default.yaml").read_text())
+    def validate(data):
+        Settings.model_validate(deep_merge(defaults, data))
+        if "registry" in data:
+            from lnab.providers.registry import Registry
+            registry = yaml.safe_load((root / "config/models.yaml").read_text())
+            overlay = data["registry"]
+            if set(overlay) - {"models", "speech", "roles", "services"}:
+                raise ValueError("Unknown registry override")
+            if "models" in overlay:
+                changes = overlay["models"]
+                if not isinstance(changes, dict) or set(changes) - {m["id"] for m in registry["models"]}:
+                    raise ValueError("Registry overrides require existing model IDs")
+                registry["models"] = [deep_merge(m, changes.get(m["id"], {})) for m in registry["models"]]
+            for key in set(overlay) - {"models"}:
+                registry[key] = deep_merge(registry.get(key, {}), overlay[key])
+            Registry.model_validate(registry)
+    return LocalOverrides(root / "config/local.yaml").update(changes, validate=validate)
+
+
 def select_source(source: Path, filename: str | None = None) -> Path:
     source = source.expanduser().resolve(strict=True)
     if source.is_dir():

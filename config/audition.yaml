@@ -1,4 +1,15 @@
 # Isolated listening experiments only; never an S8 engine switch.
+engines:
+  vieneu: {enabled: false, status: retired}
+  f5: {enabled: true, default_name_mode: A}
+  piper: {enabled: true, device: cpu, python: runtime/lnab-piper/bin/python}
+  openai_speech: {enabled: false, opt_in: true}
+f5_profiles:
+  - f5_author_demo_A
+  - f5_Thiện_Minh_A
+  - f5_Ngọc_Huyền_A
+  - f5_Quỳnh_Anh_A
+  - f5_Quốc_Tuấn_A
 chunking:
   target_chars: 200
   sentence_limit: 220

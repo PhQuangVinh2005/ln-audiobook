@@ -133,6 +133,8 @@ class Registry(StrictModel):
     models: list[Model]
     roles: dict[str, Role]
     services: dict[str, ServiceSpec] = Field(default_factory=dict)
+    # Speech is isolated from translation roles and production S8.
+    speech: dict[str, "SpeechProfile"] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def references(self):
@@ -193,8 +195,21 @@ class Budget:
         return cls(model.context_size, input_tokens, model.max_output, reserve, input_tokens - feedback)
 
 
-def load_registry(path, overrides=()):
-    registry = Registry.model_validate(yaml.safe_load(path.read_text()))
+def load_registry(path, overrides=(), *, local_path=None, use_local=True):
+    from lnab.local_config import LocalOverrides, deep_merge
+    data = yaml.safe_load(path.read_text())
+    if use_local:
+        local = LocalOverrides(local_path or path.parent / "local.yaml").read().get("registry", {})
+        if "models" in local:
+            changes = local["models"]
+            if not isinstance(changes, dict) or set(changes) - {m["id"] for m in data["models"]}:
+                raise ValueError("Local model overrides must map existing registry IDs")
+            data["models"] = [deep_merge(m, changes.get(m["id"], {})) for m in data["models"]]
+        for key in set(local) - {"models"}:
+            if key not in {"speech", "services", "roles"}:
+                raise ValueError("Unknown local registry override")
+            data[key] = deep_merge(data.get(key, {}), local[key])
+    registry = Registry.model_validate(data)
     for override in overrides:
         role, separator, model = override.partition("=")
         if not separator or role not in registry.roles or model not in {m.id for m in registry.models}:
@@ -205,3 +220,9 @@ def load_registry(path, overrides=()):
 
 def registry_key(registry, role, root):
     return data_hash(registry.fingerprint(role, root))
+
+
+# Import after the text models: speech does not depend on this module.
+from lnab.providers.speech import SpeechProfile  # noqa: E402
+
+Registry.model_rebuild()

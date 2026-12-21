@@ -127,6 +127,8 @@ def run_doctor(settings: Settings, root: Path, *, probe_only: bool = False) -> d
         save()
         return report
     try:
+        if not settings.tts.vieneu_enabled:
+            raise ValueError("VieNeu is retired/disabled; historical GPU doctor TTS test is unavailable")
         if not settings.doctor.consent:
             raise ValueError("TTS smoke test requires --voice-consent (owned/consented voice only)")
         if not settings.doctor.pdf:

@@ -1,0 +1,8 @@
+# Isolated Python 3.12 Linux CPU venv only. Never install in lnab-tts.
+flatbuffers==26.12.11
+numpy==2.5.5
+onnxruntime==1.32.0
+packaging==26.4
+pathvalidate==3.3.1
+piper-tts==1.4.2
+protobuf==7.37.0

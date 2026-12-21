@@ -4,6 +4,7 @@
 /runtime/
 /config/local.yaml
 /config/local-*.yaml
+/config/local*.yaml
 *.pdf
 *.epub
 *.wav

@@ -267,3 +267,24 @@ user's checkout/environment. Machine paths are only in ignored local config.
 The host-only `audio-eval` extra declares numpy/scipy DSP requirements; installed
 host versions already satisfy it, so T2 makes no package installation. F5 model,
 vocabulary, architecture and Vocos revisions/digests/licences are in `docs/T2.md`.
+
+## T2b isolated CPU Piper (2026-12-18; resumed 2026-12-21)
+
+Dedicated Python **3.12.16** venv: `runtime/lnab-piper`. PyPI **piper-tts 1.4.2**,
+**onnxruntime 1.32.0**, **numpy 2.5.5**; exact transitive versions are in
+`environment/piper-requirements.lock`. The Linux wheel's bundled espeak bridge
+and data work without sudo or any system package. This runtime is separate
+from both the orchestrator and the read-only F5 / `lnab-tts` environment.
+
+The adapter uses one serialized CPU ONNX session with one intra/inter-op thread.
+A two-request synthetic local check verified non-empty 22,050 Hz audio and a
+single model load reused across requests. No CUDA service is launched.
+The pinned allowed Piper assets total **625,640,767 bytes**; only ONNX, JSON,
+model card and MP3 samples are downloaded. No training checkpoint or source
+installation. Model/card MIT and runtime GPL-3.0-or-later are distinct licences.
+
+Private freezes, model hashes and native-rate/runtime receipts live under
+`work/t2b/`. Credentials are dynamically read from the owner-only ignored
+SecretStore, never embedded in environment exports or tracked configuration.
+FPT smoke is complete and its two-call budget is exhausted; resuming the local
+Piper packet must not repeat cloud speech.

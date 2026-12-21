@@ -27,10 +27,12 @@ def run_command(args, cancel_check):
 
 
 def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Chapter",
-                  cancel_check=lambda: None):
+                  cancel_check=lambda: None, true_peak_db=-1.5, lra=11):
+    from lnab.config import RhythmSettings
+    RhythmSettings(target_lufs=lufs, peak_limit_dbtp=true_peak_db, target_lra=lra)
     first = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(source),
-        "-af", f"loudnorm=I={lufs}:TP=-1.5:LRA=11:print_format=json",
+        "-af", f"loudnorm=I={lufs}:TP={true_peak_db}:LRA={lra}:print_format=json",
         "-f", "null", "-"], cancel_check)
     matches = re.findall(r'\{\s*"input_i".*?\}', first.stderr, re.S)
     if not matches:
@@ -38,7 +40,7 @@ def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Ch
     measured = json.loads(matches[-1])
     if measured["input_i"] in ("-inf", "inf"):
         raise ValueError("Cannot normalize silent/nonfinite chapter audio")
-    filter_ = (f"loudnorm=I={lufs}:TP=-1.5:LRA=11:"
+    filter_ = (f"loudnorm=I={lufs}:TP={true_peak_db}:LRA={lra}:"
                f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
                f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
                f"offset={measured['target_offset']}:linear=true:print_format=json")
@@ -49,4 +51,4 @@ def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Ch
         "-metadata", f"title={title}", str(target)], cancel_check)
     output = re.findall(r'\{\s*"input_i".*?\}', second.stderr, re.S)
     return {"first_pass": measured, "second_pass": json.loads(output[-1]) if output else {},
-            "requested_lufs": lufs, "true_peak_limit_db": -1.5}
+            "requested_lufs": lufs, "true_peak_limit_db": true_peak_db, "target_lra": lra}

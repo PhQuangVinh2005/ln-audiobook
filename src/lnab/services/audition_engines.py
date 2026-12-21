@@ -94,9 +94,27 @@ class F5Engine:
         return Render(samples, rate)
 
 
+def f5_profile(config, profile_id):
+    """Resolve an addressable private profile without loading F5 or VieNeu."""
+    profiles = config.get("f5_profiles", {})
+    if profile_id not in profiles:
+        raise ValueError("Unknown configured F5 profile")
+    profile = profiles[profile_id]
+    if profile.get("engine") != "f5" or profile.get("name_mode") != "A":
+        raise ValueError("F5 profile must select the approved original-Romaji mode")
+    settings = dict(config["f5_settings"])
+    settings["references"] = {profile["voice"]: profile["reference"]}
+    return settings, profile["voice"]
+
+
 def create_engine(kind, config):
     if kind == "vieneu":
-        return VieNeuEngine(config)
+        raise ValueError("VieNeu is retired; historical files are retained")
     if kind == "f5":
         return F5Engine(config)
+    if kind == "piper":
+        from lnab.services.piper_engine import PiperCore, discover_piper
+        if config.get("use_cuda", False):
+            raise ValueError("Piper CUDA is not enabled; CPU only")
+        return PiperCore(discover_piper(config["models"]), config["scratch"])
     raise ValueError("Unknown audition engine")

@@ -15,6 +15,74 @@ from lnab.config import load_config, resolve
 app = typer.Typer(no_args_is_help=True, help="Local reading-first translation and approved audiobook pipeline.")
 review_app = typer.Typer(help="Review chapter history and import marked Markdown edits.")
 app.add_typer(review_app, name="review")
+secrets_app = typer.Typer(help="Persistent private provider credentials (never printed).")
+app.add_typer(secrets_app, name="secrets")
+config_app = typer.Typer(help="Persistent non-secret local runtime overrides.")
+app.add_typer(config_app, name="config")
+
+
+@config_app.command("set")
+def config_set(path: str, value: str):
+    """Set a dotted non-secret setting, e.g. tts.rhythm.trim_pad_ms 30."""
+    import yaml
+    from lnab.application import update_local_overrides
+    try:
+        keys = path.split(".")
+        if not keys or any(not k or not k.replace("_", "").replace("-", "").isalnum() for k in keys):
+            raise ValueError("Invalid dotted setting path")
+        changes = yaml.safe_load(value)
+        for key in reversed(keys):
+            changes = {key: changes}
+        update_local_overrides(Path.cwd(), changes)
+        typer.echo(f"{path}: saved locally; applies to the next render")
+    except (ValueError, OSError, yaml.YAMLError):
+        typer.echo("Local setting update rejected; details redacted.")
+        raise typer.Exit(1) from None
+
+
+@secrets_app.command("set")
+def secrets_set(name: str, stdin: Annotated[bool, typer.Option("--stdin")] = False):
+    """Hidden prompt, or one key line on stdin. No --value argument."""
+    import getpass
+    import sys
+    from lnab.application import manage_secrets
+    try:
+        if stdin:
+            if sys.stdin.isatty():
+                raise ValueError("--stdin requires piped input")
+            value = sys.stdin.read().rstrip("\r\n")
+        else:
+            if not sys.stdin.isatty():
+                raise ValueError("Use --stdin for piped input")
+            value = getpass.getpass(f"{name}: ")
+        manage_secrets(Path.cwd(), "set", name=name, value=value)
+        typer.echo(f"{name}: saved privately")
+    except (ValueError, OSError):
+        typer.echo("Secret update failed; check name, input and file permissions. Details redacted.")
+        raise typer.Exit(1) from None
+
+
+@secrets_app.command("list")
+def secrets_list():
+    """Display only names, presence, source and a masked suffix."""
+    from lnab.application import manage_secrets
+    try:
+        typer.echo(json.dumps(manage_secrets(Path.cwd(), "list"), indent=2))
+    except (ValueError, OSError):
+        typer.echo("Cannot list credential statuses; details redacted.")
+        raise typer.Exit(1) from None
+
+
+@secrets_app.command("unset")
+def secrets_unset(name: str):
+    """Remove the local entry; an environment fallback may still be set."""
+    from lnab.application import manage_secrets
+    try:
+        result = manage_secrets(Path.cwd(), "unset", name=name)
+        typer.echo(f"{name}: {'removed' if result['removed'] else 'not in local store'}")
+    except (ValueError, OSError):
+        typer.echo("Cannot remove local credential; details redacted.")
+        raise typer.Exit(1) from None
 
 
 @app.callback()

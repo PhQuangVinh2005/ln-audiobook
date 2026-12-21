@@ -1,5 +1,22 @@
 # LN-Audiobook agent rules
 
+Latest authorization: **T2b persistent SecretStore + isolated Piper/FPT smoke**.
+This supersedes historical stop/env-only/ONNX deferral below. No S8/production
+switch, approvals or translation changes. Retire VieNeu without deleting files;
+keep five F5 profiles and T2 references, default original-Romaji A. SecretStore
+0600 ignored YAML overrides env; local runtime config reloads per operation.
+FPT synthetic smoke only: max 2 requests/300 chars/$0.01, no book text. Piper
+author consent/gated terms accepted; download only pinned ONNX/JSON/card/MP3
+assets after <2 GB guard, separate Python 3.12 CPU runtime. Preserve all T2,
+F5 clone and lnab-tts files. Actual HF inventory 9 ONNX / 5 sample-only.
+Full tests/Ruff/privacy/preservation, report, commit/push, then STOP for review.
+See docs/T2B.md; do not infer authorization beyond these explicit limits.
+T2b packet is complete after 2026-12-21 resume: 30 MP3s, nine Piper ONNX voices,
+zero synthesis failures/retries, no F5 rerun. FPT is sealed at 2 calls/168 chars/
+$0.002772; NEVER rerun its smoke under the current authorization. All 12,983
+protected files unchanged. Piper pause means 334–392 ms do not beat F5's 310 ms;
+no narrator selected. Final audits, commit/push, then STOP for listening review.
+
 Latest authorization: **T2 isolated F5 vs VieNeu listening packet**, no production
 engine switch. Translation V3.2, reading text, approvals and production audio
 remain frozen. F5 checkout and its existing environment are read-only; never pull,

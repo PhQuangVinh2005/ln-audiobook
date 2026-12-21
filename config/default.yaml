@@ -16,6 +16,18 @@ llm:
   quant: Q4_K_M
   runtime_revision: b13069
 tts:
+  active_engine: null  # Audition preference only; production S8 is not wired/switched.
+  vieneu_enabled: false  # Retired; keep historical assets and tests.
+  default_name_mode: A
+  rhythm:
+    trim_threshold_db: -45.0
+    trim_pad_ms: 30
+    intra_paragraph_gap_ms: 180
+    paragraph_gap_ms: 450
+    scene_break_gap_ms: 1200
+    peak_limit_dbtp: -1.5
+    target_lufs: -16.0
+    target_lra: 11.0
   model: models/vieneu-v3-turbo
   codec: models/moss-codec
   voice: null

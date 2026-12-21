@@ -121,6 +121,8 @@ class ServicePool:
                 self.client = LLMClient(self.service.url, settings.llm.model_id,
                                         thinking=bool(profile and profile.thinking))
             elif kind == "tts":
+                if not settings.tts.vieneu_enabled:
+                    raise ValueError("VieNeu is retired/disabled; production S8 is not switched")
                 if not settings.tts.consent:
                     raise ValueError("Narrator consent is required")
                 python = env_python(settings.tts.python_env)

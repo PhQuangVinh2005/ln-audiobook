@@ -1,11 +1,10 @@
 """Common request(prompt,payload,schema,budget) adapters; no implicit API retries."""
 import json
-import os
 from time import perf_counter
 
 import httpx
 
-from lnab.providers.safety import CostCapExceeded, require_consent
+from lnab.providers.safety import CostCapExceeded, provider_key, require_consent
 
 
 def text_payload(payload):
@@ -94,9 +93,9 @@ class APIProvider:
         require_consent(self.work / "model-permissions.json", model)
         if self.ledger is None:
             raise CostCapExceeded("API inference requires --model-run-id and --model-cost-cap")
-        key = os.environ.get(model.key_env, "")
+        key = provider_key(self.root, model.key_env)
         if not key:
-            raise ProviderCredentialMissing(f"Required environment variable {model.key_env} is unset")
+            raise ProviderCredentialMissing(f"Required credential {model.key_env} is missing from SecretStore/env")
         if model.thinking:
             raise ValueError("API thinking controls are not yet verified; disable thinking")
         prompt = adapt_prompt(model, prompt, schema, self.root)

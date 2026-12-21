@@ -1,3 +1,86 @@
+# T2b authorization and persistent configuration — 2026-12-18
+
+The user supersedes env-only API-key handling: use ignored
+`config/local.secrets.yaml` (0600), reloaded local-store > env fallback. Hidden
+CLI prompts / stdin, masked status objects, atomic owner-only writes, shared
+CLI/UI application operations. Persistent non-secret settings go in ignored
+`config/local.yaml`, not tracked defaults/registry; apply changes on the next
+render without restarting servers. Cloud consent and hard budgets still apply.
+
+T2 listening decisions: retire VieNeu without deleting history or references;
+keep all five F5 profiles. Prefer F5 original-Romaji A; author-demo A is the
+leading baseline, not a locked production narrator. One narrator for the book,
+no character/gender routing. Approve configurable T2 rhythm; no S8 switch.
+
+T2b authorizes generic opt-in OpenAI speech, synthetic-only minimal FPT smoke
+(2 calls / 300 chars / $0.01 absolute cap), isolated CPU Piper and comparison
+against copied F5 anchors. No cloud book text. FPT remains disabled by default.
+All five documented IDs were found by public HTTP reads, no voice probing.
+
+Pinned Piper inventory is 625,640,767 bytes, **9 ONNX / 5 sample-only**, not the
+expected 10/4. Châu Anh is ONNX-marked in the card but has no ONNX file in the
+actual pinned revision. User-confirmed author consent/gated terms remain valid;
+HF token visibility is an authentication issue, not a new consent requirement.
+Runtime and model licences differ (GPL-3.0-or-later vs card MIT). See `docs/T2B.md`.
+
+Live smoke/download/render results remain pending credential availability.
+Production V3.2, approvals, frozen artifacts and STALE policy remain unchanged.
+
+The first FPT synthetic attempt (84 characters) returned 401 at the specified
+Marketplace gateway. The user then clarified their key belongs to **neo.fpt.ai**.
+Public official migration/API docs confirm Neo's `https://token-api.fpt.ai`
+gateway and separate keys. The user explicitly approved using the last allowed
+84-character synthetic request there. Preserve both attempt reservations
+(maximum 168 characters / $0.002772), no third request. Record the Neo URL in
+ignored local overrides; the tracked Marketplace placeholder stays disabled.
+The user also corrected the authenticated HF token's missing public-gated-repo
+permission; author consent is not re-requested.
+
+The Neo smoke passed: HTTP 200, audio/mpeg, 22,050 Hz mono, 3.794603 s, with
+successful rhythm/normalization. Exactly two total requests / 168 characters /
+$0.002772 conservatively reserved; no further cloud calls permitted.
+HF fresh requests still report missing fine-grained public-gated access despite
+the user's permission update; no ONNX downloaded yet. The user then explicitly
+requested **pause for safe PC shutdown**. No commit/push or active T2b worker;
+saved resume checkpoint `work/t2b/PAUSED.md`. Resume only on a new user request.
+
+## T2b completed after resume — 2026-12-21
+
+The user resumed and updated the exact stored HF token. Gated asset access now
+works without a server restart or new author-consent request. Pinned revision
+`ac466f27429985d3444febcb9ecc13d3cec32fd5`: **25 allowed files /
+625,640,767 bytes**, SHA256-verified, no CKPT. Dynamic inventory confirms
+**9 runnable ONNX / 5 sample-only**; every runnable model synthesized at 22,050 Hz.
+
+Packet: **30 MP3s**, including 18 Piper names A/B, 9 passage A, 2 byte-identical
+F5 anchor copies and the already completed FPT synthetic smoke. **261** unique
+Piper chunks, **zero failures/retries**, one persistent model load per speaker.
+RTF ≈.063–.065 for eight voices, **.489** for the larger Nhật model. Peak owned
+worker RSS **361.7–470.6 MiB**, GPU use **0 MiB**. No F5/VieNeu load or rerun.
+
+Piper passage mean pauses **334–392 ms**, versus copied F5 anchor **310 ms**:
+the ~200 ms goal remains unmet. No objective Romaji failure was established,
+so no passage B. Optional ASR was skipped; human name fluency/narrator selection
+is still pending. See `docs/T2B.md` / private `work/t2b/{listen,report}.md`.
+
+Approved two-pass −16 LUFS / −1.5 dBTP targets were applied. Post-codec passage
+measurements are **−16.50 to −16.38 LUFS** (same-protocol F5 anchor −16.50);
+all 30 MP3s including short names/smoke span **−17.14 to −16.37 LUFS** and
+**−2.36 to −1.60 dBTP**. Report actual meters rather than equating targets with
+lossy output. Existing T2 anchors were not altered to hide that difference.
+
+The FPT ledger remains sealed at **2 requests / 168 chars / $0.002772** reserved;
+no new cloud speech request on resume. SecretStore and private runtime overrides
+are UI-ready, while both cloud profiles/defaults remain disabled. VieNeu is
+retired without deletion, all five F5 profiles and four clean refs retained.
+**12,983 protected files unchanged**, matching existing environment freezes,
+no new T2/clone files. No production S8 change, approvals or STALE auto-run.
+Commit/push verified generic changes, then **STOP for user review**.
+
+Final validation: **536 tests**, Ruff **0.14.2**, orchestrator/Piper/read-only TTS
+dependency checks, **214-file staged privacy audit**, and the **12,983-file**
+preservation check pass. All owned T2b services/workers are stopped.
+
 # M0 decisions and acceptance — 2026-12-08
 
 **Result: all three automated smoke tests passed. No M1 work started.**

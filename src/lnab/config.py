@@ -31,6 +31,28 @@ class LLM(StrictModel):
     runtime_revision: str = "b13069"
 
 
+class RhythmSettings(StrictModel):
+    """Public UI schema; a render resolves a validated immutable snapshot."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
+    trim_threshold_db: float = Field(-45, gt=-100, lt=0)
+    trim_pad_ms: int = Field(30, ge=0, le=5000)
+    intra_paragraph_gap_ms: int = Field(180, ge=0, le=10000)
+    paragraph_gap_ms: int = Field(450, ge=0, le=10000)
+    scene_break_gap_ms: int = Field(1200, ge=0, le=30000)
+    peak_limit_dbtp: float = Field(-1.5, ge=-9, lt=0)
+    target_lufs: float = Field(-16, ge=-30, le=-10)
+    target_lra: float = Field(11, ge=1, le=50)
+
+    def overridden(self, changes=None):
+        return type(self).model_validate(self.model_dump() | (changes or {}))
+
+    def dsp(self):
+        from lnab.audio.rhythm import Rhythm
+        return Rhythm(threshold_dbfs=self.trim_threshold_db, padding_ms=self.trim_pad_ms,
+                      chunk_gap_ms=self.intra_paragraph_gap_ms, paragraph_gap_ms=self.paragraph_gap_ms,
+                      scene_gap_ms=self.scene_break_gap_ms, peak_dbfs=self.peak_limit_dbtp)
+
+
 class TTS(StrictModel):
     model: str
     codec: str
@@ -53,6 +75,10 @@ class TTS(StrictModel):
     # Optional per-request voice: preset name/dict or local reference clip spec.
     # None uses tts.voice; neither set means S8 refuses (no narrator default).
     voice_spec: dict | str | None = None
+    active_engine: Literal["vieneu", "f5", "piper", "openai_speech"] | None = None
+    vieneu_enabled: bool = False
+    default_name_mode: Literal["A", "B"] = "A"
+    rhythm: RhythmSettings = Field(default_factory=RhythmSettings)
 
 
 class Translation(StrictModel):
@@ -101,12 +127,17 @@ class Settings(StrictModel):
     translate: Translation = Translation()
     audio: Audio = Audio()
     models_registry: str = "config/models.yaml"
+    audition: dict = Field(default_factory=dict)
+    registry: dict = Field(default_factory=dict)
 
 
-def load_config(path: Path) -> tuple[Settings, Path]:
+def load_config(path: Path, *, local_path=None, use_local=True) -> tuple[Settings, Path]:
     path = path.resolve()
     root = path.parent.parent
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if use_local:
+        from lnab.local_config import LocalOverrides
+        data = LocalOverrides(local_path or root / "config/local.yaml").merged(data)
     return Settings.model_validate(data), root
 
 
