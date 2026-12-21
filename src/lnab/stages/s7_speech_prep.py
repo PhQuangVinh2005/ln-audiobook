@@ -6,19 +6,29 @@ from lnab.speech import speech_chunks
 from lnab.stages.s6_translate import policies
 from lnab.storage import data_hash
 
-STAGE_VERSION = 2
+STAGE_VERSION = 3
+
+
+def speech_pronunciation(ctx):
+    """Original-Romaji Variant A keeps names untouched; B uses validated layer."""
+    if ctx.settings.tts.default_name_mode == "B":
+        from lnab.speech_pron import for_context
+        return for_context(ctx)
+    return None
 
 
 def speech_identity(ctx, chapter, revision, glossary, pronunciation=None):
     if pronunciation is None:
-        from lnab.speech_pron import for_context
-        pronunciation = for_context(ctx)
+        pronunciation = speech_pronunciation(ctx)
+    rhythm = ctx.settings.tts.rhythm
+    pronunciation_identity = pronunciation.identity if pronunciation is not None else {"mode": "original_romaji_A"}
     return CacheIdentity(STAGE_VERSION, {}, {}, {
-        "max_chars": ctx.settings.tts.max_chars,
-        "pauses": {"sentence": ctx.settings.audio.sentence_pause_ms,
-                   "paragraph": ctx.settings.audio.paragraph_pause_ms,
-                   "scene": ctx.settings.audio.scene_pause_ms}},
-        data_hash(glossary), pronunciation.identity,
+        "min_chunk_chars": rhythm.min_chunk_chars,
+        "max_chunk_chars": rhythm.max_chunk_chars,
+        "engine": ctx.settings.tts.engine or "f5",
+        "name_mode": ctx.settings.tts.default_name_mode,
+        "chunk_schema": 2},
+        data_hash(glossary), pronunciation_identity,
         {"revision": revision, "text": [s.text_vi for s in chapter.segments]})
 
 
@@ -27,8 +37,7 @@ def prepare_chapter(ctx, number, *, explicit=False):
     revision = require_approval(ctx, number)
     unit = f"ch{number:03d}"
     _, glossary, _ = policies(ctx)
-    from lnab.speech_pron import for_context
-    pronunciation = for_context(ctx)
+    pronunciation = speech_pronunciation(ctx)
     identity = speech_identity(ctx, chapter, revision, glossary, pronunciation)
     ctx.state.identity(unit, "speech", identity, explicit=explicit)
     cached = ctx.state.cached(unit, "speech", identity.key, identity.key)

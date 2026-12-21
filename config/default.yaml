@@ -16,15 +16,19 @@ llm:
   quant: Q4_K_M
   runtime_revision: b13069
 tts:
-  active_engine: null  # Audition preference only; production S8 is not wired/switched.
+  engine: null
+  active_engine: null  # Audition preference only; production uses tts.engine.
   vieneu_enabled: false  # Retired; keep historical assets and tests.
   default_name_mode: A
   rhythm:
     trim_threshold_db: -45.0
     trim_pad_ms: 30
-    intra_paragraph_gap_ms: 180
-    paragraph_gap_ms: 450
+    clause_gap_ms: 180
+    sentence_gap_ms: 320
+    paragraph_gap_ms: 550
     scene_break_gap_ms: 1200
+    min_chunk_chars: 40
+    max_chunk_chars: 220
     peak_limit_dbtp: -1.5
     target_lufs: -16.0
     target_lra: 11.0
@@ -40,7 +44,7 @@ tts:
   max_chars: 220
   temperature: 0.8
   seed: 42
-  retries: 2
+  retries: 1
   consent: true  # Presets permitted; no clone enrollment by default.
 doctor:
   pdf: null  # Set locally with --pdf; never put book content in source control.

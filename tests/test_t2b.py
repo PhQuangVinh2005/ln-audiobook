@@ -117,8 +117,8 @@ def test_local_overrides_merge_reload_and_validation(tmp_path):
 def test_rhythm_per_call_overrides_typed_and_nonmutating():
     base = RhythmSettings()
     selected = base.overridden({"paragraph_gap_ms": 380, "target_lra": 9})
-    assert selected.dsp().paragraph_gap_ms == 380 and base.paragraph_gap_ms == 450
-    assert base.dsp().chunk_gap_ms == 180 and selected.target_lra == 9
+    assert selected.dsp().paragraph_gap_ms == 380 and base.paragraph_gap_ms == 550
+    assert base.dsp().sentence_gap_ms == 320 and selected.target_lra == 9
     for invalid in ({"trim_pad_ms": -1}, {"target_lufs": float("nan")}, {"unknown": 1}):
         with pytest.raises(ValueError):
             base.overridden(invalid)
@@ -406,4 +406,4 @@ def test_shared_render_boundary_uses_per_call_overrides(tmp_path, monkeypatch):
         ffmpeg="not-executed", rhythm=base,
         overrides={"paragraph_gap_ms": 370, "peak_limit_dbtp": -2, "target_lra": 9})
     assert seen["gap"] == 370 and seen["true_peak_db"] == -2 and seen["lra"] == 9
-    assert result["assembly"]["sample_rate"] == 22050 and base.paragraph_gap_ms == 450
+    assert result["assembly"]["sample_rate"] == 22050 and base.paragraph_gap_ms == 550

@@ -26,8 +26,9 @@ def run_command(args, cancel_check):
         raise
 
 
-def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Chapter",
-                  cancel_check=lambda: None, true_peak_db=-1.5, lra=11):
+def loudnorm_measure(ffmpeg, source, *, lufs=-16.0, true_peak_db=-1.5, lra=11.0,
+                     cancel_check=lambda: None):
+    """Measured two-pass loudnorm filter (never a fixed-gain approximation)."""
     from lnab.config import RhythmSettings
     RhythmSettings(target_lufs=lufs, peak_limit_dbtp=true_peak_db, target_lra=lra)
     first = run_command([
@@ -44,6 +45,13 @@ def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Ch
                f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
                f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
                f"offset={measured['target_offset']}:linear=true:print_format=json")
+    return measured, filter_
+
+
+def normalize_mp3(ffmpeg, source, target, *, lufs=-16, bitrate="128k", title="Chapter",
+                  cancel_check=lambda: None, true_peak_db=-1.5, lra=11):
+    measured, filter_ = loudnorm_measure(ffmpeg, source, lufs=lufs, true_peak_db=true_peak_db,
+                                         lra=lra, cancel_check=cancel_check)
     cancel_check()
     second = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-n", "-i", str(source), "-af", filter_,

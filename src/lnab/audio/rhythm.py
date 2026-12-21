@@ -1,8 +1,10 @@
-"""Configurable audition-only edge trimming, attenuation, gaps and pause proxies."""
+"""Configurable four-tier edge trimming, attenuation, gaps, timing and pause proxies."""
 from dataclasses import asdict, dataclass
 import io
 from pathlib import Path
 import re
+import uuid
+import wave
 import warnings
 
 import numpy as np
@@ -10,7 +12,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Rhythm:
-    threshold_dbfs: float = -45
+    threshold_dbfs: float = -45.0
     frame_ms: int = 10
     padding_ms: int = 30
     chunk_gap_ms: int = 180
@@ -18,16 +20,24 @@ class Rhythm:
     scene_gap_ms: int = 1200
     peak_dbfs: float = -1.5
     min_pause_ms: int = 150
+    clause_gap_ms: int = 180
+    sentence_gap_ms: int | None = None
+    min_chunk_chars: int = 40
+    max_chunk_chars: int = 220
 
     def __post_init__(self):
+        if self.sentence_gap_ms is None:
+            object.__setattr__(self, "sentence_gap_ms", self.chunk_gap_ms)
         if not -100 < self.threshold_dbfs < 0 or not -30 <= self.peak_dbfs < 0:
             raise ValueError("Invalid dBFS threshold/ceiling")
         if self.frame_ms < 1 or self.min_pause_ms < self.frame_ms:
             raise ValueError("Invalid analysis frame/pause")
-        if any(value < 0 for value in (self.padding_ms, self.chunk_gap_ms,
-                                      self.paragraph_gap_ms, self.scene_gap_ms)):
+        if any(value < 0 for value in (self.padding_ms, self.chunk_gap_ms, self.clause_gap_ms,
+                                      self.sentence_gap_ms, self.paragraph_gap_ms,
+                                      self.scene_gap_ms)):
             raise ValueError("Negative padding/gap")
-
+        if self.min_chunk_chars < 1 or self.min_chunk_chars > self.max_chunk_chars:
+            raise ValueError("Invalid chunk character range")
 
 def decode_wav(data):
     """Accept original PCM and unclipped float WAVs, including peaks above 1."""
@@ -92,29 +102,62 @@ def prepare(audio, rate, config):
                      "limiter_hit": gain < 1, "output_peak": float(np.max(np.abs(trimmed)))}
 
 
+GAP_FIELDS = {"clause": "clause_gap_ms", "sentence": "sentence_gap_ms",
+              "paragraph": "paragraph_gap_ms", "scene_break": "scene_gap_ms"}
+
+
 def gap_ms(row, config):
+    kind = row.get("gap_kind")
+    if kind is not None:
+        if kind not in GAP_FIELDS:
+            raise ValueError(f"Unknown gap_kind: {kind}")
+        return getattr(config, GAP_FIELDS[kind])
+    # Legacy T2/T2b rows had only paragraph/scene flags and one chunk gap.
     if row.get("scene_end"):
         return config.scene_gap_ms
     return config.paragraph_gap_ms if row.get("paragraph_end") else config.chunk_gap_ms
 
 
-def assemble(rows, target, config):
-    """rows contain path/paragraph_end/scene_end. No extra trailing gap."""
+def assemble(rows, target, config, *, cancel_check=lambda: None):
+    """Assemble chunks with four-tier gaps and exact cumulative sample timestamps.
+
+    ``gap_kind`` denotes the gap after a chunk. No trailing gap is emitted.
+    The returned receipts retain previous fields and add sample-accurate
+    start/end offsets usable for synchronized subtitles and ASR QC.
+    """
     if not rows:
         raise ValueError("No chunks")
-    pieces, receipts, rate = [], [], None
-    for index, row in enumerate(rows):
-        sample_rate, audio = decode_wav(row["path"])
-        if rate is not None and rate != sample_rate:
-            raise ValueError("Mixed chunk sample rates")
-        rate = sample_rate
-        clean, receipt = prepare(audio, rate, config)
-        gap = gap_ms(row, config) if index < len(rows) - 1 else 0
-        pieces.extend((clean, np.zeros(round(rate * gap / 1000))))
-        receipts.append({**receipt, "path": str(row["path"]), "gap_ms": gap})
-    joined = np.concatenate(pieces)
-    write_pcm(target, rate, joined)
-    return {"sample_rate": rate, "duration_s": len(joined)/rate, "policy": asdict(config),
+    receipts, rate = [], None
+    cursor = 0
+    # Use a sibling temporary so an interrupted assembly never replaces a prior render.
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.partial")
+    with tmp.open("xb") as stream, wave.open(stream, "wb") as wav:
+        for index, row in enumerate(rows):
+            cancel_check()
+            sample_rate, audio = decode_wav(row["path"])
+            if rate is None:
+                rate = sample_rate
+                wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            elif rate != sample_rate:
+                raise ValueError("Mixed chunk sample rates")
+            clean, receipt = prepare(audio, rate, config)
+            start_sample, end_sample = cursor, cursor + len(clean)
+            gap = gap_ms(row, config) if index < len(rows) - 1 else 0
+            gap_samples = round(rate * gap / 1000)
+            cursor = end_sample + gap_samples
+            if 2 * cursor + 36 >= 2**32:
+                raise ValueError("Assembled PCM exceeds the WAV container size limit")
+            wav.writeframesraw(np.round(clean * 32767).astype("<i2").tobytes())
+            wav.writeframesraw(bytes(2 * gap_samples))
+            receipts.append({**receipt, "path": str(row["path"]),
+                             "chunk_id": row.get("id", row.get("chunk_id")),
+                             "start_sample": start_sample, "end_sample": end_sample,
+                             "start_seconds": start_sample / rate, "end_seconds": end_sample / rate,
+                             "gap_ms": gap, "gap_samples": gap_samples, "gap_kind": row.get("gap_kind")})
+    tmp.replace(target)
+    return {"sample_rate": rate, "duration_s": cursor/rate, "total_samples": cursor, "policy": asdict(config),
             "limiter_hits": sum(r["limiter_hit"] for r in receipts), "chunks": receipts}
 
 

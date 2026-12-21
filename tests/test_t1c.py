@@ -138,7 +138,7 @@ def test_director_allows_existing_short_fragment_and_valid_new_break():
 
 
 def test_no_null_voice_or_implicit_clone():
-    settings, _ = load_config(Path(__file__).resolve().parents[1]/"config/default.yaml")
+    settings, _ = load_config(Path(__file__).resolve().parents[1]/"config/default.yaml", use_local=False)
     assert settings.tts.reference is None and settings.tts.voice is None
     with pytest.raises(ValueError, match="explicit preset"):
         require_voice(settings.tts)

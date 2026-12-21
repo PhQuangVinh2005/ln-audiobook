@@ -459,20 +459,28 @@ def status(
 
 
 def process_command(book, chapters, config, work, action, explicit, queued=False, request_id=None,
-                    model_roles=(), model_run_id=None, model_cost_cap=None):
+                     model_roles=(), model_run_id=None, model_cost_cap=None, run_id=None, rhythm=()):
     try:
         settings, root = load_config(config)
         work = work or resolve(root, settings.paths.work)
         if queued:
             if model_roles or model_run_id or model_cost_cap:
                 raise ValueError("Per-run model overrides require synchronous execution; use registry roles for queue")
+            if rhythm:
+                raise ValueError("Per-render rhythm overrides require synchronous execution; use local rhythm for queue")
             result = submit_job(book, settings, root, work, chapters=chapters, action=action,
                                 explicit=explicit, idempotency_key=request_id)
         else:
+            overrides = {}
+            for item in rhythm or ():
+                key, equals, value = item.partition("=")
+                if not equals or not value or key in overrides:
+                    raise ValueError("Use one value per rhythm override: FIELD=NUMBER")
+                overrides[key] = value
             result = process_book(book, settings, root, work,
                                   chapters=chapters, action=action, explicit=explicit,
                                   model_roles=model_roles or (), model_run_id=model_run_id,
-                                  model_cost_cap=model_cost_cap)
+                                  model_cost_cap=model_cost_cap, run_id=run_id, rhythm_overrides=overrides)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         typer.echo(f"{action} failed: {exc}")
@@ -539,9 +547,12 @@ def tts(
     work: Annotated[Path | None, typer.Option()] = None,
     queue: Annotated[bool, typer.Option("--queue")] = False,
     request_id: Annotated[str | None, typer.Option()] = None,
+    run_id: Annotated[str | None, typer.Option(help="Private timings run ID")] = None,
+    regenerate: Annotated[bool, typer.Option(help="Explicitly regenerate STALE speech/audio")] = False,
+    rhythm: Annotated[list[str] | None, typer.Option(help="Per-render FIELD=NUMBER; repeat as needed")] = None,
 ):
     """Prepare/synthesize approved chapters; unchanged speech segments are reused."""
-    process_command(book, chapters, config, work, "tts", True, queue, request_id)
+    process_command(book, chapters, config, work, "tts", regenerate, queue, request_id, run_id=run_id, rhythm=rhythm)
 
 
 @app.command()
@@ -552,9 +563,12 @@ def export(
     work: Annotated[Path | None, typer.Option()] = None,
     queue: Annotated[bool, typer.Option("--queue")] = False,
     request_id: Annotated[str | None, typer.Option()] = None,
+    run_id: Annotated[str | None, typer.Option(help="Private timings run ID")] = None,
+    regenerate: Annotated[bool, typer.Option(help="Explicitly regenerate a STALE export")] = False,
+    rhythm: Annotated[list[str] | None, typer.Option(help="Per-render FIELD=NUMBER; repeat as needed")] = None,
 ):
-    """Export current approved audio to normalized MP3 plus Vietnamese Markdown/TXT."""
-    process_command(book, chapters, config, work, "export", True, queue, request_id)
+    """Export approved audio to M4B/chapters, subtitles, MP3 and QC."""
+    process_command(book, chapters, config, work, "export", regenerate, queue, request_id, run_id=run_id, rhythm=rhythm)
 
 
 @app.command()
@@ -595,10 +609,22 @@ def cancel(
         raise typer.Exit(1)
 
 
-def review_command(book, chapter, config, work, operation):
+def _chapter_argument(value, option):
+    if value is None and option is None:
+        raise ValueError("Specify a chapter, for example --chapter c001")
+    raw = str(option if option is not None else value).strip()
+    if raw.lower().startswith("c"):
+        raw = raw[1:]
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError("Chapter must be a positive number such as 1 or c001")
+    return int(raw)
+
+
+def review_command(book, chapter, config, work, operation, chapter_option=None):
     try:
+        number = _chapter_argument(chapter, chapter_option)
         settings, root = load_config(config)
-        result = review_book(book, chapter, settings, root, work or resolve(root, settings.paths.work),
+        result = review_book(book, number, settings, root, work or resolve(root, settings.paths.work),
                              operation=operation)
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
@@ -607,27 +633,47 @@ def review_command(book, chapter, config, work, operation):
 
 
 @review_app.command("show")
-def review_show(book: str, chapter: int,
+def review_show(book: str, chapter: Annotated[str | None, typer.Argument()] = None,
                 config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
-                work: Annotated[Path | None, typer.Option()] = None):
+                work: Annotated[Path | None, typer.Option()] = None,
+                chapter_option: Annotated[str | None, typer.Option("--chapter")] = None):
     """Show current revision, approval, history and translation warnings."""
-    review_command(book, chapter, config, work, "show")
+    review_command(book, chapter, config, work, "show", chapter_option)
 
 
 @review_app.command("import")
-def review_import(book: str, chapter: int,
+def review_import(book: str, chapter: Annotated[str | None, typer.Argument()] = None,
+                  config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+                  work: Annotated[Path | None, typer.Option()] = None,
+                  chapter_option: Annotated[str | None, typer.Option("--chapter")] = None):
+    """Import edited Vietnamese/English Markdown as a new revision; no inference."""
+    review_command(book, chapter, config, work, "import", chapter_option)
+
+
+@review_app.command("bridge")
+def review_bridge(book: str,
+                  chapters: Annotated[str, typer.Option(help="Ordered chapters/ranges")] = "1-10",
                   config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
                   work: Annotated[Path | None, typer.Option()] = None):
-    """Import edited Vietnamese/English Markdown as a new revision; no inference."""
-    review_command(book, chapter, config, work, "import")
+    """Adopt verified V3.2/V3.4 candidates as unapproved chapter revisions."""
+    from lnab.application import bridge_book
+    try:
+        settings, root = load_config(config)
+        result = bridge_book(book, settings, root, work or resolve(root, settings.paths.work),
+                             chapters=chapters)
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        typer.echo(f"review bridge failed: {exc}")
+        raise typer.Exit(1)
 
 
 @app.command()
-def approve(book: str, chapter: int,
+def approve(book: str, chapter: Annotated[str | None, typer.Argument()] = None,
             config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
-            work: Annotated[Path | None, typer.Option()] = None):
+            work: Annotated[Path | None, typer.Option()] = None,
+            chapter_option: Annotated[str | None, typer.Option("--chapter")] = None):
     """Explicitly approve the current revision for audio; print later STALE range."""
-    review_command(book, chapter, config, work, "approve")
+    review_command(book, chapter, config, work, "approve", chapter_option)
 
 
 if __name__ == "__main__":

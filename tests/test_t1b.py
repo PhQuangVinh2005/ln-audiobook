@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from lnab.cache import CacheIdentity
 from lnab.config import load_config, resolve
 from lnab.services import voices
 from lnab.storage import file_hash
@@ -66,33 +65,30 @@ def test_cache_context_does_not_fall_back_to_clone_and_spec_changes_key(tmp_path
     assert changed["voice_clip_hash"] != clone["voice_clip_hash"]
 
 
-def test_s8_chunk_identity_retires_legacy_and_tracks_sdk_and_model(tmp_path):
+def test_s8_chunk_identity_t3_tracks_model_voice_reference_seed_not_rhythm(tmp_path):
     from lnab.stages.s8_tts import chunk_identity
-    settings, _ = load_config(ROOT/"config/default.yaml")
-    assert settings.tts.voice_spec is None
+    from test_t3 import fake_f5_config
+    settings, _ = load_config(ROOT / "config/default.yaml", use_local=False)
+    assert settings.tts.voice_spec is None and settings.tts.voice is None
+    reference = fake_f5_config(settings, tmp_path)
     ctx = SimpleNamespace(settings=settings, root=ROOT)
-    chunk = {"text": "Xin chào"}
+    chunk = {"tts_text": "Xin chào"}
     current = chunk_identity(ctx, chunk)
-    t = settings.tts
-    reference = tmp_path/"synthetic.wav"
-    reference.write_bytes(b"synthetic")
-    expected = CacheIdentity(
-        1, {"id": "vieneu-v3-turbo", "revision": t.revision, "codec_revision": t.codec_revision,
-            "backend": t.backend}, {},
-        {"seed": t.seed, "temperature": t.temperature, "retries": t.retries, "denoise": True,
-         "apply_watermark": False, "min_cps": t.min_chars_per_second,
-         "max_cps": t.max_chars_per_second},
-        "", {"reference_hash": file_hash(reference)}, {"tts_text": chunk["text"]})
-    assert current.key != expected.key
-    settings.tts.voice = "Hải Đăng"
+    payload = current.payload()
+    assert payload["stage_version"] == 3
+    assert payload["model"]["engine"] == "f5" and payload["model"]["model_id"]
+    assert payload["settings"]["voice_id"] == "f5_author_demo_A"
+    assert payload["settings"]["ref_audio_sha256"] == file_hash(reference)
+    assert payload["settings"]["seed"] == 42
+    assert payload["inputs"] == {"tts_text": "Xin chào"}
+    settings.tts.seed = 43
     assert chunk_identity(ctx, chunk).key != current.key
-    preset = chunk_identity(ctx, chunk).key
-    sdk = settings.tts.sdk_version
-    settings.tts.sdk_version = "synthetic-next"
-    assert chunk_identity(ctx, chunk).key != preset
-    settings.tts.sdk_version = sdk
-    settings.tts.revision = "synthetic-model"
-    assert chunk_identity(ctx, chunk).key != preset
+    settings.tts.seed = 42
+    settings.tts.rhythm = settings.tts.rhythm.overridden({"sentence_gap_ms": 500})
+    assert chunk_identity(ctx, chunk).key == current.key
+    reference.write_bytes(reference.read_bytes() + b"synthetic-change")
+    assert chunk_identity(ctx, chunk).key != current.key
+    assert chunk_identity(ctx, {"tts_text": "Xin chào khác"}).key != current.key
 
 
 def test_synthesize_variant_forwards_voice_spec(tmp_path, monkeypatch):

@@ -252,11 +252,13 @@ class StateStore:
         with connect(self.path) as db:
             return db.execute("SELECT 1 FROM chapter_heads LIMIT 1").fetchone() is not None
 
-    def stale_after(self, chapter: int, reason: str) -> list[int]:
+    def stale_after(self, chapter: int, reason: str, *, literary=False) -> list[int]:
         affected = set()
+        stages = {"translate", "summary", "speech", "tts", "export", "approval"}
+        if literary:
+            stages.add("p6_checks")
         for job in self.jobs():
-            if job["chapter"] and job["chapter"] > chapter and job["stage"] in (
-                    "translate", "summary", "speech", "tts", "export"):
+            if job["chapter"] and job["chapter"] > chapter and job["stage"] in stages:
                 self.set_status(job["unit"], job["stage"], "STALE", reason)
                 affected.add(job["chapter"])
         return sorted(affected)

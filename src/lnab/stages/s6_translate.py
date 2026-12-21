@@ -118,6 +118,10 @@ def refresh_translation_identity(ctx, number):
     unit = f"ch{number:03d}"
     if ctx.state.job(unit, "translate") is None:
         return
+    from lnab.revisions import BRIDGE_SOURCES, revision_source
+    head = ctx.state.head(number)
+    if head and (revision_source(ctx, number, head["revision"]) or {}).get("kind") in BRIDGE_SOURCES:
+        return  # Archived A2 job is not the source of the current reading revision.
     chapter = load_chapter(ctx, number)
     summary_path = ctx.paths.path(f"summaries/ch{number - 1:03d}.md")
     previous = summary_path.read_text() if number > 1 and summary_path.is_file() else ""

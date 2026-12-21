@@ -34,7 +34,7 @@ def inspect(name, payload, phrases):
     if path.parent == Path("config") and path.match("local*.yaml"):
         return "private local configuration must never be tracked"
     private_dirs = {"work", "voices", "models", "runtime", ".cache", "__pycache__"}
-    forbidden_suffixes = {".pdf", ".epub", ".wav", ".mp3", ".gguf", ".safetensors",
+    forbidden_suffixes = {".pdf", ".epub", ".wav", ".mp3", ".m4b", ".srt", ".vtt", ".gguf", ".safetensors",
                           ".sqlite", ".db", ".pyc", ".png", ".jpg"}
     if private_dirs.intersection(path.parts) or path.suffix.lower() in forbidden_suffixes:
         return "private path or binary asset"

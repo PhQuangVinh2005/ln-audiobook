@@ -35,12 +35,12 @@ def manage_secrets(root, operation, *, name=None, value=None, secrets_path=None)
 
 def update_local_overrides(root, changes):
     """Future UI calls this, then reloads settings/registry at the render boundary."""
-    from lnab.config import Settings
+    from lnab.config import normalize_rhythm_layer
     from lnab.local_config import LocalOverrides, deep_merge
     import yaml
-    defaults = yaml.safe_load((root / "config/default.yaml").read_text())
+    defaults = normalize_rhythm_layer(yaml.safe_load((root / "config/default.yaml").read_text()))
     def validate(data):
-        Settings.model_validate(deep_merge(defaults, data))
+        Settings.model_validate(deep_merge(defaults, normalize_rhythm_layer(data)))
         if "registry" in data:
             from lnab.providers.registry import Registry
             registry = yaml.safe_load((root / "config/models.yaml").read_text())
@@ -55,7 +55,28 @@ def update_local_overrides(root, changes):
             for key in set(overlay) - {"models"}:
                 registry[key] = deep_merge(registry.get(key, {}), overlay[key])
             Registry.model_validate(registry)
-    return LocalOverrides(root / "config/local.yaml").update(changes, validate=validate)
+    return LocalOverrides(root / "config/local.yaml").update(
+        changes, validate=validate, normalize=normalize_rhythm_layer)
+
+
+def bridge_book(book_id: str, settings: Settings, root: Path, work: Path, *,
+                 chapters: str = "1-10") -> dict:
+    """Adopt verified V3.2/V3.4 candidates as unapproved chapter revisions."""
+    from lnab.bridge import bridge_chapter
+    from lnab.migration import require_ready
+    numbers = chapter_numbers(chapters)
+    work = work.expanduser().resolve()
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        require_ready(ctx)
+        results = {}
+        for number in numbers:
+            ctx.cancel_check()
+            missing = ctx.paths.path(f"segments/ch{number:03d}.json")
+            if not missing.is_file():
+                raise ValueError(f"Unknown chapters: {[number]}")
+            results[number] = bridge_chapter(ctx, number)
+        return {"book_id": book_id, "chapters": results}
 
 
 def select_source(source: Path, filename: str | None = None) -> Path:
@@ -318,71 +339,130 @@ def book_context(book_id: str, settings: Settings, root: Path, work: Path, *,
 def process_book(book_id: str, settings: Settings, root: Path, work: Path, *,
                   chapters: str = "1", action: str = "translate", explicit: bool = False,
                   services=None, cancel_check=None, model_roles=(), model_windows=(),
-                  model_run_id=None, model_cost_cap=None) -> dict:
+                  model_run_id=None, model_cost_cap=None, run_id=None, rhythm_overrides=None) -> dict:
     """Shared synchronous dispatch; the queue worker will call this same function."""
-    from contextlib import nullcontext
+    from contextlib import ExitStack, nullcontext
+    from lnab import tracing
+    from lnab.revisions import BRIDGE_SOURCES, require_approval, revision_source
     from lnab.services.factory import ServicePool
     from lnab.stages.s6_translate import refresh_translation_identity, translate_chapter
     numbers = chapter_numbers(chapters)
+    if rhythm_overrides:
+        rhythm = settings.tts.rhythm.overridden(rhythm_overrides)
+        settings = settings.model_copy(update={"tts": settings.tts.model_copy(update={"rhythm": rhythm})})
     work = work.expanduser().resolve()
     with library_lock(work):
         ctx = book_context(book_id, settings, root, work)
-        from lnab.migration import require_ready
-        require_ready(ctx)
-        missing = [n for n in numbers if not ctx.paths.path(f"segments/ch{n:03d}.json").is_file()]
-        if missing:
-            raise ValueError(f"Unknown chapters: {missing}")
-        ctx.cancel_check = cancel_check or (lambda: None)
-        results = {}
-        with (nullcontext(services) if services is not None else ServicePool(settings, root, work)) as pool:
-            ctx.services = pool
-            from lnab.providers.router import ModelRouter
-            ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
-                window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap, legacy=True)
-            if action not in ("translate", "tts", "export", "run", "resume"):
-                raise ValueError("Unknown processing action")
-            for index, number in enumerate(numbers):
-                ctx.cancel_check()
-                if action in ("translate", "run", "resume"):
-                    from lnab.migration import require_legacy_source
-                    require_legacy_source(ctx, number)
-                refresh_translation_identity(ctx, number)
-                results[number] = {}
-                if action in ("translate", "run", "resume"):
-                    try:
-                        results[number] = translate_chapter(ctx, number, explicit=explicit)
-                    except Exception as exc:
-                        for later in numbers[index + 1:]:
-                            ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
-                                                 f"Chapter {number} failed: {exc}")
-                        raise
-            ready = []
-            if action in ("tts", "export", "run", "resume"):
-                for number in numbers:
+        trace_stack = ExitStack()
+        if action in ("tts", "export", "run", "resume"):
+            from datetime import datetime, timezone
+            chosen_run = run_id or f"t3-{action}-{book_id}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+            trace = tracing.Trace(work, chosen_run, book=book_id)
+            trace_stack.enter_context(trace.active())
+            tracing.emit("run_start", total_chapters=len(numbers))
+        try:
+            from lnab.migration import require_ready
+            require_ready(ctx)
+            missing = [n for n in numbers if not ctx.paths.path(f"segments/ch{n:03d}.json").is_file()]
+            if missing:
+                raise ValueError(f"Unknown chapters: {missing}")
+            ctx.cancel_check = cancel_check or (lambda: None)
+            results = {}
+            with (nullcontext(services) if services is not None else ServicePool(settings, root, work)) as pool:
+                ctx.services = pool
+                from lnab.providers.router import ModelRouter
+                ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
+                    window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap, legacy=True)
+                if action not in ("translate", "tts", "export", "run", "resume"):
+                    raise ValueError("Unknown processing action")
+                for index, number in enumerate(numbers):
+                    ctx.cancel_check()
                     head = ctx.state.head(number)
-                    if action in ("run", "resume") and (
-                            not head or head["approved"] != head["revision"]):
-                        results[number]["awaiting_approval"] = True
-                    else:
-                        from lnab.stages.s8_tts import refresh_audio_identity
+                    source = revision_source(ctx, number, head["revision"]) if head else None
+                    bridged = (source or {}).get("kind") in BRIDGE_SOURCES
+                    translate = action == "translate" or (action in ("run", "resume") and not bridged)
+                    if translate:
+                        from lnab.migration import require_legacy_source
+                        require_legacy_source(ctx, number)
+                    refresh_translation_identity(ctx, number)
+                    results[number] = {}
+                    if translate:
+                        try:
+                            results[number] = translate_chapter(ctx, number, explicit=explicit)
+                        except Exception as exc:
+                            for later in numbers[index + 1:]:
+                                ctx.state.set_status(f"ch{later:03d}", "translate", "BLOCKED",
+                                                     f"Chapter {number} failed: {exc}")
+                            raise
+                ready = []
+                if action in ("tts", "export", "run", "resume"):
+                    for number in numbers:
+                        head = ctx.state.head(number)
+                        if action in ("run", "resume") and (
+                                not head or head["approved"] != head["revision"]):
+                            results[number]["awaiting_approval"] = True
+                        else:
+                            require_approval(ctx, number)
+                            ready.append(number)
+                    from lnab.stages.s8_tts import refresh_audio_identity
+                    for number in ready:
                         refresh_audio_identity(ctx, number)
-                        ready.append(number)
-            # Stage-major batching keeps Qwen/TTS resident across chapters.
-            if action != "export":
-                for number in ready:
+                # Stage-major batching keeps TTS/model resident across chapters.
+                if action != "export" and ready:
                     from lnab.stages.s7_speech_prep import prepare_chapter
-                    from lnab.stages.s8_tts import synthesize_chapter
-                    ctx.cancel_check()
-                    results[number]["speech"] = prepare_chapter(ctx, number, explicit=explicit).model_dump()
-                    results[number]["tts"] = synthesize_chapter(ctx, number, explicit=explicit)
-            if action != "tts" and ready:
-                from lnab.stages.s9_export import export_chapter
-                if hasattr(pool, "close"):
-                    pool.close()  # Export is CPU-only; release the GPU first.
-                for number in ready:
-                    ctx.cancel_check()
-                    results[number]["export"] = export_chapter(ctx, number, explicit=explicit)
-        return {"book_id": book_id, "chapters": results}
+                    from lnab.stages.s8_tts import require_voice, synthesize_chapter
+                    from lnab.services.tts_adapters import require_engine, tts_identity, tts_session
+                    require_voice(settings.tts)
+                    require_engine(settings.tts)
+                    tts_identity(settings, root)
+                    for number in ready:
+                        ctx.cancel_check()
+                        with tracing.span("speech", chapter=number, unit=f"ch{number:03d}"):
+                            results[number]["speech"] = prepare_chapter(ctx, number, explicit=explicit).model_dump()
+                    with ExitStack() as sessions:
+                        adapter = getattr(ctx, "tts_adapter", None)
+
+                        def get_adapter():
+                            nonlocal adapter
+                            if adapter is None:
+                                if hasattr(pool, "close"):
+                                    pool.close()
+                                adapter = sessions.enter_context(tts_session(
+                                    settings, root, ctx.paths.path("tts/runtime")))
+                            return adapter
+
+                        for number in ready:
+                            ctx.cancel_check()
+                            with tracing.span("tts", chapter=number, unit=f"ch{number:03d}"):
+                                results[number]["tts"] = synthesize_chapter(
+                                    ctx, number, explicit=explicit, get_adapter=get_adapter)
+                if action != "tts" and ready:
+                    from lnab.stages.s9_export import export_book, export_chapter
+                    if hasattr(pool, "close"):
+                        pool.close()  # Export is CPU-only; release the GPU first.
+                    if len(ready) == 1:
+                        number = ready[0]
+                        ctx.cancel_check()
+                        with tracing.span("export", chapter=number, unit=f"ch{number:03d}"):
+                            results[number]["export"] = export_chapter(ctx, number, explicit=explicit)
+                    else:
+                        ctx.cancel_check()
+                        with tracing.span("export", unit="book"):
+                            book_export = export_book(ctx, ready, explicit=explicit)
+                        for number in ready:
+                            results[number]["export"] = {
+                                "cached": book_export.get("cached", False),
+                                "m4b": book_export["m4b"], "srt": book_export["srt"],
+                                "vtt": book_export["vtt"], "book_export": True}
+                if action in ("tts", "export", "run", "resume"):
+                    tracing.emit("run_end", status="done")
+            return {"book_id": book_id, "chapters": results}
+        except BaseException:
+            if action in ("tts", "export", "run", "resume"):
+                tracing.emit("run_end", status="failed")
+            raise
+        finally:
+            trace_stack.close()
 
 
 def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work: Path,

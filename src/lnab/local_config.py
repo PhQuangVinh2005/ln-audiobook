@@ -107,11 +107,11 @@ class LocalOverrides:
     def merged(self, defaults):
         return deep_merge(defaults, self.read())
 
-    def update(self, changes, *, validate=None):
+    def update(self, changes, *, validate=None, normalize=lambda data: data):
         """Partial recursive merge; validator runs before committing any change."""
         nonsecret(changes)
         with yaml_lock(self.path):
-            result = deep_merge(self.read(), changes)
+            result = deep_merge(normalize(self.read()), normalize(changes))
             if validate:
                 validate(result)
             atomic_yaml(self.path, result)

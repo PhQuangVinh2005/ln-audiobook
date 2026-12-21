@@ -2,8 +2,6 @@
 import html
 import re
 
-from lnab.stages.s4_structure import split_text
-
 DIGITS = "không một hai ba bốn năm sáu bảy tám chín".split()
 
 
@@ -92,22 +90,141 @@ def normalize(text: str, glossary: list[dict], *, pronunciation=None) -> tuple[s
     return re.sub(r"\s+", " ", text).strip(), flags
 
 
+def clean_display_text(raw):
+    """Human-facing text: remove HTML comments/emphasis stars, preserve case/punctuation."""
+    text = re.sub(r"<!--.*?-->", " ", raw, flags=re.S)
+    text = re.sub(r"</?(?:em|strong|i|b|span|p|br)\b[^>]*>", "", text, flags=re.I)
+    text = text.replace("*", "")
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def split_sentences(text):
+    """Split at sentence-ending punctuation while preserving closing quotes."""
+    pieces = [m.group(0).strip() for m in re.finditer(
+        r".+?(?:[.!?…]+[”’\"')»]*(?=\s|$)|$)", text, flags=re.S) if m.group(0).strip()]
+    # Never split common Vietnamese/English abbreviations into separate cues.
+    abbreviations = ("tp.", "q.", "p.", "mr.", "mrs.", "ms.", "dr.", "st.")
+    merged = []
+    for piece in pieces:
+        if merged and merged[-1].casefold().endswith(abbreviations):
+            merged[-1] = merged[-1] + " " + piece
+        else:
+            merged.append(piece)
+    return merged
+
+
+def _clause_candidates(sentence):
+    for match in re.finditer(r"([,;:—–])\s+", sentence):
+        strength = {";": 3, ":": 2, "—": 2, "–": 2, ",": 1}.get(match.group(1), 0)
+        if strength:
+            yield match.end(), strength
+
+
+def _split_long_sentence(sentence, normalize_fn, max_chars, warnings, segment_id):
+    tts_text, flags = normalize_fn(sentence)
+    if len(sentence) <= max_chars and len(tts_text) <= max_chars:
+        return [{"display_text": sentence, "tts_text": tts_text, "clause_end": False,
+                 "flags": flags}]
+    candidates = []
+    for end, strength in _clause_candidates(sentence):
+        prefix, suffix = sentence[:end].strip(), sentence[end:].strip()
+        if not prefix or not suffix:
+            continue
+        prefix_tts, prefix_flags = normalize_fn(prefix)
+        if len(prefix) <= max_chars and len(prefix_tts) <= max_chars:
+            candidates.append((strength, len(prefix), prefix, suffix, prefix_tts, prefix_flags))
+    if not candidates:
+        warnings.append(f"{segment_id}:overlong_sentence_word_boundary")
+        for match in reversed(list(re.finditer(r"\s+", sentence[:max_chars + 1]))):
+            prefix = sentence[:match.start()]
+            suffix = sentence[match.end():].strip()
+            prefix_tts, prefix_flags = normalize_fn(prefix)
+            if prefix_tts and suffix and len(prefix_tts) <= max_chars:
+                candidates.append((0, len(prefix), prefix, suffix, prefix_tts, prefix_flags))
+                break
+        if not candidates:
+            raise ValueError(f"{segment_id}: a single speech token exceeds the chunk cap")
+    _, _, prefix, suffix, prefix_tts, prefix_flags = max(
+        candidates, key=lambda item: (item[0], item[1]))
+    first = {"display_text": prefix, "tts_text": prefix_tts, "clause_end": True,
+             "flags": prefix_flags}
+    return [first, *_split_long_sentence(
+        suffix, normalize_fn, max_chars, warnings, segment_id)]
+
+
 def speech_chunks(chapter, settings, glossary, *, pronunciation=None):
+    """Sentence-first S7 chunks with display/tts separation and 4-tier boundaries.
+
+    Every ordinary sentence ends a chunk (short utterances may merge only with
+    an adjacent sentence in the same paragraph). A sentence over max_chunk_chars
+    is split only at clause punctuation and tagged ``gap_kind='clause'``.
+    ``gap_kind`` describes the pause after the chunk. Stored revisions are never
+    modified.
+    """
+    from lnab.speech_pron import normalize_caps_terms
+    rhythm = settings.tts.rhythm
+    min_chars, max_chars = rhythm.min_chunk_chars, rhythm.max_chunk_chars
+    engine = getattr(settings.tts, "engine", None) or "f5"
+    name_mode = getattr(settings.tts, "default_name_mode", "A")
+    if name_mode != "B":
+        pronunciation = None
+
+    def normalize_fn(display):
+        spoken, flags = normalize(normalize_caps_terms(display), glossary, pronunciation=pronunciation)
+        if engine == "f5":
+            spoken = spoken.lower()
+        return spoken, flags
+
     chunks, warnings = [], []
+
+    def paragraph_pieces(display, segment_id):
+        sentences = split_sentences(display)
+        merged = []
+        for sentence in sentences:
+            spoken, flags = normalize_fn(sentence)
+            warnings.extend(f"{segment_id}:{flag}" for flag in flags)
+            if not spoken:
+                warnings.append(f"{segment_id}:no_speech_after_markup")
+                continue
+            if merged:
+                previous = merged[-1]
+                combined_display = previous["display_text"] + " " + sentence
+                combined_tts = previous["tts_text"] + " " + spoken
+                short = min(len(previous["display_text"]), len(sentence)) < min_chars
+                if (short and len(combined_display) <= max_chars and
+                        len(combined_tts) <= max_chars):
+                    previous["display_text"] = combined_display
+                    previous["tts_text"] = combined_tts
+                    continue
+            merged.append({"display_text": sentence, "tts_text": spoken})
+        for row_index, row in enumerate(merged):
+            boundary = "paragraph" if row_index == len(merged) - 1 else "sentence"
+            if len(row["display_text"]) > max_chars or len(row["tts_text"]) > max_chars:
+                pieces = _split_long_sentence(row["display_text"], normalize_fn, max_chars,
+                                               warnings, segment_id)
+                for piece in pieces:
+                    yield {"display_text": piece["display_text"], "tts_text": piece["tts_text"],
+                           "gap_kind": "clause" if piece["clause_end"] else boundary}
+            else:
+                yield row | {"gap_kind": boundary}
+
     for segment in chapter.segments:
         if segment.kind == "scene_break":
-            chunks.append({"id": segment.id + "-p000", "segment_id": segment.id, "text": "",
-                           "pause_ms": settings.audio.scene_pause_ms})
+            if chunks:
+                chunks[-1]["gap_kind"] = "scene_break"
             continue
-        text, flags = normalize(segment.text_vi, glossary, pronunciation=pronunciation)
-        warnings.extend(f"{segment.id}:{flag}" for flag in flags)
-        parts = split_text(text, settings.tts.max_chars)
-        if any(not re.search(r'[.!?…]["”’]?\s*$', part) for part in parts[:-1]):
-            warnings.append(f"{segment.id}:forced_split_before_sentence_end")
-        if not parts and segment.text_vi.strip():
+        paragraphs = [clean_display_text(raw) for raw in re.split(r"\n[ \t]*\n", segment.text_vi)]
+        if segment.text_vi.strip() and not any(paragraphs):
             warnings.append(f"{segment.id}:no_speech_after_markup")
-        for index, part in enumerate(parts, 1):
-            chunks.append({"id": f"{segment.id}-p{index:03d}", "segment_id": segment.id,
-                           "text": part, "pause_ms": settings.audio.paragraph_pause_ms
-                           if index == len(parts) else settings.audio.sentence_pause_ms})
-    return {"schema_version": 1, "chapter": chapter.chapter, "chunks": chunks, "warnings": warnings}
+        pieces = (piece for paragraph in paragraphs if paragraph
+                  for piece in paragraph_pieces(paragraph, segment.id))
+        for index, piece in enumerate(pieces, 1):
+            chunks.append({
+                "id": f"{segment.id}-p{index:03d}", "segment_ids": [segment.id],
+                "display_text": piece["display_text"], "tts_text": piece["tts_text"],
+                "gap_kind": piece["gap_kind"]})
+    return {"schema_version": 2, "chapter": chapter.chapter, "chunks": chunks, "warnings": warnings,
+            "chunking": {"min_chunk_chars": min_chars, "max_chunk_chars": max_chars,
+                         "engine": engine, "name_mode": name_mode},
+            "name_mode": name_mode, "engine": engine}

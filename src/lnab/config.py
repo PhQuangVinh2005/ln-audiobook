@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 import yaml
 
 
@@ -32,25 +32,60 @@ class LLM(StrictModel):
 
 
 class RhythmSettings(StrictModel):
-    """Public UI schema; a render resolves a validated immutable snapshot."""
+    """Public UI schema; a render resolves a validated immutable snapshot.
+
+    ``intra_paragraph_gap_ms`` from T2b is accepted as a migration alias for
+    ``sentence_gap_ms``. New persisted/rendered settings always use the four
+    approved gap tiers: clause, sentence, paragraph and scene_break.
+    """
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
-    trim_threshold_db: float = Field(-45, gt=-100, lt=0)
+    trim_threshold_db: float = Field(-45.0, gt=-100, lt=0)
     trim_pad_ms: int = Field(30, ge=0, le=5000)
-    intra_paragraph_gap_ms: int = Field(180, ge=0, le=10000)
-    paragraph_gap_ms: int = Field(450, ge=0, le=10000)
+    clause_gap_ms: int = Field(180, ge=0, le=10000)
+    sentence_gap_ms: int = Field(320, ge=0, le=10000)
+    paragraph_gap_ms: int = Field(550, ge=0, le=10000)
     scene_break_gap_ms: int = Field(1200, ge=0, le=30000)
+    min_chunk_chars: int = Field(40, ge=1, le=500)
+    max_chunk_chars: int = Field(220, ge=40, le=1000)
     peak_limit_dbtp: float = Field(-1.5, ge=-9, lt=0)
-    target_lufs: float = Field(-16, ge=-30, le=-10)
-    target_lra: float = Field(11, ge=1, le=50)
+    target_lufs: float = Field(-16.0, ge=-30, le=-10)
+    target_lra: float = Field(11.0, ge=1, le=50)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_t2b_keys(cls, data):
+        if not isinstance(data, dict):
+            return data
+        values = dict(data)
+        if "intra_paragraph_gap_ms" in values:
+            legacy = values.pop("intra_paragraph_gap_ms")
+            if "sentence_gap_ms" in values and values["sentence_gap_ms"] != legacy:
+                raise ValueError("Specify sentence_gap_ms, not conflicting intra_paragraph_gap_ms")
+            values["sentence_gap_ms"] = legacy
+        return values
+
+    @model_validator(mode="after")
+    def valid_chunk_range(self):
+        if self.min_chunk_chars > self.max_chunk_chars:
+            raise ValueError("min_chunk_chars must not exceed max_chunk_chars")
+        return self
+
+    @property
+    def intra_paragraph_gap_ms(self):
+        """Read-only T2b compatibility alias; serialization omits it."""
+        return self.sentence_gap_ms
 
     def overridden(self, changes=None):
-        return type(self).model_validate(self.model_dump() | (changes or {}))
+        return type(self).model_validate(self.model_dump() | self.migrate_t2b_keys(changes or {}))
 
     def dsp(self):
         from lnab.audio.rhythm import Rhythm
         return Rhythm(threshold_dbfs=self.trim_threshold_db, padding_ms=self.trim_pad_ms,
-                      chunk_gap_ms=self.intra_paragraph_gap_ms, paragraph_gap_ms=self.paragraph_gap_ms,
-                      scene_gap_ms=self.scene_break_gap_ms, peak_dbfs=self.peak_limit_dbtp)
+                      chunk_gap_ms=self.sentence_gap_ms,
+                      clause_gap_ms=self.clause_gap_ms, sentence_gap_ms=self.sentence_gap_ms,
+                      paragraph_gap_ms=self.paragraph_gap_ms, scene_gap_ms=self.scene_break_gap_ms,
+                      peak_dbfs=self.peak_limit_dbtp, min_chunk_chars=self.min_chunk_chars,
+                      max_chunk_chars=self.max_chunk_chars)
 
 
 class TTS(StrictModel):
@@ -68,13 +103,14 @@ class TTS(StrictModel):
     max_chars: int = Field(220, ge=40, le=500)
     temperature: float = Field(0.8, gt=0, le=2)
     seed: int = 42
-    retries: int = Field(2, ge=0, le=5)
+    retries: int = Field(1, ge=0, le=5)
     consent: bool = True  # Presets permitted; local cloning still needs enable_clone.
     min_chars_per_second: float = Field(1.0, gt=0)
     max_chars_per_second: float = Field(45.0, gt=0)
     # Optional per-request voice: preset name/dict or local reference clip spec.
     # None uses tts.voice; neither set means S8 refuses (no narrator default).
     voice_spec: dict | str | None = None
+    engine: Literal["f5", "piper", "openai_speech"] | None = None
     active_engine: Literal["vieneu", "f5", "piper", "openai_speech"] | None = None
     vieneu_enabled: bool = False
     default_name_mode: Literal["A", "B"] = "A"
@@ -134,11 +170,19 @@ class Settings(StrictModel):
 def load_config(path: Path, *, local_path=None, use_local=True) -> tuple[Settings, Path]:
     path = path.resolve()
     root = path.parent.parent
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = normalize_rhythm_layer(yaml.safe_load(path.read_text(encoding="utf-8")))
     if use_local:
-        from lnab.local_config import LocalOverrides
-        data = LocalOverrides(local_path or root / "config/local.yaml").merged(data)
+        from lnab.local_config import LocalOverrides, deep_merge
+        local = LocalOverrides(local_path or root / "config/local.yaml").read()
+        data = deep_merge(data, normalize_rhythm_layer(local))
     return Settings.model_validate(data), root
+
+
+def normalize_rhythm_layer(data):
+    tts = data.get("tts")
+    if isinstance(tts, dict) and isinstance(tts.get("rhythm"), dict):
+        return data | {"tts": tts | {"rhythm": RhythmSettings.migrate_t2b_keys(tts["rhythm"])}}
+    return data
 
 
 def resolve(root: Path, path: str) -> Path:

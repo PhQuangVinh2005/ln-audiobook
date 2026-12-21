@@ -15,6 +15,7 @@ from lnab.stages.s8_tts import synthesize_chapter
 from lnab.stages.s8_tts import refresh_audio_identity
 from lnab.stages.s9_export import export_chapter
 from test_a2_translation import FakePool, setup
+from test_t3 import FakeAdapter, fake_f5_config
 
 
 @pytest.mark.parametrize(("value", "expected"), [
@@ -56,29 +57,23 @@ def test_approval_speech_tts_and_mp3_cached(tmp_path, monkeypatch):
     with pytest.raises(BlockedWork):
         prepare_chapter(ctx, 1, explicit=True)
     review_book("fixture", 1, settings, root, work, operation="approve")
+    fake_f5_config(settings, tmp_path)
     prepare_chapter(ctx, 1, explicit=True)
-    reference = tmp_path / "reference.wav"
-    reference.write_bytes(synthetic_wav())
-    settings.tts.voice = "Synthetic preset"
-    calls = []
-
-    def tts(url, text, **kwargs):
-        calls.append(text)
-        return synthetic_wav(2), {"duration_seconds": 2, "inference_seconds": .1}
-
-    monkeypatch.setattr("lnab.stages.s8_tts.synthesize", tts)
-    pool.ensure = lambda kind: "http://synthetic"
-    synthesis = synthesize_chapter(ctx, 1, explicit=True)
+    adapter = FakeAdapter()
+    synthesis = synthesize_chapter(ctx, 1, explicit=True, adapter=adapter)
     assert synthesis["speech_seconds"] > 0
-    first_calls = len(calls)
+    first_calls = len(adapter.calls)
     assert synthesize_chapter(ctx, 1)["calls_this_run"] == 0
-    assert len(calls) == first_calls
+    assert len(adapter.calls) == first_calls
+    monkeypatch.setattr("lnab.stages.s9_export.qc_best_effort",
+                        lambda *a, **k: {"status": "unavailable", "note": "synthetic"})
     exported = export_chapter(ctx, 1, explicit=True)
     assert Path(exported["mp3"]).stat().st_size > 1000
     assert exported["normalization"]["first_pass"]["input_i"]
+    assert Path(exported["m4b"]).is_file()
     assert export_chapter(ctx, 1)["cached"]
     manifest = json.loads(ctx.paths.path("speech/ch001.json").read_text())
-    assert all(len(c["text"]) <= settings.tts.max_chars for c in manifest["chunks"])
+    assert all(len(c["tts_text"]) <= settings.tts.rhythm.max_chunk_chars for c in manifest["chunks"])
 
 
 def test_tts_bounded_retry_and_only_edited_segment_regenerates(tmp_path, monkeypatch):
@@ -88,35 +83,25 @@ def test_tts_bounded_retry_and_only_edited_segment_regenerates(tmp_path, monkeyp
     ctx = book_context("fixture", settings, root, work)
     ctx.services = FakePool()
     ctx.services.ensure = lambda kind: "http://synthetic"
-    reference = tmp_path / "reference.wav"
-    reference.write_bytes(synthetic_wav())
-    settings.tts.voice = "Synthetic preset"
+    fake_f5_config(settings, tmp_path)
     prepare_chapter(ctx, 1, explicit=True)
-    attempts = []
-
-    def tts(url, text, **kwargs):
-        attempts.append(kwargs["seed"])
-        if len(attempts) == 1:
-            raise ValueError("Synthetic silent output")
-        return synthetic_wav(2), {"duration_seconds": 2, "inference_seconds": .1}
-
-    monkeypatch.setattr("lnab.stages.s8_tts.synthesize", tts)
-    first = synthesize_chapter(ctx, 1, explicit=True)
+    adapter = FakeAdapter(fail_first=True)
+    first = synthesize_chapter(ctx, 1, explicit=True, adapter=adapter)
     assert len(first["gate_failures"]) == 1
-    assert attempts[:2] == [42, 43]
-    count = len(attempts)
+    assert [call[1] for call in adapter.calls[:2]] == [42, 43]
+    count = len(adapter.calls)
     path = ctx.paths.path("text/ch001.vi.md")
     original = path.read_text()
     path.write_text(original.replace("chiếc chìa khóa", "bông hoa", 1))
     review_book("fixture", 1, settings, root, work, operation="import")
     review_book("fixture", 1, settings, root, work, operation="approve")
     prepare_chapter(ctx, 1, explicit=True)
-    synthesize_chapter(ctx, 1, explicit=True)
-    assert len(attempts) - count == 1
-    settings.tts.temperature = .9
+    synthesize_chapter(ctx, 1, explicit=True, adapter=adapter)
+    assert len(adapter.calls) - count == 1
+    settings.tts.seed = 99
     refresh_audio_identity(ctx, 1)
     assert ctx.state.job("ch001", "tts")["status"] == "STALE"
-    before = len(attempts)
+    before = len(adapter.calls)
     with pytest.raises(Exception, match="Complete current TTS"):
         export_chapter(ctx, 1, explicit=True)
-    assert len(attempts) == before
+    assert len(adapter.calls) == before
