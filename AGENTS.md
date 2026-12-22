@@ -1,5 +1,9 @@
 # LN-Audiobook agent rules
 
+Latest authorization (2026-12-22): **local web UI (`lnab ui`) and DeepSeek baseline**, see the
+last entry of docs/DECISIONS.md. Supersedes "No UI" and the local-Qwen default below.
+Prompt/model changes, OCR and further paid translation wait for a new user request.
+
 Latest authorization: **T2b persistent SecretStore + isolated Piper/FPT smoke**.
 This supersedes historical stop/env-only/ONNX deferral below. No S8/production
 switch, approvals or translation changes. Retire VieNeu without deleting files;

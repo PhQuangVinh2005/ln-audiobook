@@ -2733,3 +2733,18 @@ with no F5 retries. Cache replay used zero inference calls. Final loudness was
 was **3.59%**, with **7** chunks flagged for review. **545 tests**, pinned Ruff,
 staged privacy, and protected SHA256 checks passed. See [T3](T3.md) for methods
 and measurements. **Stop after push for Chapter 1 listening review.**
+
+## Local web UI and DeepSeek baseline (2026-12-22)
+
+- **Baseline model:** `deepseek-flash` for all four text roles, temperature 0, thinking off.
+  Local Qwen entries stay in the registry and can be chosen per role in local settings.
+  API use still requires explicit consent and a hard cost cap per run.
+- **UI:** FastAPI plus a static page (`lnab ui`, optional extra `ui`), replacing the deferred
+  Streamlit plan: word-level highlighting needs direct control of the audio element.
+  Loopback only, Host check, per-process token on every write, allowlisted settings.
+  All writes go through `application.py`; approval is always an explicit user action on
+  the exact revision shown.
+- **Reading speed:** `tts.rhythm.tempo` (0.7–1.4) and per-sentence overrides use ffmpeg
+  `atempo` at assembly time. No synthesis, cached speech untouched, pitch preserved.
+  Defaults are left out of the export identity, so earlier exports stay valid.
+- **Subtitles:** `audio.subtitle_max_chars` (0 = one subtitle per spoken sentence).

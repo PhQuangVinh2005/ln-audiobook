@@ -4,7 +4,8 @@ Local English novel → reviewed Vietnamese reading text → optional audiobook.
 **M0/A1 and A2 are implemented:** text-layer PDF/EPUB import, chunk-checkpointed
 translation, revision-aware review/approval, speech prep, cached single-preset
 TTS, chapter MP3, and a durable queue/worker. OCR production stages, series
-relationship extraction, advanced exports and Streamlit remain deferred.
+relationship extraction and advanced exports remain deferred. A [local web UI](#web-ui)
+covers reading, review, jobs and settings.
 Real-book audio acceptance is pending the user's review; the real draft is
 deliberately unapproved. See `docs/DECISIONS.md` and [A2 usage/contracts](docs/A2.md).
 
@@ -80,6 +81,26 @@ resident; doctor/CLI/worker share a GPU lock independent of library paths.
 Image-only reading pages are flagged as incomplete/awaiting OCR (Phase B).
 Their original images remain in the immutable PDF/EPUB; A1 does not render them,
 load models or pretend they have been transcribed.
+
+### Web UI
+
+```bash
+pip install -e '.[ui]'
+lnab ui                 # http://127.0.0.1:8765, this machine only
+```
+
+- **Đọc và nghe:** English and Vietnamese side by side, word highlight that follows
+  the audio, in-place edits, comparison with another library, approval, sentence speed.
+- **Sản xuất:** translate and make audio for chosen chapters, progress, cost, pause/resume.
+  API models need consent and a cost cap before anything is queued.
+- **Cài đặt:** voice, reading speed, pauses, loudness, subtitle length, model per role, API keys.
+  Written to the ignored `config/local.yaml` and `config/local.secrets.yaml`.
+
+Books are still added with `lnab ingest`. Every action goes through `application.py`, so the CLI and the
+page can be used together. Jobs run in a separate worker: closing the page or the server
+does not stop them. Speed and pause changes only re-export; cached speech is reused.
+Editing marks a chapter unapproved, and approving an edited chapter marks later ones
+STALE, as with `lnab review import`.
 
 ## Diagnostics
 

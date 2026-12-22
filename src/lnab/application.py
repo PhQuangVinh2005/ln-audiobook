@@ -482,6 +482,51 @@ def review_book(book_id: str, chapter: int, settings: Settings, root: Path, work
         }[operation](ctx, chapter)}
 
 
+def edit_segments(book_id: str, chapter: int, settings: Settings, root: Path, work: Path,
+                  changes: dict[str, str], *, base_revision: str | None = None) -> dict:
+    """Edit reading text in place, through the same marked-Markdown import used for hand edits."""
+    from lnab.migration import require_ready
+    from lnab.revisions import import_edits, load_chapter, markdown
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work)
+        require_ready(ctx)
+        current = load_chapter(ctx, chapter)
+        head = ctx.state.head(chapter)
+        if base_revision and (not head or head["revision"] != base_revision):
+            raise ArtifactConflict("This chapter changed since the page was loaded; reload before editing")
+        unknown = set(changes) - {s.id for s in current.segments}
+        if unknown or not changes:
+            raise ValueError(f"Unknown or missing segment IDs: {sorted(unknown)}")
+        clean = {sid: text.strip() for sid, text in changes.items()}
+        if any(not text or "<!--" in text or "-->" in text for text in clean.values()):
+            raise ValueError("Edited text must not be empty or contain comment markers")
+        relative = f"text/ch{chapter:03d}.vi.md"
+        ctx.state.verify_file(relative)  # Hand edits not imported yet are never mixed in or overwritten.
+        path = ctx.paths.path(relative)
+        original = path.read_text(encoding="utf-8")
+        for segment in current.segments:
+            segment.text_vi = clean.get(segment.id, segment.text_vi)
+        atomic_write(path, markdown(current, "vi"))
+        try:
+            return {"book_id": book_id, **import_edits(ctx, chapter)}
+        except BaseException:
+            if ctx.state.head(chapter) == head:
+                atomic_write(path, original)
+            raise
+
+
+def set_sentence_tempo(book_id: str, chapter: int, settings: Settings, root: Path, work: Path,
+                       chunk_id: str, tempo: float | None) -> dict:
+    """Speed of one spoken sentence, relative to the book speed; heard after the next export."""
+    from lnab.audio.tempo import set_override
+    with library_lock(work):
+        ctx = book_context(book_id, settings, root, work, verify_source=False)
+        manifest = ctx.paths.path(f"tts/ch{chapter:03d}/manifest.json")
+        if not manifest.is_file():
+            raise ValueError("This chapter has no synthesized speech yet")
+        return set_override(ctx.paths, chapter, json.loads(manifest.read_text())["audio"], chunk_id, tempo)
+
+
 def submit_job(book_id: str, settings: Settings, root: Path, work: Path, *,
                chapters="1", action="run", explicit=False, idempotency_key=None) -> dict:
     from lnab.queue import Queue

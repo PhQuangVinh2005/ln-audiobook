@@ -689,5 +689,21 @@ def approve(book: str, chapter: Annotated[str | None, typer.Argument()] = None,
     review_command(book, chapter, config, work, "approve", chapter_option)
 
 
+@app.command("ui")
+def ui_command(
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    browser: Annotated[bool, typer.Option(help="Open the page in the default browser")] = True,
+    config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
+    work: Annotated[Path | None, typer.Option()] = None,
+):
+    """Local web page: run jobs, read along with audio, edit, approve, settings and keys."""
+    try:
+        from lnab.ui.server import serve
+    except ModuleNotFoundError as exc:
+        typer.echo(f"UI needs {exc.name}: pip install -e '.[ui]'")
+        raise typer.Exit(1) from None
+    serve(config, work, port=port, open_browser=browser)
+
+
 if __name__ == "__main__":
     app()

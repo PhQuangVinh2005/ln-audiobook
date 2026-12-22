@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lnab-token" content="{{token}}">
+<title>ln-audiobook</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23b4412a' d='M2 2h5v12H2zM9 5h2v6H9zM12 3h2v10h-2z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <label class="pick"><span class="sr">Thư viện</span><select id="pick-library"></select></label>
+  <label class="pick wide"><span class="sr">Sách</span><select id="pick-book"></select></label>
+  <nav aria-label="Màn hình">
+    <a href="#read" data-view="read">Đọc và nghe</a>
+    <a href="#make" data-view="make">Sản xuất</a>
+    <a href="#settings" data-view="settings">Cài đặt</a>
+  </nav>
+  <a id="now" class="now" href="#make" hidden></a>
+</header>
+<main id="view" tabindex="-1"></main>
+<section id="player" class="player" aria-label="Trình phát" hidden>
+  <audio id="audio" preload="metadata"></audio>
+  <input id="seek" type="range" min="0" step="0.1" value="0" aria-label="Vị trí">
+  <div class="player-row">
+    <div class="buttons">
+      <button id="prev" class="icon" title="Câu trước (←)" aria-label="Câu trước">
+        <svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button>
+      <button id="play" class="icon main" title="Phát hoặc dừng (phím cách)" aria-label="Phát"></button>
+      <button id="next" class="icon" title="Câu sau (→)" aria-label="Câu sau">
+        <svg viewBox="0 0 16 16"><path d="M11 3h2v10h-2zM3 3v10l7-5z"/></svg></button>
+    </div>
+    <span id="time" class="time"></span>
+    <p id="line" class="line"></p>
+    <div class="speed" id="speed-box"></div>
+  </div>
+</section>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
