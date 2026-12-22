@@ -229,12 +229,13 @@ def test_completed_run_ignores_trailing_shutdown_events():
     assert not run_finished([{"event": "run_end", "status": "failed"}, {"event": "service_stop"}])
 
 
-def test_watchdog_uses_the_managed_service_port_not_legacy_llm_port():
+def test_watchdog_uses_the_managed_service_port_not_legacy_llm_port(monkeypatch):
     from lnab.config import load_config
-    from lnab.providers.registry import load_registry
+    from lnab.providers import registry as module
     from lnab.watchdog import llm_service_port
     settings, _ = load_config(ROOT/"config/default.yaml")
-    registry = load_registry(ROOT/settings.models_registry)
+    registry = module.load_registry(ROOT/settings.models_registry, ["translation=qwen38-27b-q3"])
+    monkeypatch.setattr(module, "load_registry", lambda path: registry)
     entry = registry.entry(registry.roles["translation"].model)
     assert llm_service_port(settings, ROOT) == registry.services[entry.service].port
 
@@ -247,6 +248,61 @@ def test_owned_service_identification_requires_this_tree(tmp_path):
     assert is_owned_llama(ours, root, work)
     assert not is_owned_llama(foreign, root, work)
     assert not is_owned_llama("python lnab worker", root, work)
+
+
+def test_watchdog_restart_passes_the_supervised_library(tmp_path, monkeypatch):
+    import subprocess
+    from lnab import application, watchdog
+
+    commands = []
+    work = tmp_path / "isolated"
+    monkeypatch.setattr(application, "control_volume_run", lambda *_: None)
+    monkeypatch.setattr(watchdog, "_systemctl", lambda *_: None)
+
+    def run(command, **_):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(watchdog, "_run", run)
+    supervisor = Supervisor(work=work, run_id="synthetic", book="book",
+                            unit="lnab-test", root=tmp_path)
+    assert supervisor.ops.start_worker()
+    command = commands[0]
+    assert command[command.index("--work") + 1] == str(work)
+    assert command[command.index("--run") + 1] == "synthetic"
+
+
+def test_optional_volume_observability_does_not_raise():
+    from lnab.volume_run import _observe
+
+    def broken_report():
+        raise OSError("synthetic report failure")
+
+    assert _observe("test-report", broken_report) is None
+
+
+def test_p6_persona_repairs_require_approved_names_and_identity():
+    from lnab.translation.checks import evaluate
+
+    row = {"id": "c001-s0001", "text": "Silver Comet smiled.", "styles": []}
+    context = {row["id"]: {"cards": [], "units": [], "pov": "unknown",
+                          "personas": [{"id": "silver", "owner": "owner"}]}}
+    persona = {"id": "silver", "label": "Silver Comet", "entity_kind": "persona",
+               "status": "approved", "identity": {"status": "proposed", "persona_of": "owner"}}
+    candidate = {"id": "other", "label": "Blue Comet", "entity_kind": "persona",
+                 "status": "proposed"}
+    owner = {"id": "owner", "label": "Mai An", "entity_kind": "person", "status": "approved",
+             "facts": [{"field": "alias", "value": "Linh An", "status": "proposed"}]}
+    output = {row["id"]: "Mai An và Linh An thấy Blue Comet."}
+
+    def reveals():
+        return [f["detail"] for f in evaluate([row], context, output,
+                all_cards=[persona, candidate, owner])["flags"] if f["kind"] == "persona_reveal"]
+
+    assert not reveals()
+    persona["identity"]["status"] = "approved"
+    candidate["status"] = "approved"
+    assert reveals() == ["unrequested_persona_name:Blue Comet", "owner_name_substituted_for_persona:Mai An"]
 
 
 def test_watchdog_restarts_crashed_worker_and_journals(tmp_path):

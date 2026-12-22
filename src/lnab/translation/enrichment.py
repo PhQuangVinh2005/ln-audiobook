@@ -14,10 +14,13 @@ from lnab.providers.router import provider_for
 
 STAGE_VERSION = 3
 MERGE_VERSION = 3
-MAX_WINDOW_SEGMENTS = 128
 OVERLAP = 2
 BOOTSTRAP = 8
 PRONOUNS = {"he", "she", "him", "her", "his", "hers", "i", "me", "you", "they", "it", "unknown"}
+
+
+def window_limit(ctx):
+    return ctx.settings.translate.e1_window_segments
 
 
 def segment_payload(row):
@@ -248,6 +251,7 @@ def run(pass_state, source, profile, prompt, *, series, book, volume, initial_re
     for row in rows:
         by_chapter[row["chapter"]].append(row)
     windows, stats, split_count = [], [], 0
+    limit = window_limit(pass_state.ctx)
     start = perf_counter()
 
     def extract(group, name):
@@ -287,11 +291,11 @@ def run(pass_state, source, profile, prompt, *, series, book, volume, initial_re
         offset, number = 0, 0
         while offset < len(group):
             number += 1
-            # Prefer a whole chapter. Only shrink when native token measurement
+            # Up to `limit` new segments per window, fewer when native token measurement
             # says it cannot fit; output exhaustion remains a saved split fallback.
             registry = registry_from(windows, initial_registry)
             client = provider_for(pass_state.ctx, profile)
-            lo, hi, stop = offset + 1, len(group), offset
+            lo, hi, stop = offset + 1, min(len(group), offset + limit), offset
             while lo <= hi:
                 middle = (lo + hi) // 2
                 trial = {"source_language": "English", "volume": volume, "earlier_characters": registry,

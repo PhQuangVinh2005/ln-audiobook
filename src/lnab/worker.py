@@ -108,7 +108,9 @@ def run_worker(work, *, once=False, drain=False, execute=None, pool_factory=Serv
                     if request["action"] == "volume_text" and execute is None:
                         from lnab.volume_run import run
                         result = run(job["book"], settings, root, work, run_id=request["run_id"],
-                            explicit=request["explicit"], services=pool, cancel_check=check_cancel)
+                            explicit=request["explicit"], services=pool, cancel_check=check_cancel,
+                            chapters=request.get("chapters"), model_roles=request.get("model_roles", ()),
+                            model_run_id=request.get("model_run_id"), model_cost_cap=request.get("model_cost_cap"))
                     else:
                         function = execute or process_book
                         result = function(

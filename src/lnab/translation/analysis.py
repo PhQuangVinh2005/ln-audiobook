@@ -14,7 +14,7 @@ from lnab.translation import cues, rich, p2_recovery
 from lnab.translation import overrides, turns
 from lnab.providers.router import provider_for
 
-STAGE_VERSION = 6
+STAGE_VERSION = 7
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
 SPEECH = {"dialogue", "thought", "message"}
@@ -137,9 +137,9 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
 
 
 def validate_participants(row, knowledge):
-    """Only people/specials are identities; appearance and naming are separate."""
+    """Only people, listed ownerless personas and specials are identities; appearance is separate."""
     import re
-    people = {c["id"] for c in knowledge["characters"] if c.get("entity_kind", "person") == "person"}
+    people = {c["id"] for c in knowledge["characters"] if c.get("entity_kind", "person") in {"person", "persona"}}
     for field in ("speaker", "addressee"):
         cid = row.get(field, "narrator" if field == "speaker" else "none")
         special = {"narrator", "unknown", "unlisted"} if field == "speaker" else {"none", "unknown", "unlisted"}
@@ -357,6 +357,11 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
         raise ValueError("P2 segment coverage mismatch")
     rows = [output[sid] for sid in expected]
     chapter_knowledge = context_for(store, index, expected, [expected[0]], book=book, volume=volume)
+    # A persona's owner may be revealed mid-chapter: accept what either end of the chapter lists.
+    last_knowledge = context_for(store, index, expected, [expected[-1]], book=book, volume=volume)
+    for key in ("characters", "personas"):
+        known = {c["id"] for c in chapter_knowledge[key]}
+        chapter_knowledge[key] += [c for c in last_knowledge[key] if c["id"] not in known]
     turn_fills = turns.fill_unknown_turns(rows, index, chapter_knowledge["characters"])
     # Preserve model+generic-postprocessing results separately from explicit
     # manual edits. The scorer reads this view, never a manually corrected pair.

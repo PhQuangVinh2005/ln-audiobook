@@ -4,7 +4,7 @@ from lnab.translation.evidence import appears
 
 
 def fill_unknown_turns(rows, index, characters):
-    people = {c["id"] for c in characters if c.get("entity_kind", "person") == "person"}
+    people = {c["id"] for c in characters if c.get("entity_kind", "person") in {"person", "persona"}}
     pair, seen, last, scene, channel = set(), set(), None, None, None
     filled = 0
     for row in rows:

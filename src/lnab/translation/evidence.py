@@ -15,6 +15,15 @@ def appears(surface, text):
     return bool(surface) and re.search(r"(?<!\w)" + re.escape(surface) + r"(?!\w)", text) is not None
 
 
+def appears_cased(surface, text):
+    """Presence test: a single-word capitalized surface must match the source capitalization."""
+    if len(surface.split()) != 1 or not surface[:1].isupper():
+        return appears(surface, text)
+    def fold(value):
+        return unicodedata.normalize("NFKC", value).replace("’", "'")
+    return re.search(r"(?<!\w)" + re.escape(fold(surface)) + r"(?!\w)", fold(text)) is not None
+
+
 def name_like(surface):
     """Conservative short names/descriptions, not sentences or attribution clauses."""
     text = surface.strip()
@@ -61,6 +70,31 @@ def identity_alias(value, label, claim, index):
 
 def position(index, sid):
     return (index[sid]["chapter"], index[sid]["ordinal"])
+
+
+def link_known(link, index, volume, sid, until=None):
+    """Approved/manual owner links always count; a proposed one only once its own reveal is reached."""
+    if not link or link["valid_from"]["volume"] > volume:
+        return False
+    at = sid if link["is_reveal"] else until or sid
+    return (link["status"] == "approved" or link["origin"] == "manual"
+            or link["valid_from"]["volume"] < volume
+            or link["revealed_at"] in index and position(index, link["revealed_at"]) <= position(index, at))
+
+
+def first_evidence(card, index, *, book, volume):
+    """Earliest in-book evidence position of a card, or None when it is older or has none."""
+    if card["valid_from"]["volume"] < volume:
+        return None
+    ids = list(card["mentions"])
+    for fact in card["facts"]:
+        if fact["valid_from"]["volume"] > volume:
+            continue
+        if fact["valid_from"]["volume"] < volume or fact["source_book"] not in {"", book}:
+            return None
+        ids += [*fact["evidence"], fact["known_at"]]
+    ids = [sid for sid in ids if sid in index]
+    return min(map(lambda sid: position(index, sid), ids), default=None)
 
 
 def bind(claim, index, *, book, volume, floor=None):

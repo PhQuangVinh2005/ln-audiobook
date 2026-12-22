@@ -24,6 +24,7 @@ class ModelRouter:
             self.window_overrides[scope] = model
         self.ledger = CostLedger(work, run_id, cost_cap) if run_id and cost_cap is not None else None
         self.factory = factory
+        self.cancel_check = lambda: None  # Set by the runner; backoff sleeps poll it.
         self.clients, self.provenances = {}, {}
         self.legacy, self.settings = legacy, settings
 
@@ -76,7 +77,7 @@ class ModelRouter:
                 LocalProvider(model, self.pool, self.root, legacy=self.frozen_default(model))
                 if model.provider == "llamacpp" else
                 LocalOpenAIProvider(model, self.pool, self.root) if model.provider == "local_openai" else
-                APIProvider(model, self.root, self.work, self.ledger))
+                APIProvider(model, self.root, self.work, self.ledger, cancel_check=lambda: self.cancel_check()))
         return self.clients[key]
 
     def frozen_default(self, model):

@@ -6,7 +6,7 @@ from time import perf_counter
 
 import httpx
 from lnab.providers.router import provider_for
-from lnab.providers.safety import CostCapExceeded, ProviderApprovalRequired
+from lnab.providers.safety import ProviderApprovalRequired, RunPaused
 from lnab.storage import data_hash
 from lnab.cache import StaleWork
 from lnab import tracing
@@ -18,6 +18,10 @@ class OutputOverflow(ValueError):
 
 class ValidationExhausted(ValueError):
     """A bounded batch exhausted model-output validation, not transport/safety."""
+
+
+def usd(value):
+    return None if value is None else float(value)
 
 
 def validate_schema(value, schema):
@@ -143,7 +147,13 @@ def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=N
                 response = client.request(request_prompt, text, schema, replace(budget, output=out_limit),
                     scope=scope, attempt=attempt, temperature=temperature, seed=seed,
                     call_id=data_hash([pass_state.key, name, attempt, client.provenance(scope, attempt)]))
-            except (CostCapExceeded, ProviderApprovalRequired):
+            except RunPaused as exc:
+                # Outage, refusal or cap: the run pauses; no validation attempt is consumed and
+                # nothing downstream may turn it into degraded output.
+                tracing.emit("call_end", **location, duration_s=perf_counter()-start, status="paused",
+                             error_class=type(exc).__name__, reserved_usd=exc.reserved_usd)
+                raise
+            except ProviderApprovalRequired:
                 raise
             except StaleWork as exc:
                 ctx.state.set_status(pass_state.unit, pass_state.stage, "STALE", str(exc))
@@ -159,6 +169,8 @@ def _call(pass_state, name, prompt, payload, schema, *, profile, input_ceiling=N
                 prefill_tok_s=response.get("prompt_tokens_per_second"),
                 decode_tok_s=response.get("decode_tokens_per_second"),
                 finish_reason=response.get("finish_reason"),
+                cached_tokens=usage.get("cached_tokens"), cost_usd=usd(response.get("settled_usd")),
+                reserved_usd=usd(response.get("retained_usd")),
                 status="transport_error" if response.get("transport_error") else "received",
                 error_class="TransportError" if response.get("transport_error") else None)
             pass_state.save(checkpoint, response)

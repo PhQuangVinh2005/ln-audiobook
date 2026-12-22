@@ -1,10 +1,39 @@
 """Common request(prompt,payload,schema,budget) adapters; no implicit API retries."""
 import json
-from time import perf_counter
+import random
+from datetime import datetime, timezone
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from time import perf_counter, sleep
 
 import httpx
 
-from lnab.providers.safety import CostCapExceeded, provider_key, require_consent
+from lnab.providers.schema_refs import with_refs
+from lnab.providers.safety import CostCapExceeded, ProviderOutage, RunPaused, provider_key, require_consent
+
+RETRYABLE = {408, 429, *range(500, 600)}
+REFUSED = {401, 402, 403}  # Credential/payment/permission: waiting cannot fix it.
+
+
+def read_stream(reply):
+    """Collect an OpenAI-style SSE reply into the ordinary non-streamed shape."""
+    content, reason, usage, done = [], None, {}, False
+    for line in reply.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        line = line[5:].strip()
+        if line == "[DONE]":
+            done = True
+            break
+        event = json.loads(line)
+        usage = event.get("usage") or usage
+        for choice in event.get("choices") or []:
+            content.append((choice.get("delta") or {}).get("content") or "")
+            reason = choice.get("finish_reason") or reason
+    if not done and reason is None:
+        raise httpx.ReadError("stream ended without a terminal marker")  # Cut: a transport failure.
+    # [DONE] without finish_reason is malformed and rejected by response_fields.
+    return {"choices": [{"message": {"content": "".join(content)}, "finish_reason": reason}], "usage": usage}
 
 
 def text_payload(payload):
@@ -73,9 +102,84 @@ class LocalOpenAIProvider:
         return {**result, "cost": "0", "provider": "local_openai"}
 
 
+class _Attempt(Exception):
+    """One failed network attempt; never carries provider text."""
+    def __init__(self, status=None, retry_after=None, unprocessed=False):
+        self.status, self.retry_after, self.unprocessed = status, retry_after, unprocessed
+
+
+def retry_after(value):
+    """Seconds from a Retry-After header (delta or HTTP date); None if absent/invalid."""
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            return max(0.0, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError):
+            return None
+
+
 class APIProvider:
-    def __init__(self, model, root, work, ledger, *, transport=None):
+    def __init__(self, model, root, work, ledger, *, transport=None, cancel_check=None, sleep=sleep):
         self.model, self.root, self.work, self.ledger, self.transport = model, root, work, ledger, transport
+        self.cancel_check, self.sleep = cancel_check or (lambda: None), sleep
+
+    def wait(self, seconds):
+        """Sleep in short slices so cancel/pause is honoured during backoff."""
+        while seconds > 0:
+            self.cancel_check()
+            self.sleep(min(seconds, 1))
+            seconds -= 1
+
+    def post(self, url, headers, body, call_id, maximum, fallback, fallback_cap):
+        """Bounded retries of transport failures. Returns (data, ledger id of the answered attempt, retained USD).
+
+        Ledger per network attempt: a 401/402/403/429 or a connection that never opened was provably not
+        processed, so its reservation is released. A timeout, 408/5xx or cut stream may have been billed:
+        its reservation stays at the upper bound. Each retry reserves again under its own ID."""
+        model, retained = self.model, Decimal(0)
+        for n in range(model.max_retries + 1):
+            self.cancel_check()
+            attempt = self.ledger.reserve(call_id if n == 0 else f"{call_id}#{n}", maximum,
+                                          fallback=fallback, fallback_cap=fallback_cap)
+            try:
+                try:
+                    with httpx.Client(timeout=model.timeout_s, trust_env=False, transport=self.transport) as client:
+                        with client.stream("POST", url, json=body, headers=headers) as reply:
+                            if reply.status_code >= 400:
+                                raise _Attempt(reply.status_code, retry_after(reply.headers.get("retry-after")),
+                                               reply.status_code in REFUSED | {429})
+                            if model.stream:
+                                data = read_stream(reply)
+                            else:
+                                reply.read()
+                                data = reply.json()
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+                    raise _Attempt(unprocessed=True) from None
+                except httpx.HTTPError:
+                    raise _Attempt() from None
+                except ValueError:
+                    raise ProviderRequestFailed(
+                        "Provider request failed; details redacted; reservation retained") from None
+            except _Attempt as failure:
+                if failure.unprocessed:
+                    self.ledger.release(attempt)
+                else:
+                    retained += Decimal(str(maximum))
+                if failure.status in REFUSED:
+                    raise ProviderOutage(f"{model.provider} HTTP {failure.status}: credential, payment or "
+                                         "permission refused; fix it and resume", retained) from None
+                if failure.status is not None and failure.status not in RETRYABLE:
+                    raise ProviderRequestFailed(
+                        f"{model.provider} HTTP {failure.status}; cost reservation retained") from None
+                delay = max(min(model.backoff_cap_s, model.backoff_s * 2 ** n) * random.uniform(.5, 1),
+                            failure.retry_after or 0)
+                if n == model.max_retries or delay > model.backoff_cap_s:
+                    raise ProviderOutage(f"{model.provider} unavailable after {n + 1} attempt(s) "
+                                         f"(HTTP {failure.status or 'transport'}); resume later", retained) from None
+                self.wait(delay)
+            else:
+                return data, attempt, retained
 
     def token_count(self, text):
         # Conservative byte upper bound, no remote tokenization or data disclosure.
@@ -83,7 +187,8 @@ class APIProvider:
 
     def prompt_tokens(self, prompt, payload, schema=None):
         text = adapt_prompt(self.model, prompt, schema or {}, self.root) + text_payload(payload)
-        return self.token_count(text) + self.token_count(json.dumps(schema or {})) + 4096
+        counted = self.model.schema_counted or self.model.structured_output != "json_schema"
+        return self.token_count(text) + (self.token_count(json.dumps(schema or {})) if counted else 0) + 4096
 
     def request(self, prompt, payload, schema, budget, *, temperature=0, seed=42, call_id,
                 fallback=False, fallback_cap=None):
@@ -96,18 +201,21 @@ class APIProvider:
         key = provider_key(self.root, model.key_env)
         if not key:
             raise ProviderCredentialMissing(f"Required credential {model.key_env} is missing from SecretStore/env")
-        if model.thinking:
-            raise ValueError("API thinking controls are not yet verified; disable thinking")
+        if model.thinking and not model.request_extra:
+            raise ValueError("API thinking needs its vendor fields in request_extra")
         prompt = adapt_prompt(model, prompt, schema, self.root)
         text = text_payload(payload)
         if model.provider == "openai_compatible":
             url, headers = model.base_url.rstrip("/") + "/chat/completions", {"Authorization": "Bearer " + key}
             body = {"model": model.model, "messages": [{"role": "system", "content": prompt},
                     {"role": "user", "content": text}], "max_tokens": budget.output,
-                    "temperature": temperature}
+                    "temperature": temperature, **model.request_extra}
+            if model.stream:
+                body.update(stream=True, stream_options={"include_usage": True})
             if model.structured_output == "json_schema":
                 body["response_format"] = {"type": "json_schema", "json_schema": {
-                    "name": "result", "strict": True, "schema": schema}}
+                    "name": "result", "strict": True,
+                    "schema": with_refs(schema) if model.schema_refs else schema}}
             elif model.structured_output == "json_mode":
                 body["response_format"] = {"type": "json_object"}
         elif model.provider == "anthropic":
@@ -131,35 +239,36 @@ class APIProvider:
                 body["generationConfig"]["responseJsonSchema"] = schema
         else:
             raise ValueError("No adapter for provider")
-        bound = len(json.dumps(body, ensure_ascii=False).encode()) + 4096
+        billed = {k: v for k, v in body.items() if k != "response_format" or model.schema_counted}
+        bound = len(json.dumps(billed, ensure_ascii=False).encode()) + 4096
         if bound > budget.input:
             raise ValueError("Conservative API request bound exceeds selected model input budget")
         price = model.cost_per_million
         maximum = (price.input * bound + price.output * budget.output) / 1000000
-        self.ledger.reserve(call_id, maximum, fallback=fallback, fallback_cap=fallback_cap)
         start = perf_counter()
         # Never log bodies/headers/URLs/exceptions from providers: SDK/HTTP errors
-        # may contain credentials or echoed book data. No network retries here.
-        try:
-            with httpx.Client(timeout=600, trust_env=False, transport=self.transport) as client:
-                reply = client.post(url, json=body, headers=headers)
-            if reply.status_code >= 400:
-                raise ProviderRequestFailed(f"{model.provider} HTTP {reply.status_code}; cost reservation retained")
-            data = reply.json()
-        except (httpx.HTTPError, ValueError):
-            raise ProviderRequestFailed("Provider request failed; details redacted; reservation retained") from None
+        # may contain credentials or echoed book data.
+        data, attempt, retained = self.post(url, headers, body, call_id, maximum, fallback, fallback_cap)
         try:
             content, reason, inputs, outputs = response_fields(model.provider, data)
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise ProviderRequestFailed("Malformed provider response; details redacted; reservation retained") from None
-        cost = maximum  # Missing usage never refunds a reservation optimistically.
+        cost, settled = maximum, False  # Missing usage never refunds a reservation optimistically.
         if inputs is not None and outputs is not None:
-            cost = (price.input * inputs + price.output * outputs) / 1000000
-            self.ledger.settle(call_id, cost)
+            cost, settled = (price.input * inputs + price.output * outputs) / 1000000, True
+            self.ledger.settle(attempt, cost)
         content = content.replace(key, "[REDACTED]")
         return {"content": content, "finish_reason": reason, "reasoning": "", "seconds": perf_counter() - start,
-                "usage": {"prompt_tokens": inputs, "completion_tokens": outputs}, "cost": str(cost),
+                "usage": {"prompt_tokens": inputs, "completion_tokens": outputs, "cached_tokens": cached_tokens(data)},
+                "cost": str(cost), "settled_usd": str(cost) if settled else "0",
+                "retained_usd": str(retained + (0 if settled else Decimal(str(maximum)))),
                 "provider": model.provider}
+
+
+def cached_tokens(data):
+    """Optional OpenAI-style cached input tokens. Still charged at the full input price (conservative)."""
+    value = ((data.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens")
+    return value if type(value) is int and value >= 0 else None
 
 
 def response_fields(provider, data):
@@ -190,5 +299,5 @@ class ProviderRequestFailed(RuntimeError):
     pass
 
 
-class ProviderCredentialMissing(RuntimeError):
+class ProviderCredentialMissing(RunPaused):
     pass

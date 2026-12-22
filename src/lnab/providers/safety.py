@@ -18,7 +18,19 @@ class ProviderApprovalRequired(RuntimeError):
     pass
 
 
-class CostCapExceeded(RuntimeError):
+class RunPaused(RuntimeError):
+    """A condition that stops a resumable run without writing any degraded output."""
+    reserved_usd = 0.0
+
+
+class ProviderOutage(RunPaused):
+    """Transport failures outlasted the bounded backoff, or the provider refused the credential."""
+    def __init__(self, message, reserved_usd=0.0):
+        super().__init__(message)
+        self.reserved_usd = float(reserved_usd)
+
+
+class CostCapExceeded(RunPaused):
     pass
 
 
@@ -53,6 +65,7 @@ class CostLedger:
         if not self.cap.is_finite() or self.cap <= 0:
             raise ValueError("Paid inference requires a finite positive per-run cap")
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {"calls": {}, "cap": str(self.cap)}
+        self.session = set()  # IDs reserved by this process; older ones belong to an earlier, ended process.
         if "cap" not in self.data or Decimal(self.data["cap"]) != self.cap:
             raise CostCapExceeded("Run cap differs from durable ledger; explicit reconciliation required")
 
@@ -63,7 +76,12 @@ class CostLedger:
         if not upper_bound.is_finite() or upper_bound < 0:
             raise ValueError("Invalid cost reservation")
         if call_id in self.data["calls"]:
-            raise CostCapExceeded("Paid call already charged or uncertain; retained for reconciliation")
+            if call_id in self.session:
+                raise CostCapExceeded("Paid call already charged or uncertain; retained for reconciliation")
+            # An earlier process was interrupted: its reservation stays counted and the
+            # explicit retry is a new call under a derived ID.
+            call_id = next(f"{call_id}~{n}" for n in range(1, len(self.data["calls"]) + 2)
+                           if f"{call_id}~{n}" not in self.data["calls"])
         total = sum(Decimal(c["amount"]) for c in self.data["calls"].values())
         if total + upper_bound > self.cap:
             raise CostCapExceeded("Run cost cap reached before sending request; resume with same run ID")
@@ -73,7 +91,22 @@ class CostLedger:
                 raise CostCapExceeded("Fallback cost cap reached before request")
         self.data["calls"][call_id] = {"amount": str(upper_bound), "status": "reserved",
                                        "fallback": fallback}
+        self.session.add(call_id)
         self.save()
+        return call_id
+
+    def release(self, call_id):
+        """Only for a request that provably was not processed (it was refused or never sent)."""
+        if self.data["calls"].get(call_id, {}).get("status") == "reserved":
+            del self.data["calls"][call_id]
+            self.save()
+
+    def summary(self):
+        rows = self.data["calls"].values()
+        total = {s: str(sum((Decimal(c["amount"]) for c in rows if c["status"] == s), Decimal(0)))
+                 for s in ("settled", "reserved")}
+        return {"cap": str(self.cap), "settled_usd": total["settled"], "reserved_usd": total["reserved"],
+                "calls": len(self.data["calls"])}
 
     def settle(self, call_id, actual):
         actual = Decimal(str(actual))

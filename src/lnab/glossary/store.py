@@ -24,15 +24,98 @@ def _hash(path):
 
 
 class KnowledgeStore:
-    def __init__(self, series, *, snapshot=None):
+    def __init__(self, series, *, snapshot=None, proposed=None):
         self.root = series
         self._snapshot = copy.deepcopy(snapshot)
+        self._proposed = proposed
 
     def snapshot(self):
         """One immutable read view for a chapter's identity and every model window."""
-        return KnowledgeStore(self.root, snapshot=self.load())
+        return KnowledgeStore(self.root, snapshot=self.load(), proposed=self.proposed())
 
-    def load(self, *, include_retired=False, include_rejected=False):
+    def load(self, *, include_retired=False, include_rejected=False, overlay=False):
+        """overlay=True adds deferred proposals at read time; the files and publish never see them."""
+        result = self._load(include_retired=include_retired, include_rejected=include_rejected)
+        return self._overlay(result, self.proposed()) if overlay else result
+
+    def proposed(self):
+        """Facts/links that publish deferred to review/proposed-updates-*.yaml, as PROPOSED overlay.
+
+        Per source book only the newest file counts (older ones are superseded by a rerun); a book
+        covered by the last published run counts only through that run's own file. Facts whose value
+        is already on the card in any status (so rejected stays rejected, approved wins) are skipped.
+        """
+        if self._snapshot is not None:
+            return copy.deepcopy(self._proposed or {"facts": {}, "identities": {}})
+        plan = {"facts": {}, "identities": {}}
+        files = sorted((self.root / "review").glob("proposed-updates-*.yaml"),
+                       key=lambda p: (p.stat().st_mtime_ns, p.name))
+        if not files:
+            return plan
+        tracker = self.root / "versions/last-engine.json"
+        tracking = json.loads(tracker.read_text()) if tracker.exists() else {}
+        loaded = []
+        for path in files:
+            try:
+                data = yaml.safe_load(path.read_text()) or {}
+                cards = [Character.model_validate(c).model_dump() for c in data.get("characters", [])]
+            except (ValueError, AttributeError, TypeError, yaml.YAMLError) as exc:
+                raise ArtifactConflict(f"{path.name}: invalid proposed updates: {exc}") from exc
+            loaded.append((path.stem.removeprefix("proposed-updates-"), cards))
+        current = {}
+        for key, cards in loaded:
+            for card in cards:
+                for fact in card["facts"]:
+                    current[fact["source_book"]] = key
+        last = tracking.get("run_key")
+        for card in tracking.get("candidates", {}).get("characters", []):
+            for fact in card["facts"]:
+                current[fact.get("source_book", "")] = last if any(
+                    key == last for key, _ in loaded) else None
+        raw = {c["id"]: c for c in self._load(include_retired=True, include_rejected=True)["characters"]}
+        for key, cards in reversed(loaded):
+            for card in cards:
+                old = raw.get(card["id"])
+                if old is None:
+                    continue
+                seen = {(f["field"], f["value"]) for f in old["facts"]} | {
+                    (f["field"], f["value"]) for f in plan["facts"].get(card["id"], [])}
+                for fact in card["facts"]:
+                    if (current.get(fact["source_book"]) != key or fact["status"] == "rejected"
+                            or (fact["field"], fact["value"]) in seen):
+                        continue
+                    fact = {**fact, "id": fact["id"] or stable_id("fact", card["id"], fact["field"], fact["value"]),
+                            "status": "proposed", "overlay": True}
+                    plan["facts"].setdefault(card["id"], []).append(fact)
+                    seen.add((fact["field"], fact["value"]))
+                link = card["identity"]
+                if (link and link["status"] != "rejected" and current.get(link["source_book"]) == key
+                        and card["id"] not in plan["identities"] and not old["identity"]
+                        and not old["identity_history"] and raw.get(link["persona_of"], {}).get("status") not in {
+                            None, "rejected"} and all(k["character_id"] in raw for k in link["known_by"])
+                        and (old["entity_kind"] == "persona" or old["status"] != "approved"
+                             and old["origin"] != "manual")):
+                    plan["identities"][card["id"]] = {
+                        "identity": {**link, "status": "proposed"},
+                        "entity_kind": "persona", "persona_kind": card["persona_kind"]}
+        return plan
+
+    @staticmethod
+    def _overlay(result, plan):
+        cards = {c["id"]: c for c in result["characters"]}
+        for cid, facts in plan["facts"].items():
+            if cid in cards:
+                have = {(f["field"], f["value"]) for f in cards[cid]["facts"]}
+                cards[cid]["facts"] += [copy.deepcopy(f) for f in facts if (f["field"], f["value"]) not in have]
+        for cid, link in plan["identities"].items():
+            identity = link["identity"]
+            if cid in cards and not cards[cid]["identity"] and identity["persona_of"] in cards and all(
+                    k["character_id"] in cards for k in identity["known_by"]):
+                cards[cid].update(identity=copy.deepcopy(identity), entity_kind=link["entity_kind"],
+                                  persona_kind=link["persona_kind"])
+        return result
+
+    def _load(self, *, include_retired=False, include_rejected=False):
         if self._snapshot is not None:
             return copy.deepcopy(self._snapshot)
         result = {}
@@ -271,12 +354,12 @@ class KnowledgeStore:
         RelationshipStore(self.root).sync(final["characters"], final["relations"])
         return final
 
-    def visible(self, index, target, *, book, volume, names_until=None):
+    def visible(self, index, target, *, book, volume, names_until=None, overlay=False):
         if names_until and (index[names_until]["chapter"] != index[target]["chapter"] or (
                 index[names_until].get("scene_id") and index[target].get("scene_id") and
                 index[names_until]["scene_id"] != index[target]["scene_id"])):
             names_until = target
-        knowledge = self.load()
+        knowledge = self.load(overlay=overlay)
         by_id = {c["id"]: c for c in knowledge["characters"]}
         def canonical(cid):
             original = cid
@@ -295,14 +378,15 @@ class KnowledgeStore:
             if not visible(card, index, names_until or target, book=book, volume=volume, trusted=True):
                 continue
             trusted = card["status"] == "approved"
+            # An overlaid proposal never inherits a card's approval, so it stays reveal-gated.
             facts = [f for f in card["facts"] if visible(
-                f, index, target, book=book, volume=volume, trusted=trusted)]
+                f, index, target, book=book, volume=volume, trusted=trusted and not f.get("overlay"))]
             names = [f for f in card["facts"] if f["field"] in {"name", "alias"}
-                     and name_like(f["value"]) and (f["field"] == "name" or trusted or
+                     and name_like(f["value"]) and (f["field"] == "name" or trusted and not f.get("overlay") or
                       f["origin"] == "manual" or f["confidence"] == "high" or
                       f["alias_kind"] in {"nickname", "vocative"}) and visible(
                           f, index, target if f["reveal"] else names_until or target,
-                          book=book, volume=volume, trusted=trusted)]
+                          book=book, volume=volume, trusted=trusted and not f.get("overlay"))]
             if (trusted or card["origin"] == "manual" or card["id"] in authorized_ids) and visible(
                     card, index, names_until or target, book=book, volume=volume, trusted=True):
                 names = [{"value": card["label"], "known_at": "", "evidence": []}, *names]
@@ -315,7 +399,7 @@ class KnowledgeStore:
                 key = (fact["field"], fact["value"])
                 if key not in seen:
                     compact.append({**{k: fact[k] for k in (
-                        "field", "value", "evidence", "known_at", "confidence")},
+                        "field", "value", "evidence", "known_at", "confidence", "status", "valid_from")},
                         "review_required": review_reasons(fact, index, book=book)})
                     if canonical(card["id"]) != card["id"]:
                         compact[-1]["context_label"] = "APPROVED" if trusted else "PROVISIONAL"
@@ -327,7 +411,7 @@ class KnowledgeStore:
                            "names": [], "facts": []})
             view["names"].extend({
                 "value": f["value"], "evidence": f["evidence"],
-                "known_at": "" if trusted or f.get("origin") == "manual" or
+                "known_at": "" if trusted and not f.get("overlay") or f.get("origin") == "manual" or
                 f.get("valid_from", {}).get("volume", volume) < volume else f["known_at"],
                 "reveal": f.get("reveal", False), "alias_kind": f.get("alias_kind", "explicit"),
                 "confidence": f.get("confidence", "high")}

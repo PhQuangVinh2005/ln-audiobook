@@ -6,10 +6,10 @@ import re
 import yaml
 
 from lnab.translation import cues, formatting, rich
-from lnab.translation.evidence import appears, position, visible
+from lnab.translation.evidence import appears, link_known, position, visible
 from lnab.glossary.automatic import AutoGlossary, forms_key, prompt_entries
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 POLICY = (
     "Approved policy and manual P2 overrides > literal English attribution > P2 hints "
     "> PROVISIONAL proposals. Rejected history is excluded. Person IDs identify speakers; "
@@ -102,9 +102,18 @@ def knows(persona, speaker, sid, index, volume):
 
 def segment_context(row, hint, store, index, *, book, volume, pov, previous=None):
     sid = row["id"]
-    data = store.load()
+    data = store.load(overlay=True)
+    for c in data["characters"]:
+        if not link_known(c["identity"], index, volume, sid):
+            c["identity"] = None  # A proposed owner link exists for P3 only after its reveal.
     cards = [c for c in data["characters"] if visible(
         c, index, sid, book=book, volume=volume, trusted=c["status"] == "approved")]
+    # P2 may attribute to a listed persona with no known owner; its card must reach P3 too.
+    used = {hint.get(k) for k in ("speaker", "addressee")} | {
+        q.get(k) for q in hint.get("quote_attribution", {}).values() for k in ("speaker", "addressee")
+    } | set(hint.get("span_speakers", {}).values())
+    cards += [c for c in data["characters"] if c["entity_kind"] == "persona" and c["id"] in used
+              and c not in cards and c["valid_from"]["volume"] <= volume]
     hint = effective(row, hint, cards, pov)
     quotes = {q["id"]: q for q in rich.quotes(row)}
     units = []
@@ -162,7 +171,8 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
         if card["id"] not in present and card not in personas:
             continue
         facts = [f for f in card["facts"] if visible(
-            f, index, sid, book=book, volume=volume, trusted=card["status"] == "approved")]
+            f, index, sid, book=book, volume=volume,
+            trusted=card["status"] == "approved" and not f.get("overlay"))]
         approved_fields = {f["field"] for f in facts if f["status"] == "approved"}
         facts = [f for f in facts if f["status"] == "approved" or f["field"] not in approved_fields]
         # Name/mention evidence can be enormous. Keep names once, never inject history.

@@ -19,7 +19,7 @@ IDS = ("book", "chapter", "stage", "unit", "attempt", "role", "model_id", "servi
 FIELDS = set(IDS) | {"duration_s", "prompt_tokens", "completion_tokens", "prefill_tok_s",
     "decode_tok_s", "finish_reason", "status", "error_class", "cached", "segments",
     "total_segments", "total_chapters", "used_mib", "free_mib", "count", "pid",
-    "reason_code", "degraded_segments"}
+    "reason_code", "degraded_segments", "cached_tokens", "cost_usd", "reserved_usd"}
 
 
 def utc_now():
@@ -116,7 +116,9 @@ class TimestampStream:
             with self.lock:
                 for part in text.splitlines(keepends=True):
                     if self.start and part:
-                        output(utc_now() + " ")
+                        now = datetime.now(timezone.utc)
+                        output(now.isoformat(timespec="milliseconds") + " " +
+                               now.astimezone(LOCAL).isoformat(timespec="milliseconds") + " ")
                     output(part)
                     self.start = part.endswith("\n")
         except Exception:
@@ -184,7 +186,8 @@ def timings(work, *, run_id=None, book=None):
     active_stages, active_calls = {}, {}
     def bucket():
         return {"wall_s": 0., "request_s": 0., "calls": 0, "retries": 0, "failures": 0,
-                "splits": 0, "degraded_segments": 0, "prompt_tokens": 0, "completion_tokens": 0, "prefill": [], "decode": []}
+                "splits": 0, "degraded_segments": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
+                "settled_usd": 0., "reserved_usd": 0., "prefill": [], "decode": []}
     degraded = set()
     for row in rows:
         key = (row["stage"], row["chapter"], row["unit"], row["attempt"])
@@ -214,8 +217,9 @@ def timings(work, *, run_id=None, book=None):
             elif event == "call_end":
                 group["calls"] += 1
                 group["request_s"] += row.get("duration_s", 0)
-                for key in ("prompt_tokens", "completion_tokens"):
+                for key in ("prompt_tokens", "cached_tokens", "completion_tokens", "reserved_usd"):
                     group[key] += row.get(key) or 0
+                group["settled_usd"] += row.get("cost_usd") or 0
                 for source, key in (("prefill_tok_s", "prefill"), ("decode_tok_s", "decode")):
                     if row.get(source) is not None:
                         group[key].append(row[source])
@@ -288,6 +292,13 @@ def write_progress(work, run_id, destination, *, book):
     for stage, r in report["stages"].items():
         lines.append(f"| {stage} | {r['wall_s']/60:.2f} | {r['request_s']/60:.2f} | {r['calls']} | "
             f"{r['retries']} | {r['failures']} | {r['splits']} | {r['degraded_segments']} | {r['completion_tokens']} | {r['decode_median_tok_s']} |")
+    if any(r["settled_usd"] or r["reserved_usd"] for r in report["stages"].values()):
+        lines += ["", "## Tokens and USD (settled = priced from provider usage; reserved = uncertain, kept at the upper bound)", "",
+                  "| Scope | Input tokens | Cached input | Output tokens | Settled USD | Reserved USD |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: |"]
+        for scope, rows in (("stage", report["stages"]), ("chapter", report["chapters"])):
+            lines += [f"| {scope} {name} | {r['prompt_tokens']} | {r['cached_tokens']} | {r['completion_tokens']} | "
+                      f"{r['settled_usd']:.4f} | {r['reserved_usd']:.4f} |" for name, r in rows.items()]
     lines += ["", "## P2 degraded segments by chapter", ""]
     lines += [f"- Chapter {chapter}: {r['degraded_segments']}" for chapter, r in report["chapters"].items()]
     failures = read_events(work/"runs"/run_id/"failures.jsonl")

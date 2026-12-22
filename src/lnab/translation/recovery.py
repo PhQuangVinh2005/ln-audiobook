@@ -33,8 +33,12 @@ def degraded(ctx, *, chapter, stage, unit, kind, identifiers=(), error="", count
     return row
 
 
-def restart_owned(ctx, *, chapter, stage, unit, exc):
-    """Restart the owned local service at most once per chapter, then retry."""
+def restart_owned(ctx, *, chapter, stage, unit, exc, role=None):
+    """Restart the owned local service at most once per chapter, then retry. Never for an API model."""
+    models = getattr(ctx, "models", None)
+    if role and models and models.registry.entry(models.registry.roles[role].model).provider not in {
+            "llamacpp", "local_openai"}:
+        return False
     used = getattr(ctx, "_transport_restarts", set())
     if chapter in used:
         return False

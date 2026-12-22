@@ -94,14 +94,19 @@ def llm_service_port(settings, root):
         return settings.llm.port
 
 
-def owned_servers(work, *, root=None):
-    """llama-server processes whose command line references this private tree."""
+def owned_servers(work, *, root=None, unit=None):
+    """Find repo llama-server processes, optionally limited to the worker's cgroup."""
     found = []
     root = Path(root) if root else Path(work).resolve().parent
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
+            if unit:
+                name = unit.removesuffix(".service") + ".service"
+                cgroups = (entry/"cgroup").read_text().splitlines()
+                if not any(name in line.rsplit(":", 1)[-1].split("/") for line in cgroups):
+                    continue
             command = (entry/"cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
         except OSError:
             continue
@@ -110,7 +115,7 @@ def owned_servers(work, *, root=None):
     return found
 
 
-def observe(work, run_id, unit, *, port, root, hidden_servers=()):
+def observe(work, run_id, unit, *, port, root, phase=None, hidden_servers=(), remote=False):
     events = tracing.read_events(work/"runs"/run_id/"events.jsonl")
     last = events[-1] if events else {}
     now = datetime.now(timezone.utc)
@@ -126,7 +131,7 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
             started.pop((row.get("stage"), row.get("unit"), row.get("attempt")), None)
     active = started[max(started, key=lambda key: started[key]["ts_utc"])] if started else None
     longest = max((row.get("duration_s") or 0 for row in events if row["event"] == "call_end"), default=0)
-    log = work/"v3.4/worker.log"
+    log = (phase or work/"v3.4")/"worker.log"
     tail = log.read_text(errors="replace").splitlines()[-200:] if log.is_file() else []
     traceback = "\n".join(tail[-80:]) if any("Traceback (most recent call last)" in line for line in tail) else None
     pause = work/"runs"/run_id/"pause"
@@ -146,9 +151,10 @@ def observe(work, run_id, unit, *, port, root, hidden_servers=()):
         "longest_call_s": longest or None, "traceback": traceback,
         "traceback_in_project": bool(traceback and "src/lnab" in traceback),
         "log_oom": any(token in line for line in tail for token in ("MemoryError", "out of memory", "Killed")),
-        "server_active": bool(owned_servers(work, root=root)), "server_healthy": service_healthy(port),
-        "disk_free_gb": shutil.disk_usage(work).free/1e9, "vram_free_mib": vram_free(),
-        "foreign_compute": False if terminal else gpu_compute_foreign(root, hidden=hidden_servers),
+        # An API run owns no local server or GPU: nothing of that kind is probed.
+        "server_active": remote or bool(hidden_servers), "server_healthy": remote or service_healthy(port),
+        "disk_free_gb": shutil.disk_usage(work).free/1e9, "vram_free_mib": None if remote else vram_free(),
+        "foreign_compute": False if terminal or remote else gpu_compute_foreign(root, hidden=hidden_servers),
         "run_terminal": terminal, "run_status": last.get("status"),
         "paused": paused,
         "chapter": chapter, "last_event": last.get("event"),
@@ -189,6 +195,8 @@ class Supervisor:
         self.phase = Path(phase) if phase else self.work/"v3.4"
         self.phase.mkdir(parents=True, exist_ok=True)
         self.port = port
+        job = self.work/"runs"/run_id/"job.json"
+        self.remote = bool(job.is_file() and json.loads(job.read_text()).get("remote"))
         self.interval, self.pause_every, self.pause_budget = interval, pause_every, pause_budget
         self.max_chapter_restarts, self.max_run_restarts, self.max_fixes = (
             max_chapter_restarts, max_run_restarts, max_fixes)
@@ -228,7 +236,8 @@ class Supervisor:
     def safe_stop(self, reason):
         self.status("STOPPED", reason)
         self.ops.stop_worker()
-        self.ops.stop_owned_servers()
+        if not self.remote:
+            self.ops.stop_owned_servers()
         self.incident("safe_stop", [reason], "stopped owned worker/service", "STOPPED")
         return "STOPPED"
 
@@ -239,11 +248,12 @@ class Supervisor:
             return self.safe_stop(f"restart limit for {kind} at chapter {chapter}")
         self.status("RECOVERING", f"{kind}: restarting owned worker")
         self.ops.stop_worker()
-        self.ops.stop_owned_servers()
-        if not self.ops.wait_vram():
-            return self.safe_stop("VRAM did not return after stopping owned service")
-        if not self.ops.admit():
-            return self.safe_stop("GPU admission refused after restart")
+        if not self.remote:
+            self.ops.stop_owned_servers()
+            if not self.ops.wait_vram():
+                return self.safe_stop("VRAM did not return after stopping owned service")
+            if not self.ops.admit():
+                return self.safe_stop("GPU admission refused after restart")
         delay = min(300, self.interval*2**used)
         self.ops.sleep(delay)
         self.state["restarts_run"] += 1
@@ -277,7 +287,7 @@ class Supervisor:
 
     def code_error(self, evidence, unit=None):
         if self.state["fixes"] >= self.max_fixes:
-            return self.safe_stop("code error after 2 automatic fixes")
+            return self.safe_stop("code error; automatic fix budget unavailable or exhausted")
         if unit and self.state.setdefault("fixed_units", {}).get(unit):
             return self.safe_stop(f"code error repeated on {unit} after a fix")
         self.status("RECOVERING", "code error: bounded automatic fix")
@@ -353,11 +363,15 @@ def default_ops(supervisor):
     class Ops:
         disk_min_gb = 5.0
         def observe(self):
+            if supervisor.remote:
+                return observe(supervisor.work, supervisor.run_id, supervisor.unit, port=None,
+                               root=supervisor.root, phase=supervisor.phase, remote=True)
             settings, _ = load_config(supervisor.root/"config/default.yaml")
             supervisor.port = supervisor.port or llm_service_port(settings, supervisor.root)
             return observe(supervisor.work, supervisor.run_id, supervisor.unit,
-                           port=supervisor.port, root=supervisor.root,
-                           hidden_servers=owned_servers(supervisor.work, root=supervisor.root))
+                            port=supervisor.port, root=supervisor.root, phase=supervisor.phase,
+                            hidden_servers=owned_servers(supervisor.work, root=supervisor.root,
+                                                         unit=supervisor.unit))
         def terminal(self):
             events = tracing.read_events(supervisor.work/"runs"/supervisor.run_id/"events.jsonl")
             return run_finished(events)
@@ -365,7 +379,7 @@ def default_ops(supervisor):
             _systemctl("stop", supervisor.state.get("worker_unit", supervisor.unit), timeout=900)
         def stop_owned_servers(self):
             import signal
-            for pid in owned_servers(supervisor.work, root=supervisor.root):
+            for pid in owned_servers(supervisor.work, root=supervisor.root, unit=supervisor.unit):
                 try:
                     os.kill(pid, signal.SIGTERM)
                 except OSError:
@@ -400,8 +414,8 @@ def default_ops(supervisor):
                        "--property=KillMode=mixed", "--property=TimeoutStopSec=900",
                        f"--property=StandardOutput=append:{supervisor.phase/'worker.log'}",
                        f"--property=StandardError=append:{supervisor.phase/'worker.log'}",
-                       str(Path(os.environ.get("LNAB_BIN", "lnab"))), "worker",
-                       "--run", supervisor.run_id, "--drain"]
+                        str(Path(os.environ.get("LNAB_BIN", "lnab"))), "worker",
+                        "--work", str(supervisor.work), "--run", supervisor.run_id, "--drain"]
             result = _run(command, timeout=120)
             supervisor.state["worker_unit"] = name
             supervisor.save()

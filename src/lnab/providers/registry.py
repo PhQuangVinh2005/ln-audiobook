@@ -24,6 +24,11 @@ class Price(StrictModel):
     output: Decimal = Field(ge=0, allow_inf_nan=False)
 
 
+# Owned by the pipeline (budget, routing, retries, validation); never overridable.
+RESERVED_REQUEST_FIELDS = {"model", "messages", "max_tokens", "temperature", "response_format",
+                           "stream", "stream_options", "n"}
+
+
 class Model(StrictModel):
     id: str
     provider: Literal["llamacpp", "local_openai", "openai_compatible", "anthropic", "gemini"]
@@ -47,6 +52,16 @@ class Model(StrictModel):
     weights: str | None = None
     weights_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     quant: str | None = None
+    # OpenAI-compatible APIs only; local identities never include these.
+    request_extra: dict = Field(default_factory=dict)  # Vendor fields, sent verbatim.
+    timeout_s: int = Field(600, ge=10, le=3600)  # Whole reply, or longest silence when streaming.
+    # Network retries per call (after the first attempt); exponential, jittered, capped, Retry-After honoured.
+    max_retries: int = Field(5, ge=0, le=12)
+    backoff_s: float = Field(5, gt=0, le=600)
+    backoff_cap_s: float = Field(120, gt=0, le=3600)
+    stream: bool = False  # Transport only: avoids gateway cut-offs on long replies.
+    schema_refs: bool = False  # Send repeated subschemas once, through $defs.
+    schema_counted: bool = True  # False only if measured: response_format is not billed/counted.
 
     @model_validator(mode="after")
     def safe(self):
@@ -54,6 +69,12 @@ class Model(StrictModel):
             raise ValueError("Thinking requested on a model without thinking support")
         if self.max_output + max(256, self.context_size // 16) >= self.context_size:
             raise ValueError("Model output/reserve leave no input budget")
+        if self.provider != "openai_compatible" and (
+                self.request_extra or self.stream or self.schema_refs or not self.schema_counted):
+            raise ValueError("request_extra/schema controls apply only to openai_compatible models")
+        reserved = RESERVED_REQUEST_FIELDS & set(self.request_extra)
+        if reserved:
+            raise ValueError(f"request_extra cannot override pipeline fields: {sorted(reserved)}")
         if self.provider == "local_openai":
             if not self.service or self.base_url is not None:
                 raise ValueError("local_openai requires a service reference, not a model base_url")
@@ -97,6 +118,9 @@ class Model(StrictModel):
         elif self.provider != "llamacpp":
             result.update(base_url=self.base_url, data_policy=self.data_policy, verified=self.verified,
                           cost_per_million=self.cost_per_million.model_dump(mode="json"))
+            if self.provider == "openai_compatible":
+                result.update(thinking=self.thinking, request_extra=self.request_extra,
+                              schema_refs=self.schema_refs, schema_counted=self.schema_counted)
         if self.provider == "llamacpp" and (root / self.model).is_file():
             result["model_sha256"] = file_hash(root / self.model)
         if self.overlay:

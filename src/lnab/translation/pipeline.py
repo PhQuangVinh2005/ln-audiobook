@@ -158,7 +158,7 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate
                             f["valid_from"]["volume"] < ctx.volume for f in raw_cards[c["id"]]["facts"])]
     extract_id = identity(ctx, enrichment.STAGE_VERSION, prompts=prompts, profile=profile,
                           inputs={"chapters": hashes, "source": data_hash(source)},
-                          options={"max_window_segments": enrichment.MAX_WINDOW_SEGMENTS,
+                          options={"max_window_segments": enrichment.window_limit(ctx),
                                     "overlap": enrichment.OVERLAP, "bootstrap": enrichment.BOOTSTRAP,
                                      "initial_registry": initial_registry})
     if action == "analyze":

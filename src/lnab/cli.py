@@ -209,14 +209,24 @@ def volume_run(
     book: str,
     run: Annotated[str, typer.Option(help="Stable private run/event ID")],
     regenerate: Annotated[bool, typer.Option(help="Explicit authorized STALE rerun")] = False,
+    chapters: Annotated[str | None, typer.Option(help="P2-P7 and export only, e.g. 1,3-5; E1/E1b cover the whole volume")] = None,
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
+    model_role: Annotated[list[str] | None, typer.Option(help="ROLE=registry-id; repeatable")] = None,
+    model_run_id: Annotated[str | None, typer.Option(help="Stable cost-ledger ID for API stop/resume")] = None,
+    model_cost_cap: Annotated[str | None, typer.Option(help="Explicit maximum API cost in USD")] = None,
 ):
     """Queue the full unattended E1→P7 TEXT run. Never approve or generate audio."""
     from lnab.application import submit_volume_text
-    settings, root = load_config(config)
-    typer.echo(json.dumps(submit_volume_text(book, settings, root, work or resolve(root, settings.paths.work),
-                                           run_id=run, regenerate=regenerate), indent=2))
+    try:
+        settings, root = load_config(config)
+        typer.echo(json.dumps(submit_volume_text(
+            book, settings, root, work or resolve(root, settings.paths.work), run_id=run,
+            regenerate=regenerate, chapters=chapters, model_roles=model_role or (),
+            model_run_id=model_run_id, model_cost_cap=model_cost_cap), indent=2))
+    except Exception as exc:
+        typer.echo(f"volume run not queued: {exc}")
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -237,16 +247,19 @@ def watchdog(
     book: Annotated[str, typer.Option(help="Book ID for progress/reporting")],
     unit: Annotated[str, typer.Option(help="Worker systemd user unit")] = "lnab-v34",
     interval: Annotated[int, typer.Option(min=10, help="Seconds between checks")] = 60,
+    max_fixes: Annotated[int, typer.Option(min=0, max=2, help="Headless autofix limit; 0 disables it")] = 2,
     config: Annotated[Path, typer.Option()] = Path("config/default.yaml"),
     work: Annotated[Path | None, typer.Option()] = None,
 ):
     """Detached supervisor: restart owned work, pause for foreign/disk, bounded autofix."""
     from lnab.storage import validate_id
+    from lnab.volume_run import report_phase
     from lnab.watchdog import Supervisor
     settings, root = load_config(config)
     validate_id(run)
-    supervisor = Supervisor(work=work or resolve(root, settings.paths.work), run_id=run,
-                            book=book, unit=unit, root=root, interval=interval)
+    work = (work or resolve(root, settings.paths.work)).resolve()
+    supervisor = Supervisor(work=work, run_id=run, book=book, unit=unit, root=root,
+                            phase=report_phase(work, run), interval=interval, max_fixes=max_fixes)
     typer.echo(json.dumps(supervisor.run(), indent=2))
 
 

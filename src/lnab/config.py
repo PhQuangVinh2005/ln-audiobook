@@ -123,6 +123,8 @@ class Translation(StrictModel):
     max_output_tokens: int = Field(4096, ge=512, le=6000)
     output_expansion: float = Field(1.5, ge=1.3, le=3)
     safety_tokens: int = Field(512, ge=256)
+    # E1: new (non-overlap) segments per window; independent of the model context size.
+    e1_window_segments: int = Field(80, ge=8, le=512)
     retries: int = Field(2, ge=0, le=5)
     seed: int = 42
     glossary: str = "config/glossary.yaml"

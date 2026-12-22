@@ -9,6 +9,7 @@ from lnab.cache import CancelledWork, StaleWork
 from lnab.models import ChapterRecord
 from lnab.providers.registry import load_registry
 from lnab.providers.router import ModelRouter
+from lnab.providers.safety import RunPaused
 from lnab.services.hardware import preflight
 from lnab.storage import ArtifactConflict, atomic_write, file_hash, json_text, library_lock
 from lnab.translation import literary, pipeline, term_drift
@@ -81,6 +82,15 @@ def _save_degradations(phase, ctx):
     return known
 
 
+def volume_models(settings, root, model_roles=()):
+    """Role registry for a volume run plus its API (non-local) models. Thinking and fallback stay refused."""
+    registry = load_registry(root/settings.models_registry, model_roles)
+    models = [registry.entry(r.model) for r in registry.roles.values()]
+    if any(m.thinking for m in models) or any(r.fallback.mode != "off" for r in registry.roles.values()):
+        raise ValueError("Unattended volume text run requires thinking-off roles without fallback")
+    return registry, [m for m in {m.id: m for m in models}.values() if m.provider not in {"llamacpp", "local_openai"}]
+
+
 def policy_fingerprint(root):
     return {str(p.relative_to(root)): file_hash(p) for p in (root/"config").rglob("*")
             if p.is_file() and p.name != "local.yaml" and not p.name.startswith("local-")}
@@ -104,6 +114,9 @@ def ensure_human_unchanged(store, snapshot):
         lookup = {r["id"]: r for r in latest[kind]}
         if any(lookup.get(identifier) != row for identifier, row in records.items()):
             raise ArtifactConflict("Protected human knowledge changed; refusing unattended continuation")
+
+
+USAGE = ("prompt_tokens", "cached_tokens", "completion_tokens", "settled_usd", "reserved_usd")
 
 
 def report(ctx, work, run_id, numbers, *, status, blocked=()):
@@ -164,11 +177,15 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
         if row["event"] != "call_end" or not row.get("chapter"):
             continue
         bucket = per_chapter.setdefault(str(row["chapter"]), {"calls": 0, "request_s": 0.0,
-            "prompt_tokens": 0, "completion_tokens": 0, "decode_tok_s": []})
+            "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0, "settled_usd": 0.0,
+            "reserved_usd": 0.0, "decode_tok_s": []})
         bucket["calls"] += 1
         bucket["request_s"] += row.get("duration_s", 0) or 0
         bucket["prompt_tokens"] += row.get("prompt_tokens", 0) or 0
         bucket["completion_tokens"] += row.get("completion_tokens", 0) or 0
+        bucket["cached_tokens"] += row.get("cached_tokens") or 0
+        bucket["settled_usd"] += row.get("cost_usd") or 0
+        bucket["reserved_usd"] += row.get("reserved_usd") or 0
         if row.get("decode_tok_s"):
             bucket["decode_tok_s"].append(row["decode_tok_s"])
     for bucket in per_chapter.values():
@@ -190,7 +207,9 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
         "term_drift": term_drift.summary(work),
         "volume_export": str(export) if export.is_file() else None,
         "p2_degraded_by_chapter": {n: r["degraded_segments"] for n, r in timing["chapters"].items()},
-        "timings": timing, "scores": scores, "unknown_parent_counts": unknown, "parent_units": len(hints),
+        "timings": timing, "usage_by_stage": {k: {f: v[f] for f in USAGE} for k, v in timing["stages"].items()},
+        "ledger": ctx.models.ledger.summary() if getattr(ctx, "models", None) and ctx.models.ledger else None,
+        "scores": scores, "unknown_parent_counts": unknown, "parent_units": len(hints),
         "unknown_quote_counts": quote_unknown, "speech_quote_units": len(quote_units),
         "unknown_rates": unknown_rates, "hard_flags": scores["checker"]["hard"] if scores else None,
         "first_three_scores": comparison, "v3_9b_reference": reference["scores"] if reference else None,
@@ -207,6 +226,8 @@ def report(ctx, work, run_id, numbers, *, status, blocked=()):
         "", "## Chapter 1–3 vs V3 9B reference", "",
         json_text({"new": comparison and comparison["counts"], "old": reference and reference["scores"]["counts"]}),
         "", "## Per-chapter calls/tokens (events)", "", json_text(per_chapter),
+        "", "## Tokens and USD by stage (settled / reserved)", "", json_text(result["usage_by_stage"]),
+        "", "## Cost ledger", "", json_text(result["ledger"]),
         "", "## Degradations (never invented content)", "", json_text(_degradations(phase)),
         "", "## Incidents and recoveries", "", *(result["incidents_tail"] or ["No incidents recorded."]),
         "", "## Automatic code fixes", "", json_text(result["autofix"]),
@@ -248,13 +269,21 @@ def _drift(ctx, work, numbers):
     term_drift.write(work, ctx.paths.root.name, source, outputs, done)
 
 
-def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_check):
-    from lnab.application import book_context
+def _observe(label, operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except Exception as exc:
+        tracing.emit("measurement_unavailable", stage=label, error_class=type(exc).__name__)
+        print(f"{label} report unavailable: {type(exc).__name__}", flush=True)
+        return None
+
+
+def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_check, chapters=None,
+        model_roles=(), model_run_id=None, model_cost_cap=None):
+    from lnab.application import book_context, chapter_numbers
     from lnab.glossary.store import KnowledgeStore
-    registry = load_registry(root/settings.models_registry)
-    if any(registry.entry(r.model).provider != "local_openai" or registry.entry(r.model).thinking or
-           r.fallback.mode != "off" for r in registry.roles.values()):
-        raise ValueError("Unattended volume text run requires local thinking-off roles without fallback")
+    registry, remote = volume_models(settings, root, model_roles)
+    local = len(remote) < len({r.model for r in registry.roles.values()})
     trace = tracing.Trace(work, run_id, book=book_id)
     phase = report_phase(work, run_id)
     phase.mkdir(parents=True, exist_ok=True)
@@ -263,12 +292,16 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
             archive(root, work, book_id)
         ctx = book_context(book_id, settings, root, work)
         numbers = sorted(int(p.stem[2:]) for p in ctx.paths.path("segments").glob("ch*.json"))
+        # E1/E1b cover the whole volume; P2-P7, export and the report only the selected chapters.
+        selected = [n for n in chapter_numbers(chapters) if n in numbers] if chapters else numbers
         total = sum(len(ChapterRecord.model_validate_json(ctx.paths.path(f"segments/ch{n:03d}.json").read_text()).segments)
-                    for n in numbers)
+                    for n in selected)
         ctx.cancel_check = cancel_check
         ctx.v2_calls, ctx.v2_active = 0, None
         ctx.services = services
-        ctx.models = ModelRouter(settings, root, work, services, registry=registry)
+        ctx.models = ModelRouter(settings, root, work, services, registry=registry,
+                                 run_id=model_run_id, cost_cap=model_cost_cap)
+        ctx.models.cancel_check = cancel_check
         original_heads = {n: ctx.state.head(n) for n in numbers}
         knowledge = KnowledgeStore(work/"series"/ctx.series_id)
         protected = snapshot_human(knowledge)
@@ -280,16 +313,17 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                 raise
             gpu = record["gpu"]["gpus"][0]
             tracing.emit("admission", used_mib=gpu["used_mib"], free_mib=gpu["free_mib"])
-        services.launch_admission = admission
-        tracing.emit("run_start", total_segments=total, total_chapters=len(numbers))
-        tracing.write_progress(work, run_id, phase/"progress.md", book=book_id)
+        if local:  # An API-only run needs no GPU admission.
+            services.launch_admission = admission
+        tracing.emit("run_start", total_segments=total, total_chapters=len(selected))
+        _observe("progress", tracing.write_progress, work, run_id, phase/"progress.md", book=book_id)
         active_chapter = None
         try:
             cancel_check()
             pipeline.run(ctx, numbers, None, work, action="enrich", explicit=explicit,
                          generate_check=False, full_volume=True)
             ensure_human_unchanged(knowledge, protected)
-            for number in numbers:
+            for number in selected:
                 active_chapter = number
                 cancel_check()
                 previous = [r for r in tracing.read_events(trace.path) if r["event"] == "chapter_end"
@@ -316,20 +350,22 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                 tracing.emit("chapter_end", chapter=number, status="done", segments=len(chapter.segments),
                              duration_s=perf_counter()-start)
                 _save_degradations(phase, ctx)
-                _drift(ctx, work, numbers)
-                report(ctx, work, run_id, numbers, status="running")
-            volume_export(ctx, phase, numbers)
+                _observe("term_drift", _drift, ctx, work, selected)
+                _observe("report", report, ctx, work, run_id, selected, status="running")
+            volume_export(ctx, phase, selected)
             tracing.emit("run_end", status="done")
-            return report(ctx, work, run_id, numbers, status="done")
+            return _observe("report", report, ctx, work, run_id, selected, status="done") or {
+                "run_id": run_id, "status": "done", "chapters_done": selected,
+                "report_unavailable": True}
         except BaseException as exc:
-            if ctx.v2_active and not isinstance(exc, (StaleWork, CancelledWork)):
+            if ctx.v2_active and not isinstance(exc, (StaleWork, CancelledWork, RunPaused)):
                 ctx.state.fail(*ctx.v2_active, f"{type(exc).__name__}: {exc}")
-            status = "paused" if isinstance(exc, CancelledWork) else "failed"
+            status = "paused" if isinstance(exc, (CancelledWork, RunPaused)) else "failed"
             location = getattr(ctx, "failure_context", {
                 "chapter": active_chapter, "stage": "volume_text", "unit": book_id})
             tracing.emit("failure", **location, error_class=type(exc).__name__, status=status)
             blocked = [] if status == "paused" else [
-                n for n in numbers if active_chapter is None or n >= active_chapter]
+                n for n in selected if active_chapter is None or n >= active_chapter]
             for number in blocked:
                 tracing.emit("blocked", chapter=number, status="upstream_failure")
             tracing.emit("run_end", status=status)
@@ -340,7 +376,12 @@ def run(book_id, settings, root, work, *, run_id, explicit, services, cancel_che
                                            error_class=type(exc).__name__, message=str(exc))
                 tracing.write_progress(work, run_id, phase/"progress.md", book=book_id)
                 if ctx.state.job("v2-source", "v2_source") and ctx.state.job("v2-source", "v2_source")["status"] == "DONE":
-                    report(ctx, work, run_id, numbers, status=status, blocked=blocked)
+                    report(ctx, work, run_id, selected, status=status, blocked=blocked)
             except Exception as reporting_error:
                 print(f"Failure reporting error: {type(reporting_error).__name__}", flush=True)
+            if isinstance(exc, RunPaused):
+                # Resumable stop: the marker keeps the watchdog and any restarted worker idle until
+                # `run-control resume`; the error text is already redacted.
+                atomic_write(work/"runs"/run_id/"pause", "requested\n")
+                raise CancelledWork(f"{type(exc).__name__}: {exc}") from exc
             raise

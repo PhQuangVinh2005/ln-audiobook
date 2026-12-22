@@ -29,7 +29,8 @@ def inherited_failure(state, name, targets):
             base, old = ancestry["base"], ancestry["identity"]
     if not base or not old or not new:
         return None
-    if old.get("stage_version") not in {5, 6} or new.get("stage_version") != 6:
+    from lnab.translation.analysis import STAGE_VERSION
+    if old.get("stage_version") not in {5, 6, STAGE_VERSION} or new.get("stage_version") != STAGE_VERSION:
         return None
     if any(old.get(key) != new.get(key) for key in ("model", "inputs", "context", "settings", "glossary")):
         return None

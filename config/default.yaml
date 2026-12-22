@@ -62,6 +62,7 @@ translate:
   max_output_tokens: 4096
   output_expansion: 1.5
   safety_tokens: 512
+  e1_window_segments: 80  # E1 new segments per window; part of the E1 identity
   retries: 2
   seed: 42
 audio:

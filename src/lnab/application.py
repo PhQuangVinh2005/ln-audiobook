@@ -568,31 +568,52 @@ def work_jobs(work: Path, *, once=False, drain=False, run_id=None) -> dict:
     return run_worker(work, once=once, drain=drain, run_id=run_id)
 
 
-def submit_volume_text(book_id, settings, root, work, *, run_id, regenerate=False):
+def submit_volume_text(book_id, settings, root, work, *, run_id, regenerate=False, chapters=None,
+                       model_roles=(), model_run_id=None, model_cost_cap=None):
     from lnab.queue import Queue
-    from lnab.volume_run import archive, policy_fingerprint
+    from lnab.volume_run import archive, policy_fingerprint, volume_models
     from lnab.translation.frozen_source import book_context as saved_book
+    from lnab.providers.safety import CostLedger, require_consent
     from lnab.storage import data_hash
     validate_id(run_id)
+    _, remote = volume_models(settings, root, model_roles)
+    if bool(model_run_id) != (model_cost_cap is not None):
+        raise ValueError("--model-run-id and --model-cost-cap go together")
+    if remote:
+        if not model_run_id:
+            raise ValueError("API roles require --model-run-id and --model-cost-cap; nothing was queued")
+        CostLedger(work, model_run_id, model_cost_cap)  # Validates the cap against any durable ledger.
+        for model in remote:
+            if not model.verified:
+                raise ValueError("API model metadata/capabilities/prices must be verified before use")
+            require_consent(work / "model-permissions.json", model)  # Never recorded automatically.
     with library_lock(work):
         ctx = saved_book(book_id, settings, root, work)
         from lnab.models import ChapterRecord
-        chapters = {}
+        chapters_hash = {}
         for path in ctx.paths.path("segments").glob("ch*.json"):
             chapter = ChapterRecord.model_validate_json(path.read_text())
-            chapters[str(chapter.chapter)] = data_hash(source_fingerprint(chapter))
+            chapters_hash[str(chapter.chapter)] = data_hash(source_fingerprint(chapter))
+        selected = chapter_numbers(chapters) if chapters else sorted(map(int, chapters_hash))
+        if not set(map(str, selected)) <= set(chapters_hash):
+            raise ValueError("--chapters names a chapter that is not in this book")
         archive(root, work, book_id)
         request = {"action": "volume_text", "explicit": regenerate, "run_id": run_id,
             "settings": settings.model_dump(), "root": str(root.resolve()),
-            "source_inputs": chapters, "policy_files": policy_fingerprint(root),
-            "chapters": ",".join(sorted(chapters, key=int))}
+            "source_inputs": chapters_hash, "policy_files": policy_fingerprint(root),
+            "chapters": ",".join(map(str, selected))}
+        extra = {k: v for k, v in {"model_roles": list(model_roles), "model_run_id": model_run_id,
+                                   "model_cost_cap": model_cost_cap and str(model_cost_cap)}.items() if v}
+        request.update(extra)
         # A later explicit resume after a legitimate policy/source change is a
         # NEW request; keep the same private run/event stream but never reuse a
         # stale idempotency key or mutate the historical job row.
         key = "volume-text-" + run_id + "-" + data_hash(
-            [request["policy_files"], request["source_inputs"]])[:16]
+            [request["policy_files"], request["source_inputs"],
+             *([{"chapters": request["chapters"], **extra}] if chapters or extra else [])])[:16]
         job = Queue(work).submit(book_id, request, idempotency_key=key)
-        atomic_write(work/"runs"/run_id/"job.json", json_text({"id": job["id"], "run_id": run_id, "book": book_id}))
+        atomic_write(work/"runs"/run_id/"job.json", json_text({
+            "id": job["id"], "run_id": run_id, "book": book_id, "remote": bool(remote)}))
         return {key: job[key] for key in ("id", "status", "duplicate")}
 
 
@@ -702,6 +723,7 @@ def analyze_book(book_id: str, settings: Settings, root: Path, work: Path, *,
                 from lnab.providers.router import ModelRouter
                 ctx.models = ModelRouter(settings, root, work, pool, overrides=model_roles,
                     window_overrides=model_windows, run_id=model_run_id, cost_cap=model_cost_cap)
+                ctx.models.cancel_check = ctx.cancel_check
                 result = run(ctx, chapter_numbers(chapters), selection, work, action=action, explicit=explicit,
                              generate_check=generate_check)
                 return {**result, "model_calls_this_run": ctx.v2_calls, "service_logs": str(logs)}

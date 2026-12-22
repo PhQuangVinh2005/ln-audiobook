@@ -5,10 +5,9 @@ import re
 from lnab.stages.s6_translate import quality_flags, validate_output
 from lnab.translation import formatting
 from lnab.translation.evidence import appears, real_name_tokens
-from lnab.translation.context import names
 from lnab.glossary.automatic import issues
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 SELF = {"tôi", "tớ", "tao", "mình", "con", "em", "cháu"}
 OTHER = {"cậu", "mày", "anh", "chị", "cô", "ông", "bà", "thầy", "mẹ", "senpai", "bạn"}
 
@@ -28,6 +27,7 @@ def narration(source, target):
 def evaluate(rows, contexts, output, *, glossary=(), calques=(), all_cards=()):
     validate_output(output, [r["id"] for r in rows])
     flags, coverage = [], Counter(segments=len(rows), exact_ids=len(rows))
+    inventory_by_id = {card["id"]: card for card in all_cards}
     for row in rows:
         sid, text = row["id"], output[row["id"]]
         ctx = contexts[sid]
@@ -67,17 +67,24 @@ def evaluate(rows, contexts, output, *, glossary=(), calques=(), all_cards=()):
                 flag("term", "honorific_changed:" + honorific)
         # This gate does not infer identity equivalence or learn new aliases.
         coverage["persona_name_segments"] += 1
-        for card in all_cards:
-            if card["entity_kind"] != "persona":
+        for card in inventory_by_id.values():
+            if card["entity_kind"] != "persona" or card.get("status") != "approved":
                 continue
             if appears(card["label"], clean) and not appears(card["label"], row["text"]):
                 flag("persona_reveal", "unrequested_persona_name:" + card["label"])
         for persona in ctx["personas"]:
-            owner = next((c for c in all_cards if c["id"] == persona["owner"]), None)
-            if owner:
-                for name in names(owner):
-                    if real_name_tokens(name) and appears(name, clean) and not appears(name, row["text"]):
-                        flag("persona_reveal", "owner_name_substituted_for_persona:" + name)
+            card = inventory_by_id.get(persona["id"], {})
+            link = card.get("identity") or {}
+            if link.get("status") != "approved" or link.get("persona_of") != persona["owner"]:
+                continue
+            owner = inventory_by_id.get(persona["owner"], {})
+            approved_names = [f["value"] for f in owner.get("facts", [])
+                              if f["field"] in {"name", "alias"} and f["status"] == "approved"]
+            if owner.get("status") == "approved":
+                approved_names.append(owner["label"])
+            for name in approved_names:
+                if real_name_tokens(name) and appears(name, clean) and not appears(name, row["text"]):
+                    flag("persona_reveal", "owner_name_substituted_for_persona:" + name)
         prose = narration(row, text)
         # Subject attribution is intentionally narrow: explicit leading name, or
         # a leading he/she with one present person + the established focal POV.

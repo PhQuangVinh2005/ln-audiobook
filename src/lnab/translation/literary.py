@@ -68,7 +68,7 @@ def _call(state, name, prompt, payload, output_schema, *, role, one=False, valid
         if chapter is None or not recovery.transport_error(exc):
             raise
         if not recovery.restart_owned(state.ctx, chapter=chapter, stage=state.stage,
-                                      unit=state.unit, exc=exc):
+                                      unit=state.unit, exc=exc, role=role):
             raise
         return invoke()
 
