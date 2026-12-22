@@ -7,7 +7,9 @@ import sys
 import uuid
 
 from lnab import tracing
-from lnab.audio.export import build_cues, build_srt, build_vtt, decode_float, encode_m4b, post_codec_loudness, probe_media
+from lnab.audio import tempo
+from lnab.audio.export import (build_cues, build_srt, build_vtt, decode_float, encode_m4b, post_codec_loudness,
+                               probe_media, split_cues)
 from lnab.audio.normalize import normalize_mp3
 from lnab.audio.qc import qc_best_effort
 from lnab.audio.rhythm import assemble, metrics
@@ -32,15 +34,35 @@ def _manifest(ctx, number, revision):
     return unit, manifest, manifest_path
 
 
-def _export_identity(ctx, revision, manifest_path, ffmpeg):
+def _render_settings(ctx, manifests):
+    """Identity of the render; options at their default stay out, so older exports remain valid."""
+    rhythm = ctx.settings.tts.rhythm.model_dump()
+    if rhythm["tempo"] == 1:
+        rhythm.pop("tempo")
+    result = {"rhythm": rhythm, "bitrate": ctx.settings.audio.bitrate}
+    if ctx.settings.audio.subtitle_max_chars:
+        result["subtitle_max_chars"] = ctx.settings.audio.subtitle_max_chars
+    sentences = {str(n): found for n, manifest in manifests.items()
+                 if (found := tempo.effective_overrides(ctx.paths, n, manifest["audio"]))}
+    if sentences:
+        result["sentence_tempo"] = sentences
+    return result
+
+
+def _apply_tempo(ctx, number, manifest, rows, ffmpeg, scratch):
+    return tempo.apply(rows, ffmpeg=ffmpeg, scratch=scratch / f"ch{number:03d}",
+                       book=ctx.settings.tts.rhythm.tempo, cancel_check=ctx.cancel_check,
+                       overrides=tempo.effective_overrides(ctx.paths, number, manifest["audio"]))
+
+
+def _export_identity(ctx, number, revision, manifest, manifest_path, ffmpeg):
     try:
         version = subprocess.check_output([ffmpeg, "-version"], text=True).splitlines()[0]
     except (OSError, IndexError):
         version = "unknown"
-    rhythm = ctx.settings.tts.rhythm.model_dump()
     return CacheIdentity(
         STAGE_VERSION, {"ffmpeg": version, "format": "m4b+subs+qc"},
-        {}, {"rhythm": rhythm, "bitrate": ctx.settings.audio.bitrate},
+        {}, _render_settings(ctx, {number: manifest}),
         "", {}, {"revision": revision, "audio": file_hash(manifest_path)})
 
 
@@ -111,7 +133,7 @@ def export_chapter(ctx, number, *, explicit=False, qc_runner=None):
     unit, manifest, manifest_path = _manifest(ctx, number, revision)
     ffmpeg = shutil.which("ffmpeg") or str(Path(sys.executable).parent / "ffmpeg")
     ffprobe = shutil.which("ffprobe") or str(Path(ffmpeg).parent / "ffprobe")
-    identity = _export_identity(ctx, revision, manifest_path, ffmpeg)
+    identity = _export_identity(ctx, number, revision, manifest, manifest_path, ffmpeg)
     ctx.state.identity(unit, "export", identity, explicit=explicit)
     cached = ctx.state.cached(unit, "export", identity.key, identity.key)
     if cached:
@@ -130,6 +152,7 @@ def export_chapter(ctx, number, *, explicit=False, qc_runner=None):
             raise RuntimeError("Insufficient space for stitched/export audio; nothing deleted")
         scratch = ctx.paths.path(f"out/build/{unit}-{uuid.uuid4().hex}")
         scratch.mkdir(parents=True, exist_ok=True)
+        _apply_tempo(ctx, number, manifest, rows, ffmpeg, scratch)
         native_wav = scratch / "assembled.wav"
         assembly = assemble(rows, native_wav, dsp, cancel_check=ctx.cancel_check)
         ctx.state.progress(unit, "export", {"steps_done": 1, "steps_total": 5})
@@ -137,10 +160,11 @@ def export_chapter(ctx, number, *, explicit=False, qc_runner=None):
         cues = build_cues(rows, assembly["chunks"])
         chapters = [{"start_s": 0.0, "end_s": assembly["duration_s"],
                      "title": chapter.title_en}]
-        srt, vtt = build_srt(cues), build_vtt(cues)
+        subtitles = split_cues(cues, ctx.settings.audio.subtitle_max_chars)
+        srt, vtt = build_srt(subtitles), build_vtt(subtitles)
         temp_m4b = scratch / f"{unit}.m4b"
         m4b_normalization = encode_m4b(
-            ffmpeg, native_wav, temp_m4b, rhythm=rhythm, cues=cues, chapters=chapters,
+            ffmpeg, native_wav, temp_m4b, rhythm=rhythm, cues=subtitles, chapters=chapters,
             title=ctx.title, scratch=scratch / "m4b", cancel_check=ctx.cancel_check)
         probe = probe_media(ffprobe, temp_m4b)
         _verify_container(probe, chapters, m4b_normalization)
@@ -190,6 +214,7 @@ def export_chapter(ctx, number, *, explicit=False, qc_runner=None):
         report = {
             "chapter": number, "revision": revision, "revision_hash": revision,
             "assembly": assembly, "timestamps": cues,
+            "subtitle_max_chars": ctx.settings.audio.subtitle_max_chars,
             "normalization": mp3_normalization, "m4b_normalization": m4b_normalization,
             "probe": probe, "metrics": final_metrics, "post_codec_loudness": loudness,
             "rtf": manifest.get("rtf_inference"), "inference_seconds": manifest.get("inference_seconds"),
@@ -231,8 +256,8 @@ def export_book(ctx, numbers, *, explicit=False, qc_runner=None):
     identity = CacheIdentity(
         STAGE_VERSION, {"ffmpeg": subprocess.check_output([ffmpeg, "-version"], text=True).splitlines()[0],
             "format": "book-m4b+subs"},
-        {}, {"rhythm": ctx.settings.tts.rhythm.model_dump(), "bitrate": ctx.settings.audio.bitrate,
-             "chapters": [n for n, *_ in chapters_meta]},
+        {}, _render_settings(ctx, dict(zip(numbers, manifests, strict=True))) | {
+            "chapters": [n for n, *_ in chapters_meta]},
         "", {}, {"manifests": manifest_hashes})
     unit = "book"
     ctx.state.identity(unit, "export", identity, explicit=explicit)
@@ -252,7 +277,7 @@ def export_book(ctx, numbers, *, explicit=False, qc_runner=None):
         all_rows, chapter_rows, qc_chunks = [], {}, []
         for number, chapter, revision, manifest_path in chapters_meta:
             manifest = manifests[numbers.index(number)]
-            rows = _assemble_rows(ctx, manifest)
+            rows = _apply_tempo(ctx, number, manifest, _assemble_rows(ctx, manifest), ffmpeg, scratch)
             for index, row in enumerate(rows):
                 if index == len(rows) - 1 and number != numbers[-1]:
                     row["gap_kind"] = "scene_break"
@@ -291,10 +316,11 @@ def export_book(ctx, numbers, *, explicit=False, qc_runner=None):
                     "end_s": x["end_seconds"], "seconds": cue["seconds"],
                     "gap_ms": x["gap_ms"], "gap_kind": x["gap_kind"],
                     "wav_path": str(ctx.paths.path(r["path"])), "rms_dbfs": r.get("rms_dbfs")})
-        srt, vtt = build_srt(cues), build_vtt(cues)
+        subtitles = split_cues(cues, ctx.settings.audio.subtitle_max_chars)
+        srt, vtt = build_srt(subtitles), build_vtt(subtitles)
         temp_m4b = scratch / "book.m4b"
         m4b_normalization = encode_m4b(
-            ffmpeg, native_wav, temp_m4b, rhythm=rhythm, cues=cues, chapters=chapters,
+            ffmpeg, native_wav, temp_m4b, rhythm=rhythm, cues=subtitles, chapters=chapters,
             title=ctx.title, scratch=scratch / "m4b", cancel_check=ctx.cancel_check)
         probe = probe_media(ffprobe, temp_m4b)
         _verify_container(probe, chapters, m4b_normalization)

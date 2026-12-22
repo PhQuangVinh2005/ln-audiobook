@@ -32,6 +32,7 @@ tts:
     peak_limit_dbtp: -1.5
     target_lufs: -16.0
     target_lra: 11.0
+    tempo: 1.0  # Reading speed 0.7-1.4 at assembly; pitch kept, no new synthesis.
   model: models/vieneu-v3-turbo
   codec: models/moss-codec
   voice: null
@@ -71,3 +72,4 @@ audio:
   scene_pause_ms: 1200
   lufs: -16
   bitrate: 128k
+  subtitle_max_chars: 0  # e.g. 84 for shorter subtitles; 0 = one cue per spoken chunk

@@ -61,12 +61,45 @@ def build_cues(audio_rows, assembly_chunks, *, offset_s=0.0):
             "display_text": display,
             "wav_path": row.get("path"),
             "seconds": _speech_seconds(receipt),
+            "tempo": row.get("tempo", 1.0),
         })
     return cues
 
 
 def _speech_seconds(receipt):
     return max(0.0, float(receipt["end_seconds"]) - float(receipt["start_seconds"]))
+
+
+def split_cues(cues, max_chars):
+    """Shorter subtitles: break at punctuation, else between words. Times inside a chunk are proportional."""
+    if not max_chars:
+        return cues
+    result = []
+    for cue in cues:
+        parts, current = [], ""
+        for word in cue["display_text"].split():
+            if current and len(current) + 1 + len(word) > max_chars:
+                parts.append(current)
+                current = word
+            else:
+                current = f"{current} {word}".strip()
+            if len(current) >= max_chars * .5 and re.search(r"[,;:—–.!?…][”’\"')»*]*$", current):
+                parts.append(current)
+                current = ""
+        if current:
+            # Do not leave a one-word last line when it still fits the previous part.
+            if parts and len(current) < 12 and len(parts[-1]) + 1 + len(current) <= max_chars:
+                parts[-1] += " " + current
+            else:
+                parts.append(current)
+        total, done = sum(map(len, parts)), 0
+        span = cue["end_s"] - cue["start_s"]
+        for part in parts:
+            start = cue["start_s"] + span * done / total
+            done += len(part)
+            result.append({**cue, "display_text": part, "start_s": start,
+                           "end_s": cue["start_s"] + span * done / total})
+    return result
 
 
 def build_srt(cues):

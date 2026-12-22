@@ -50,6 +50,8 @@ class RhythmSettings(StrictModel):
     peak_limit_dbtp: float = Field(-1.5, ge=-9, lt=0)
     target_lufs: float = Field(-16.0, ge=-30, le=-10)
     target_lra: float = Field(11.0, ge=1, le=50)
+    # Reading speed at assembly (pitch kept, no new synthesis); see lnab.audio.tempo.
+    tempo: float = Field(1.0, ge=0.7, le=1.4)
 
     @model_validator(mode="before")
     @classmethod
@@ -136,6 +138,8 @@ class Audio(StrictModel):
     scene_pause_ms: int = Field(1200, ge=0, le=10000)
     lufs: float = Field(-16, ge=-30, le=-10)
     bitrate: str = "128k"
+    # Longest subtitle cue; 0 keeps one cue per spoken chunk.
+    subtitle_max_chars: int = Field(0, ge=0, le=400)
 
 
 class Doctor(StrictModel):
