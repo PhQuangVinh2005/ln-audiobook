@@ -2777,5 +2777,34 @@ three complete chapters, with equal reference attribution and a tied blind readi
 long, crowded chapter the old P2 spent $0.51 on 184 of 339 segments because of rejected
 windows; the new P2 finished all 339 for $0.056.
 
-Open: pair hints and story memory do not cross volumes yet, recurring terms have no soft
-memory, and proposed facts have no per-character cap.
+## Long stories: terms, volume changes, growing cards (2026-12-23)
+
+- **Term memory:** P7 lists recurring story terms (names of things and words with a
+  story-specific meaning) with literal English and Vietnamese evidence. Code counts which
+  rendering each translated slice really used. P4 and P6 repairs get the most used rendering
+  of terms present in their text, at most 20; a longer term hides a shorter one inside it.
+  It is reference, never a check or a required rendering. This replaces the untargeted list
+  of the last 50 proper nouns. The rejected V3.3 glossary stays off.
+- **Character names are left out of term memory:** P6 keeps card names in English, so a
+  remembered translation of a title is only reverted, at the cost of repairs. An entry in
+  `config/glossary.yaml` can now translate a card name; P6 accepts that form.
+- **New volume:** each finished chapter saves its ending summary, terms and address examples
+  in the private series folder (`story/<book>/chNNN.json`). The first chapter of a later
+  volume starts from the nearest earlier volume: how each chapter ended (afterwords
+  skipped), terms, and address examples. It keeps that starting point until chapter 1 is
+  translated again on request, so work on an earlier volume does not stale later ones.
+- **Growing cards:** at most six unapproved values per descriptive field reach P2 and P4,
+  repeated ones first, then lasting descriptions before events, then the most recent. Names and
+  approved facts are never cut, and nothing is deleted from the saved knowledge.
+- Volumes finished before this change have no series memory; the next volume then starts
+  empty, as before. P2, P3, P4/P5 and P7 stage versions changed; see the note above on
+  translating again.
+
+Measured on private chapters with the baseline API model, one run each, against an earlier
+build without this memory. Four chapters of one volume: a common verb with a special meaning
+went from 1 of 9 uses rendered correctly to 7 of 9, and five other recurring terms went from
+two to four renderings to one or nearly one; a blind reading of 40 differing passages was 12 better, 9 worse, 19
+equal. The first chapter of the next volume took over the earlier volume's group and title
+names. Cost there was 5% higher. Remaining weakness: the majority rendering may be a poor
+one and then persists; fix it in the glossary. The name and nested-term rules were settled
+after the last API run and are covered by tests only.

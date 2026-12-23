@@ -9,7 +9,7 @@ from lnab.translation import compact, cues, formatting, rich
 from lnab.translation.evidence import appears, link_known, position, visible
 from lnab.glossary.automatic import AutoGlossary, forms_key, prompt_entries
 
-STAGE_VERSION = 3
+STAGE_VERSION = 4
 POLICY = (
     "Approved policy and manual P2 overrides > literal English attribution > P2 hints "
     "> PROVISIONAL proposals. Rejected history is excluded. Person IDs identify speakers; "
@@ -177,7 +177,7 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
         facts = [f for f in facts if f["status"] == "approved" or f["field"] not in approved_fields]
         # Name/mention evidence can be enormous. Keep names once, never inject history.
         kept = []
-        for f in facts:
+        for f in compact.lasting(facts):
             item = {k: f[k] for k in ("field", "value", "status", "reveal")}
             if f["field"] not in {"mention", "question"} and item not in kept:
                 kept.append(item)

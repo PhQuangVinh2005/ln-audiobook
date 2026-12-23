@@ -13,6 +13,10 @@ are only attribution metadata. Address pairs are directional and knowledge-gated
 address_hints cover directed pairs without an approved address: known relations and
 their earlier translated lines. They are reference, not policy: keep the same forms
 of address unless the story shows that the relationship or situation has changed.
+story_memory.terms lists how recurring story terms were translated earlier; a term
+without a translation was kept in English. Reuse that wording where the term has the
+same meaning here. It is reference, not policy: the glossary and correct meaning win.
+story_memory.earlier_volume says how each chapter of the previous volume ended.
 
 Follow approved narration references, neutral objective narration except source
 free indirect discourse. In inner thoughts use the focal character's inner_self

@@ -162,7 +162,7 @@ def test_persona_knowledge_gates_pairs_not_attribution(tmp_path):
 def test_memory_proposals_have_evidence_and_never_approve():
     row = rows("Mira opened the door.")[0]
     data = {"summary_en": "A door opened.", "summary_vi": "Cửa mở.",
-            "proper_nouns": [{"en": "Mira", "vi": "Mira", "evidence": [row["id"]]}],
+            "terms": [{"en": "Mira", "vi": "Mira", "evidence": [row["id"]]}],
             "proposals": [{"kind": "fact", "description": "Opened a door", "quote": "opened the door",
                            "evidence": [row["id"]]}]}
     validate_schema(data, memory.schema([row["id"]]))
@@ -176,7 +176,7 @@ def test_memory_proposals_have_evidence_and_never_approve():
 def test_optional_memory_claim_rejection_preserves_summary_and_raw():
     row = {**rows("Mira opened the door.")[0], "vi": "Mira mở cửa."}
     raw = {"summary_en": "A door opened.", "summary_vi": "Cửa mở.",
-           "proper_nouns": [{"en": "Invented", "vi": "Bịa đặt", "evidence": [row["id"]]},
+           "terms": [{"en": "Invented", "vi": "Bịa đặt", "evidence": [row["id"]]},
                             {"en": "Mira", "vi": "Tên khác", "evidence": [row["id"]]},
                             {"en": "Mira", "vi": "Mira", "evidence": [row["id"]]}],
            "proposals": [{"kind": "fact", "description": "unsupported", "quote": "invented",
@@ -184,7 +184,7 @@ def test_optional_memory_claim_rejection_preserves_summary_and_raw():
     before = copy.deepcopy(raw)
     accepted, rejected = memory.filter_claims(raw, {row["id"]: row}, book="school", volume=1)
     assert raw == before and accepted["summary_en"] == raw["summary_en"]
-    assert len(rejected) == 3 and len(accepted["proper_nouns"]) == 1 and not accepted["proposals"]
+    assert len(rejected) == 3 and len(accepted["terms"]) == 1 and not accepted["proposals"]
     assert all(r["status"] == "rejected" for r in rejected)
 
 
@@ -193,10 +193,10 @@ def test_memory_recovery_keeps_historical_negative_outcome_and_makes_no_call(mon
     row = {**rows("Mira opened the door.")[0], "vi": "Mira mở cửa."}
     payload = {"segments": [row], "previous_scene_summary": {}}
     raw = {"summary_en": "A door opened.", "summary_vi": "Cửa mở.",
-           "proper_nouns": [{"en": "Wrong", "vi": "Sai", "evidence": [row["id"]]}], "proposals": []}
+           "terms": [{"en": "Wrong", "vi": "Sai", "evidence": [row["id"]]}], "proposals": []}
     records = {"requests/window-0.json": {"payload": payload, "schema": memory.schema([row["id"]])},
                "attempts/window-0.json": {"finish_reason": "stop", "reasoning": "", "content": json.dumps(raw)},
-               "outcomes/window-0.json": {"passed": False, "reason": "Proper noun needs literal English evidence"}}
+               "outcomes/window-0.json": {"passed": False, "reason": "Term needs literal English evidence"}}
     before = copy.deepcopy(records["outcomes/window-0.json"])
     state = SimpleNamespace(
         unit="ch001", stage="p7_memory",
@@ -206,7 +206,7 @@ def test_memory_recovery_keeps_historical_negative_outcome_and_makes_no_call(mon
         pytest.fail("Must not repeat an inference to discard an optional unsupported noun")
     monkeypatch.setattr(literary, "_call", no_call)
     result = literary._memory_slice(state, "window", "prompt", payload, {row["id"]: row})
-    assert result["data"]["proper_nouns"] == []
+    assert result["data"]["terms"] == []
     assert result["recovered_from"]["attempt"] == 0
     assert records["outcomes/window-0.json"] == before
     assert literary._memory_slice(state, "window", "prompt", payload, {row["id"]: row}) == result
@@ -226,7 +226,7 @@ class WriterClient:
         self.calls.append(payload)
         if "summary_en" in schema["properties"]:
             output = {"summary_en": "The scene continued.", "summary_vi": "Câu chuyện tiếp diễn.",
-                      "proper_nouns": [], "proposals": []}
+                      "terms": [], "proposals": []}
         elif "targeted_violations" in payload:
             # Malformed semantic repair must NEVER get another request on resume.
             return {"content": self.repair, "reasoning": "", "finish_reason": "stop", "seconds": 1}

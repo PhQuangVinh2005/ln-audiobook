@@ -7,7 +7,7 @@ from lnab.translation import formatting
 from lnab.translation.evidence import appears, real_name_tokens
 from lnab.glossary.automatic import issues
 
-STAGE_VERSION = 3
+STAGE_VERSION = 4
 SELF = {"tôi", "tớ", "tao", "mình", "con", "em", "cháu"}
 OTHER = {"cậu", "mày", "anh", "chị", "cô", "ông", "bà", "thầy", "mẹ", "senpai", "bạn"}
 # Also reflexive, classifier or ordinary-noun words: no conflict once the approved form is present.
@@ -52,7 +52,10 @@ def evaluate(rows, contexts, output, *, glossary=(), calques=(), all_cards=()):
             # Full source proper-name spellings only; no coercion to full canonical name.
             for name in [card["label"], *[f["value"] for f in card["facts"]
                                         if f["field"] in {"name", "alias"}]]:
-                if real_name_tokens(name) and appears(name, row["text"]) and not appears(name, clean):
+                approved = [g["vi"] for g in glossary if g.get("vi") and any(
+                    s.casefold() == name.casefold() for s in g["source"])]
+                if real_name_tokens(name) and appears(name, row["text"]) and not any(
+                        appears(form, clean) for form in [name, *approved]):
                     flag("name", "source_name_missing_or_changed:" + name)
         for term in glossary:
             if "match" in term:

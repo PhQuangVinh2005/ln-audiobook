@@ -14,7 +14,7 @@ from lnab.translation import compact, cues, rich, p2_recovery
 from lnab.translation import overrides, turns
 from lnab.providers.router import provider_for
 
-STAGE_VERSION = 8
+STAGE_VERSION = 9
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
 SPEECH = {"dialogue", "thought", "message"}

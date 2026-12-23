@@ -13,6 +13,7 @@ CONTEXT_AFTER = 20
 HINT_LINES = 2       # Earlier translated lines kept per speaker/addressee pair.
 HINT_CHARS = 240
 HINT_RELATIONS = 4
+PROPOSED_FACTS = 6   # Unapproved values per descriptive field of one character.
 # Vietnamese narration/thought naming cannot change who speaks an English line.
 VIETNAMESE_NAMING = {"inner_self", "narration_default", "narration_avoid", "narration_alternate"}
 # Pipeline bookkeeping in style.yaml, not writing instructions.
@@ -28,6 +29,34 @@ def grouped(facts):
         values = result.setdefault(fact["field"], [])
         if fact["value"] not in values:
             values.append(fact["value"])
+    return result
+
+
+def lasting(facts):
+    """Bound unapproved description so a card does not grow with every chapter.
+
+    A value found repeatedly comes first, then a description ("captain of the guard")
+    before an event ("attacks the tower"), then the most recent. Names and approved
+    facts always stay, and the original order is kept.
+    """
+    seen, last = {}, {}
+    for at, fact in enumerate(facts):
+        if fact["status"] != "approved" and fact["field"] not in {"name", "alias"}:
+            key = fact["field"], fact["value"].strip().casefold()
+            seen[key], last[key] = seen.get(key, 0) + 1, at
+    def rank(key):
+        event = re.match(r"(?:is|was|are|were|has|had|have|[a-z]+(?:[^s\W]s|ed|ing))\s", key[1])
+        return -seen[key], bool(event), -last[key]
+    chosen = {key for field in {k[0] for k in seen}
+              for key in sorted((k for k in seen if k[0] == field), key=rank)[:PROPOSED_FACTS]}
+    result, done = [], set()
+    for fact in facts:
+        key = fact["field"], fact["value"].strip().casefold()
+        if key in seen and fact["status"] != "approved":
+            if key not in chosen or key in done:
+                continue
+            done.add(key)
+        result.append(fact)
     return result
 
 
@@ -55,7 +84,7 @@ def analysis_payload(target_ids, knowledge, prior, read_only, segments):
         # speech_cue already travels as an approved speech hint.
         approved = [f for f in usable if f["status"] == "approved" and f["field"] != "speech_cue"]
         settled = {f["field"] for f in approved}
-        proposed = [f for f in usable if f["status"] != "approved" and f["field"] not in settled]
+        proposed = lasting([f for f in usable if f["status"] != "approved" and f["field"] not in settled])
         people.append({"id": card["id"], "kind": card["entity_kind"], "status": card["status"],
                        "names": list(dict.fromkeys([card["label"], *(n["value"] for n in card["names"])])),
                        **({"facts": grouped(approved)} if approved else {}),
@@ -130,12 +159,11 @@ def draft_payload(payload, pair_lines=None):
         if payload[key]:
             result[key] = payload[key]
     if memory:
-        nouns = dict.fromkeys(n["en"] if n["en"] == n["vi"] else f"{n['en']} = {n['vi']}"
-                              for n in memory.get("proper_nouns", []))
         previous = (memory.get("previous_chapter") or {}).get("scenes", [])
         result["story_memory"] = {
+            **({"earlier_volume": memory["earlier_volume"]} if memory.get("earlier_volume") else {}),
             "previous_chapter": [{k: s.get(k, "") for k in ("summary_en", "summary_vi")} for s in previous],
-            "current_scene": scene.get("summary") or {}, "proper_nouns": list(nouns)}
+            "current_scene": scene.get("summary") or {}, "terms": memory.get("terms", [])}
     if hints:
         result["address_hints"] = list(hints.values())
     result["segments"] = segments
