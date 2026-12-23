@@ -10,7 +10,7 @@ import unicodedata
 from lnab import tracing
 from lnab.audio import tempo
 from lnab.models import ChapterRecord
-from lnab.storage import BookPaths, validate_id
+from lnab.storage import BookPaths, data_hash, validate_id
 from lnab.translation import formatting
 
 TEXT_STAGES = ("p2_analysis", "p4_draft", "p5_refine", "p6_checks", "p7_memory")
@@ -263,6 +263,9 @@ def chapter(work, book_id, number, settings):
     timeline, quality = cues(paths, number, report) if report and audio.is_file() else ([], None)
     approval = (jobs.get((unit, "approval")) or {}).get("status")
     drafts = {s.id: formatting.markdown(candidate[s.id]).strip() for s in data.segments if s.id in candidate}
+    source = _source(paths, number, head["revision"]) if head else {}
+    # Hand edits also differ from the translation, but they came after it: nothing new to adopt.
+    adopted = source.get("base_source", source).get("candidate_sha256") == data_hash(drafts)
 
     def open_issues(s):
         # The checks read the new translation; once that sentence is edited they no longer describe it.
@@ -271,7 +274,9 @@ def chapter(work, book_id, number, settings):
         "book": book_id, "number": number, "title": data.title_en, "revision": head["revision"] if head else None,
         "approved": bool(head and head["approved"] == head["revision"] and approval == "DONE"),
         "approval_status": approval, "has_candidate": bool(candidate),
-        "origin": _source(paths, number, head["revision"]).get("kind") if head else None,
+        "new_candidate": bool(candidate) and not adopted and any(
+            drafts.get(s.id) and drafts[s.id] != s.text_vi.strip() for s in data.segments),
+        "origin": source.get("kind"),
         "segments": [{"id": s.id, "kind": s.kind, "en": s.text_en, "vi": s.text_vi,
                       "candidate": drafts.get(s.id, ""),
                       "speech": _speech(hints[s.id], names) if s.id in hints else [],

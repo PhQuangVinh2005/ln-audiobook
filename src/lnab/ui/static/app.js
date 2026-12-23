@@ -176,10 +176,10 @@ function renderChapter() {
   const c = state.chapter;
   const summary = state.book.chapters.find((x) => x.number === c.number);
   const hasText = c.segments.some((s) => s.vi);
-  const fresh = differs(c);
+  const edited = differs(c);
   const showing = hasText ? "vi" : "candidate";
   const actions = h("div", { class: "actions" });
-  if (fresh) {
+  if (c.new_candidate) {
     actions.append(act(hasText ? "Thay bằng bản dịch mới" : "Đưa bản dịch vào để duyệt", adopt, { class: hasText ? "" : "primary" }));
   }
   if (hasText && !c.approved) actions.append(act("Duyệt chương này", approve, { class: "primary" }));
@@ -199,7 +199,8 @@ function renderChapter() {
 
   const elsewhere = state.libraries.filter((l) => l.id !== state.library && l.books.some((b) => b.id === state.bookId && b.translated));
   const compare = [];
-  if (hasText && fresh) compare.push(h("option", { value: "candidate", selected: state.compare === "candidate" }, "Bản dịch mới của thư viện này"));
+  const machine = c.new_candidate ? "Bản dịch mới" : "Bản dịch trước khi sửa";
+  if (hasText && edited) compare.push(h("option", { value: "candidate", selected: state.compare === "candidate" }, machine));
   compare.push(...elsewhere.map((l) => h("option", { value: l.id, selected: state.compare === l.id }, libraryName(l.id))));
   const flagged = c.audio ? c.audio.cues.filter((q) => q.flags.length) : [];
 
@@ -225,7 +226,7 @@ function renderChapter() {
     page.append(h("p", { class: "notice" }, "Cài đặt đã đổi sau lần xuất này. Bấm ", act("Xuất lại", () => makeAudio([c.number])), " để áp dụng."));
   }
 
-  const texts = { candidate: "Bản dịch mới" };
+  const texts = { candidate: machine };
   const other = state.compare === "candidate" ? c : state.other;
   const otherText = (s) => state.compare === "candidate" ? s.candidate
     : (() => { const o = other?.segments.find((x) => x.id === s.id); return o ? o.vi || o.candidate : ""; })();

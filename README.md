@@ -99,8 +99,9 @@ lnab ui                 # http://127.0.0.1:8765, this machine only
 Books are still added with `lnab ingest`. Every action goes through `application.py`, so the CLI and the
 page can be used together. Jobs run in a separate worker: closing the page or the server
 does not stop them. Speed and pause changes only re-export; cached speech is reused.
-Editing marks a chapter unapproved, and approving an edited chapter marks later ones
-STALE, as with `lnab review import`.
+Editing marks a chapter unapproved. Later chapters stay valid: they were translated from the
+saved translation, not from the edited text. (Only the older single-pass `lnab translate` flow
+marks later chapters STALE.) A chapter is offered a replacement only when a newer translation exists.
 
 ## Diagnostics
 

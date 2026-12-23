@@ -230,8 +230,14 @@ def approve(ctx: StageContext, number: int) -> dict:
             row = db.execute("SELECT reason FROM chapter_revisions WHERE chapter=? AND revision=?",
                              (number, head["revision"])).fetchone()
         if row and row["reason"] == "human_markdown_import":
+            # P2-P7 chapters continue from the saved translation and its memory, never from
+            # edited reading text. Only older single-pass translations depend on this edit.
+            with connect(ctx.state.path) as db:
+                heads = db.execute("SELECT chapter,revision FROM chapter_heads").fetchall()
+            independent = {h["chapter"] for h in heads if (
+                revision_source(ctx, h["chapter"], h["revision"]) or {}).get("kind") in BRIDGE_SOURCES}
             affected = ctx.state.stale_after(number, f"Approved edit to chapter {number}: {head['revision']}",
-                                             literary=True)
+                                             independent=independent)
         if not receipt.exists():
             atomic_write(receipt, json_text({"chapter": number, "revision": head["revision"],
                                             "stale_chapters": affected, "action": "explicit_approval"}))

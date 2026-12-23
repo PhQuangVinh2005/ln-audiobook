@@ -5,9 +5,12 @@ import pytest
 import yaml
 
 
-from lnab.application import analyze_book, book_context, import_book, translate_literary
+from lnab.application import (
+    analyze_book, book_context, bridge_book, edit_segments, import_book, review_book,
+    translate_literary)
 from lnab.storage import ArtifactConflict
 from lnab.translation import checks, compact, context, formatting, literary, story
+from lnab.ui import library
 from test_v2 import execute, fixture_epub, setup
 from test_v21 import rows
 from test_v3 import WriterClient, WriterPool
@@ -252,3 +255,44 @@ def test_private_series_glossary_joins_and_overrides_the_public_one(tmp_path):
     (series / "glossary.yaml").write_text(yaml.safe_dump([{"source": "Gale Step", "vi": ""}]))
     with pytest.raises(ArtifactConflict):  # Say so now, not in the middle of a paid run.
         context.load_policy(root, series)
+
+
+def test_page_does_not_offer_to_replace_hand_edits_with_the_same_translation(tmp_path, monkeypatch):
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    execute(s, root, work, pool, chapters="1", generate_check=False)
+    writer = WriterPool()
+    translate_literary("school", s, root, work, services=writer, chapters="1")
+
+    def page():
+        return library.chapter(work, "school", 1, s)
+    assert page()["new_candidate"] is True
+    bridge_book("school", s, root, work, chapters="1")
+    assert page()["new_candidate"] is False
+    sid = page()["segments"][0]["id"]
+    edit_segments("school", 1, s, root, work, {sid: "Sửa bằng tay."})
+    assert page()["new_candidate"] is False and page()["segments"][0]["vi"] == "Sửa bằng tay."
+
+    class Changed(WriterClient):
+        def request(self, prompt, text, *, schema, **kwargs):
+            reply = super().request(prompt, text, schema=schema, **kwargs)
+            if "summary_en" not in schema["properties"]:
+                reply["content"] = reply["content"].replace("notebook", "journal")
+            return reply
+    writer.client = Changed()
+    s.translate.refine = True  # Any setting that starts a real new translation.
+    translate_literary("school", s, root, work, services=writer, chapters="1", explicit=True)
+    assert page()["new_candidate"] is True
+
+
+def test_approving_a_hand_edited_chapter_leaves_later_chapters_approvable(tmp_path, monkeypatch):
+    s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
+    execute(s, root, work, pool, chapters="1-2", generate_check=False)
+    translate_literary("school", s, root, work, services=WriterPool(), chapters="1-2")
+    bridge_book("school", s, root, work, chapters="1-2")
+    assert review_book("school", 2, s, root, work, operation="approve")["approved"]
+    sid = library.chapter(work, "school", 1, s)["segments"][0]["id"]
+    edit_segments("school", 1, s, root, work, {sid: "Sửa bằng tay."})
+    approved = review_book("school", 1, s, root, work, operation="approve")
+    # Later chapters were translated from the saved translation, never from this edit.
+    assert approved["approved"] and approved["stale_range"] is None
+    assert [c["approved"] for c in library.book(work, "school")["chapters"][:2]] == [True, True]
