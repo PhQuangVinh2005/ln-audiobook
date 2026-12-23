@@ -5,6 +5,7 @@ import re
 
 import yaml
 
+from lnab.storage import ArtifactConflict
 from lnab.translation import compact, cues, formatting, rich
 from lnab.translation.evidence import appears, link_known, position, visible
 from lnab.glossary.automatic import AutoGlossary, forms_key, prompt_entries
@@ -270,7 +271,15 @@ def load_policy(root, series, *, adaptive_glossary=False):
         return (yaml.safe_load(path.read_text()) or default) if path.exists() else default
     # Exact V3.2 production policy: explicit legacy terms only. The automatic
     # V3.3 glossary is an explicit experiment opt-in, never a production input.
-    legacy = load(root / "config/glossary.yaml", [])
+    # Terms of one private series live beside its knowledge, never in the public config.
+    private = load(series / "glossary.yaml", [])
+    if not isinstance(private, list) or any(
+            not isinstance(g, dict) or not isinstance(g.get("source"), list) or not g["source"]
+            or not all(isinstance(v, str) and v.strip() for v in [*g["source"], g.get("vi")]) for g in private):
+        raise ArtifactConflict('Series glossary.yaml entries need source: ["..."] and vi: "..."')
+    mine = {s.casefold() for g in private for s in g["source"]}
+    legacy = [*private, *(g for g in load(root / "config/glossary.yaml", [])
+                          if not mine & {s.casefold() for s in g["source"]})]
     if not adaptive_glossary:
         # Keep production payload/identity exactly V3.2: the later generic
         # glossary-policy block is inert here and must not enter P3 style bytes.

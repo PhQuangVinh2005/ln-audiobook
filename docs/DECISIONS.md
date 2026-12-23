@@ -2786,8 +2786,10 @@ windows; the new P2 finished all 339 for $0.056.
   It is reference, never a check or a required rendering. This replaces the untargeted list
   of the last 50 proper nouns. The rejected V3.3 glossary stays off.
 - **Character names are left out of term memory:** P6 keeps card names in English, so a
-  remembered translation of a title is only reverted, at the cost of repairs. An entry in
-  `config/glossary.yaml` can now translate a card name; P6 accepts that form.
+  remembered translation of a title is only reverted, at the cost of repairs. A glossary
+  entry can now translate a card name; P6 accepts that form.
+- **Private glossary:** `glossary.yaml` in the series folder holds the terms of one series and
+  wins over `config/glossary.yaml`, which is public and stays generic.
 - **New volume:** each finished chapter saves its ending summary, terms and address examples
   in the private series folder (`story/<book>/chNNN.json`). The first chapter of a later
   volume starts from the nearest earlier volume: how each chapter ended (afterwords

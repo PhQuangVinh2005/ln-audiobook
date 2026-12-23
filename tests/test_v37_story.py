@@ -2,10 +2,12 @@
 import json
 
 import pytest
+import yaml
 
 
 from lnab.application import analyze_book, book_context, import_book, translate_literary
-from lnab.translation import checks, compact, formatting, literary, story
+from lnab.storage import ArtifactConflict
+from lnab.translation import checks, compact, context, formatting, literary, story
 from test_v2 import execute, fixture_epub, setup
 from test_v21 import rows
 from test_v3 import WriterClient, WriterPool
@@ -235,3 +237,18 @@ def test_markup_and_punctuation_are_not_part_of_a_term():
     terms = story.remember_terms({}, [{"en": "Gale Step!", "vi": "*Bước Gió!*"}, {"en": "Gale Step", "vi": "Bước Gió"},
                                       {"en": "...", "vi": "..."}, {"en": "Gale", "vi": "!"}], done)
     assert list(terms.values()) == [{"en": "Gale Step", "vi": {"Bước Gió": 1}}]
+
+
+def test_private_series_glossary_joins_and_overrides_the_public_one(tmp_path):
+    root, series = tmp_path / "root", tmp_path / "series"
+    (root / "config").mkdir(parents=True)
+    series.mkdir()
+    public = [{"source": ["Gale Step"], "vi": "Bước Gió"}, {"source": ["Tether"], "vi": "dây"}]
+    (root / "config/glossary.yaml").write_text(yaml.safe_dump(public))
+    assert context.load_policy(root, series)[2] == public
+    private = [{"source": ["gale step"], "vi": "Gale Step"}]
+    (series / "glossary.yaml").write_text(yaml.safe_dump(private))
+    assert context.load_policy(root, series)[2] == [*private, public[1]]
+    (series / "glossary.yaml").write_text(yaml.safe_dump([{"source": "Gale Step", "vi": ""}]))
+    with pytest.raises(ArtifactConflict):  # Say so now, not in the middle of a paid run.
+        context.load_policy(root, series)
