@@ -161,7 +161,8 @@ lnab translate-v2 BOOK_ID --chapters 1-3
 ```
 
 This reads **effective** saved P2 quote/span attribution and approved private
-knowledge, then assembles P3 context, drafts, refines, checks and proposes memory.
+knowledge, then assembles P3 context, drafts, checks, repairs and proposes memory (a second
+refining pass is optional: `translate.refine`).
 It stores separate versioned Markdown/JSON candidates under the book's ignored
 `analysis/v2/p{3..7}_*/` directories. Current reading revisions, approvals, legacy
 translation and summaries are untouched. No upstream analysis or audio is run.

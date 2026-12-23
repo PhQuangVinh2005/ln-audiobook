@@ -7,9 +7,11 @@ from lnab.translation import formatting
 from lnab.translation.evidence import appears, real_name_tokens
 from lnab.glossary.automatic import issues
 
-STAGE_VERSION = 2
+STAGE_VERSION = 3
 SELF = {"tôi", "tớ", "tao", "mình", "con", "em", "cháu"}
 OTHER = {"cậu", "mày", "anh", "chị", "cô", "ông", "bà", "thầy", "mẹ", "senpai", "bạn"}
+# Also reflexive, classifier or ordinary-noun words: no conflict once the approved form is present.
+AMBIGUOUS = {"mình", "con", "bạn", "anh", "cô", "ông", "bà"}
 
 
 def narration(source, target):
@@ -138,6 +140,8 @@ def evaluate(rows, contexts, output, *, glossary=(), calques=(), all_cards=()):
                 # If English mentions third persons, lexical pronouns are ambiguous.
                 ambiguous = bool(re.search(r"\b(?:he|she|him|her|his|they|their)\b", source, re.I))
                 conflicts = candidates - self_terms - other_terms
+                if any(appears(term, part) for term in self_terms | other_terms):
+                    conflicts -= AMBIGUOUS
                 for term in conflicts:
                     if appears(term, part):
                         flag("address", f"conflicting_{label}:{term}; expected:{'/'.join(sorted(allowed))}",

@@ -233,21 +233,23 @@ def run(ctx, numbers, selection, work, *, action="run", explicit=False, generate
         # sizes and includes every visibility cutoff actually used by the pass.
         windows = [{"scene_ids": scene["segments"], "targets": [sid]}
                    for scene in selected_scenes for sid in scene["segments"]]
-        contexts = [analysis.context_for(chapter_store, index, w["scene_ids"], w["targets"],
-                                         book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
+        contexts = [analysis.attribution_inputs(analysis.context_for(
+            chapter_store, index, w["scene_ids"], w["targets"],
+            book=ctx.paths.root.name, volume=ctx.volume)) for w in windows]
         p2_id = identity(ctx, analysis.STAGE_VERSION, prompts={**prompts, "analysis": file_hash(
             root / "config/prompts/scene_analysis.md")}, profile=profile,
             inputs={"chapter": hashes[str(number)], "scenes": selected_scenes},
                         context={"knowledge": data_hash(contexts), "manual_overrides": [
                             r for r in manual_overrides if r["id"].startswith(f"c{number:03d}-")]}, options={
                             "calibration_segments": analysis.WINDOW_SEGMENTS,
-                            "window_policy": "whole-scene-24-32-v3", "output_budget_fraction": .75})
+                            "window_policy": "local-scene-40-20-mentions-v4", "output_budget_fraction": .75})
         p2 = PassState(ctx, "p2_analysis", f"ch{number:03d}", p2_id, explicit=explicit, affected=[number])
         analyzed = analysis.run(p2, selected_scenes, source, chapter_store, profile, p2_prompt,
                                 book=ctx.paths.root.name, volume=ctx.volume, manual_overrides=manual_overrides)
         latest = store.snapshot()
-        latest_contexts = [analysis.context_for(latest, index, w["scene_ids"], w["targets"],
-                                               book=ctx.paths.root.name, volume=ctx.volume) for w in windows]
+        latest_contexts = [analysis.attribution_inputs(analysis.context_for(
+            latest, index, w["scene_ids"], w["targets"],
+            book=ctx.paths.root.name, volume=ctx.volume)) for w in windows]
         if data_hash(latest_contexts) != data_hash(contexts):
             reason = (f"Knowledge edited during P2; affected chapters {number}-{number}; "
                       "saved outputs retained, explicit regeneration required")

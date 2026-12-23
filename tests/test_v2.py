@@ -117,12 +117,12 @@ class Client:
     @staticmethod
     def analyze(payload):
         cards = payload["knowledge"]["characters"]
-        mira = next((c["id"] for c in cards if any(n["value"] == "Mira" for n in c["names"])), "unknown")
-        ivo = next((c["id"] for c in cards if any(n["value"] == "Ivo" for n in c["names"])), "unknown")
+        mira = next((c["id"] for c in cards if any(n == "Mira" for n in c["names"])), "unknown")
+        ivo = next((c["id"] for c in cards if any(n == "Ivo" for n in c["names"])), "unknown")
         rows = {r["id"]: r for r in payload["segments"]}
         segments = {}
         for sid in payload["target_ids"]:
-            text = rows[sid]["plain"]
+            text = rows[sid]["en"]
             dialogue = text.startswith('"')
             unknown = "a voice asked" in text
             if not dialogue:
@@ -252,10 +252,9 @@ def test_approved_edited_yaml_preserved_and_p2_becomes_stale(tmp_path, monkeypat
     s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
     execute(s, root, work, pool)
     series = work / "series/school-series"
-    path = series / "address.yaml"
+    path = series / "characters.yaml"
     data = yaml.safe_load(path.read_text())
-    data[0]["status"] = "approved"
-    data[0]["self_term"] = "tôi"
+    data[0]["facts"][0]["status"] = "approved"
     path.write_text("# User review comment\n" + yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
     edited = path.read_bytes()
     count = len(pool.client.calls)
@@ -499,7 +498,7 @@ def test_review_has_named_directions_and_fact_evidence(tmp_path, monkeypatch):
 def test_edit_during_analysis_never_mixes_knowledge_snapshots(tmp_path, monkeypatch):
     s, root, work, ctx, pool = setup(tmp_path, monkeypatch)
     execute(s, root, work, pool, action="enrich")
-    path = work / "series/school-series/address.yaml"
+    path = work / "series/school-series/characters.yaml"
     original = pool.client.request
     edited = False
 
@@ -508,8 +507,8 @@ def test_edit_during_analysis_never_mixes_knowledge_snapshots(tmp_path, monkeypa
         result = original(prompt, text, **kwargs)
         if "target_ids" in json.loads(text) and not edited:
             data = yaml.safe_load(path.read_text())
-            data[0]["status"] = "approved"
-            data[0]["self_term"] = "tôi"
+            for card in data:
+                card["status"] = "approved"
             path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
             edited = True
         return result
@@ -518,7 +517,7 @@ def test_edit_during_analysis_never_mixes_knowledge_snapshots(tmp_path, monkeypa
     with pytest.raises(StaleWork, match="edited during P2"):
         execute(s, root, work, pool, action="analyze", chapters="1")
     requests = [r for r in pool.client.calls if "target_ids" in r]
-    assert requests and all(p["self_term"] == "em" for r in requests for p in r["knowledge"]["address"])
+    assert requests and all(c["status"] == "proposed" for r in requests for c in r["knowledge"]["characters"])
     assert ctx.state.job("ch001", "p2_analysis")["status"] == "STALE"
     execute(s, root, work, pool, action="analyze", chapters="1", explicit=True)
     assert ctx.state.job("ch001", "p2_analysis")["status"] == "DONE"

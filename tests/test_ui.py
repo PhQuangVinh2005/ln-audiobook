@@ -253,11 +253,12 @@ def test_paid_translation_needs_consent_and_cap(project, client):
 
 def test_settings_are_allowlisted_validated_and_local(project, client):
     before = project.config.read_bytes()
-    saved = client.post("/api/settings", json={"tts.rhythm.tempo": 1.1, "audio.subtitle_max_chars": 84})
+    saved = client.post("/api/settings", json={"tts.rhythm.tempo": 1.1, "audio.subtitle_max_chars": 84, "translate.refine": True})
     assert saved.status_code == 200
     settings, _ = load_config(project.config)
     assert settings.tts.rhythm.tempo == 1.1 and settings.audio.subtitle_max_chars == 84
-    for bad in ({"paths.work": "/tmp"}, {"tts.rhythm.tempo": 9}, {"tts.rhythm.tempo": True}, {"tts.voice": "ai-do"}, {}):
+    assert settings.translate.refine is True
+    for bad in ({"paths.work": "/tmp"}, {"tts.rhythm.tempo": 9}, {"tts.rhythm.tempo": True}, {"translate.refine": 1}, {"tts.voice": "ai-do"}, {}):
         assert client.post("/api/settings", json=bad).status_code == 400
     assert load_config(project.config)[0] == settings and project.config.read_bytes() == before
 

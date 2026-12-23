@@ -55,7 +55,9 @@ SETTINGS = (
     ("Model dịch", (
         ("registry.roles.analysis.model", "Phân tích", "model", None, "Trích nhân vật, gán người nói, tóm tắt.", "text"),
         ("registry.roles.translation.model", "Dịch", "model", None, "", "text"),
-        ("registry.roles.refine.model", "Biên tập", "model", None, "", "text"),
+        ("translate.refine", "Biên tập lại toàn bộ (P5)", "toggle", None,
+         "Thêm một lượt gọi model cho mọi đoạn. Kiểm tra và sửa lỗi vẫn chạy khi tắt.", "text"),
+        ("registry.roles.refine.model", "Biên tập và sửa lỗi", "model", None, "", "text"),
     )),
 )
 FIELDS = {field[0]: field for _, fields in SETTINGS for field in fields}
@@ -367,6 +369,9 @@ def create_app(config: Path, work: Path | None = None, *, token: str | None = No
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not limits[0] <= value <= limits[1]:
                     raise ValueError(f"{FIELDS[path][1]}: từ {limits[0]} đến {limits[1]}")
                 value = int(value) if isinstance(limits[2], int) else float(value)
+            elif kind == "toggle":
+                if not isinstance(value, bool):
+                    raise ValueError(f"{FIELDS[path][1]}: chỉ bật hoặc tắt")
             elif kind == "voice":
                 chosen = next((v for v in voices(current()) if v["id"] == value), None)
                 if chosen is None:

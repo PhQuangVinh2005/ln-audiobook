@@ -2748,3 +2748,34 @@ and measurements. **Stop after push for Chapter 1 listening review.**
   `atempo` at assembly time. No synthesis, cached speech untouched, pitch preserved.
   Defaults are left out of the export identity, so earlier exports stay valid.
 - **Subtitles:** `audio.subtitle_max_chars` (0 = one subtitle per spoken sentence).
+
+## Smaller prompts and pair hints (2026-12-23)
+
+- **P2 (speaker attribution):** sends 40 scene segments before and 20 after the targets,
+  plus the nearest earlier mention of any cast member missing from that window. Text is
+  sent once; relations, address pairs, hashes and proposed facts already settled by an
+  approved field are not sent. The cast still comes from the whole scene.
+- **P2 validation:** a wrong optional `as_persona` is dropped with a warning instead of
+  rejecting the window. Wrong speakers are still rejected.
+- **P4 (translation):** each character card once per call; inline anchors stay in the example.
+  A directed pair without an approved address gets `address_hints`: known relations and its
+  two latest translated lines. Hints are reference, never policy, and are not given when a
+  knowledge gate withheld the pair.
+- **P5 (second pass)** is off by default: `translate.refine`, also in the UI settings.
+  P6 checks and repairs always run.
+- **P6:** reflexive, classifier and ordinary-noun words no longer count as address
+  conflicts beside the approved form.
+- **Inline boundaries:** a space lost between translated words is restored; names that the
+  English contains are never split.
+- Editing address pairs or relations stales translation (P3 onward), not attribution (P2).
+- P2, P3, P4/P5 and P6 stage versions changed: chapters translated earlier stay readable and
+  exportable, but translating them again needs an explicit request.
+
+Measured on private chapters with the baseline API model. The trial version (before scene
+mentions and pair hints, which add about 1–2% scene text): P2–P7 input −77%, cost −67% on
+three complete chapters, with equal reference attribution and a tied blind reading. On a
+long, crowded chapter the old P2 spent $0.51 on 184 of 339 segments because of rejected
+windows; the new P2 finished all 339 for $0.056.
+
+Open: pair hints and story memory do not cross volumes yet, recurring terms have no soft
+memory, and proposed facts have no per-character cap.

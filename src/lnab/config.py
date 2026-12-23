@@ -130,6 +130,7 @@ class Translation(StrictModel):
     retries: int = Field(2, ge=0, le=5)
     seed: int = 42
     glossary: str = "config/glossary.yaml"
+    refine: bool = False  # P5: a second full pass over every draft. P6 repairs run either way.
 
 
 class Audio(StrictModel):

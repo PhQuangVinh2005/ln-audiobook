@@ -574,6 +574,8 @@ function setting(f, data, changed) {
     range.addEventListener("input", () => { number.value = range.value; changed(f.path, Number(range.value), f.value); });
     number.addEventListener("input", () => { range.value = number.value; if (number.value !== "") changed(f.path, Number(number.value), f.value); });
     control = h("div", { class: "control" }, range, number);
+  } else if (f.kind === "toggle") {
+    control = h("div", { class: "control one" }, h("input", { id, type: "checkbox", checked: f.value, onchange: (e) => changed(f.path, e.target.checked, f.value) }));
   } else {
     const options = f.kind === "voice" ? data.voices : data.models;
     const select = h("select", { id, onchange: (e) => changed(f.path, e.target.value, f.value) },

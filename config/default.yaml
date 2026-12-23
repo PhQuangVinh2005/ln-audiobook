@@ -58,6 +58,7 @@ text:
   max_segment_chars: 1800
 translate:
   glossary: config/glossary.yaml
+  refine: false  # P5 second pass over every draft; P6 checks and repairs always run
   chunk_tokens: 1100
   context_segments: 2
   max_output_tokens: 4096

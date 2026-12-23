@@ -12,13 +12,13 @@ from lnab.cache import BlockedWork, StaleWork
 from lnab.glossary.store import KnowledgeStore
 from lnab.stages.s6_translate import validate_output
 from lnab.storage import ArtifactConflict, atomic_write, data_hash, file_hash, json_text
-from lnab.translation import checks, context, formatting, memory, recovery
+from lnab.translation import checks, compact, context, formatting, memory, recovery
 from lnab.translation.contracts import STRING, object_schema
 from lnab.translation.inference import OutputOverflow, call, metrics, validate_schema
 from lnab.translation.pass_state import PassState, identity
 from lnab import tracing
 
-STAGE_VERSION = 1
+STAGE_VERSION = 2
 CHUNK_SEGMENTS = 8
 SOURCE_CHARS = 3400
 MEMORY_SEGMENTS = 24
@@ -201,7 +201,8 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
     prompts = {p: (ctx.root / f"config/prompts/{p}_v2.md").read_text()
                for p in ("draft", "refine", "memory")}
     hashes = {p: file_hash(ctx.root / f"config/prompts/{p}_v2.md") for p in prompts}
-    history, story, results = [], {}, {}
+    refine = ctx.settings.translate.refine
+    history, story, pairs, results = [], {}, {}, {}
     for number in numbers:
         # Verify actual current source against the immutable source index.
         ctx.state.verify_file(f"segments/ch{number:03d}.json")
@@ -220,6 +221,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
             previous = saved(ctx, "p7_memory", f"ch{number-1:03d}")
             story = previous["story_memory"]
             history = previous["recent_history"]
+            pairs = previous.get("pair_lines", {})
         selected_scenes = [s for s in scenes if s["chapter"] == number]
         scene_for = {sid: s["id"] for s in selected_scenes for sid in s["segments"]}
         contexts = {}
@@ -237,13 +239,14 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                      duration_s=perf_counter()-p3_started)
         base = {"source": rows, "effective_p2": data_hash(p2["segments"]), "contexts": contexts,
                 "style": style, "style_rules": style_rules, "glossary": glossary, "calques": calques,
-                "preceding_memory": story, "preceding_history": history,
+                "preceding_memory": story, "preceding_history": history, "preceding_pairs": pairs,
                 "context_version": context.STAGE_VERSION, "format_version": 1}
         p3 = _state(ctx, number, "p3_context", context.STAGE_VERSION, base, {}, explicit=explicit)
         p4 = _state(ctx, number, "p4_draft", STAGE_VERSION, {"context": p3.key}, {"draft": hashes["draft"]},
                     role="translation", explicit=explicit)
-        p5 = _state(ctx, number, "p5_refine", STAGE_VERSION, {"draft": p4.key}, {"refine": hashes["refine"]},
-                    role="refine", explicit=explicit)
+        p5 = _state(ctx, number, "p5_refine", STAGE_VERSION, {"draft": p4.key, "enabled": refine},
+                    {"refine": hashes["refine"]} if refine else {}, role="refine" if refine else None,
+                    explicit=explicit)
         p6 = _state(ctx, number, "p6_checks", checks.STAGE_VERSION,
                     {"refine": p5.key, "policy": base, "repair_model": ctx.models.fingerprint("refine")},
                     {"refine": hashes["refine"]}, explicit=explicit)
@@ -252,6 +255,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
         if all(p.cached for p in (p3, p4, p5, p6, p7)):
             results[number] = p7.result()["chapter_result"]
             story, history = p7.result()["story_memory"], p7.result()["recent_history"]
+            pairs = p7.result().get("pair_lines", {})
             continue
         started = perf_counter()
         draft, refined, final, check_rows, memories, proposals, chunk_stats = {}, {}, {}, [], [], [], []
@@ -261,7 +265,11 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
             return checks.evaluate(selected, contexts, output, glossary=glossary, calques=calques,
                                    all_cards=store.load()["characters"])
 
+        def joined(output):
+            return {sid: compact.join_words(index[sid], text) for sid, text in output.items()}
+
         def translate_chunk(selected, label, scene_memory):
+            nonlocal pairs
             ids = [r["id"] for r in selected]
 
             def fallback(stage, exc):
@@ -281,20 +289,22 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                                       style_rules=style_rules, glossary=glossary, history=history,
                                       memory={**story, "current_scene_so_far": scene_memory})
             try:
-                fitted, fit_stats = context.fit(ctx.models.role("translation"), prompts["draft"], payload, schema(ids))
+                fitted, fit_stats = context.fit(ctx.models.role("translation"), prompts["draft"],
+                                                compact.draft_payload(payload, pairs), schema(ids))
                 p3.save(f"chunks/{label}.json", {"context": fitted, "budget": fit_stats})
-                d = _call(p4, label, prompts["draft"], fitted, schema(ids), role="translation",
-                          validator=lambda data: validate_output(data, ids))["data"]
+                d = joined(_call(p4, label, prompts["draft"], fitted, schema(ids), role="translation",
+                                 validator=lambda data: validate_output(data, ids))["data"])
             except (OutputOverflow, ValueError) as exc:
                 fallback("p4_draft", exc)
                 return
-            edit_payload = {**fitted, "draft": d}
+            v = dict(d)
             try:
-                edit_payload, _ = context.fit(ctx.models.role("refine"), prompts["refine"], edit_payload, schema(ids))
-                v = _call(p5, label, prompts["refine"], edit_payload, schema(ids), role="refine",
-                          validator=lambda data: validate_output(data, ids))["data"]
+                if refine:
+                    edit_payload, _ = context.fit(ctx.models.role("refine"), prompts["refine"],
+                                                  {**payload, "draft": d}, schema(ids))
+                    v = joined(_call(p5, label, prompts["refine"], edit_payload, schema(ids), role="refine",
+                                     validator=lambda data: validate_output(data, ids))["data"])
             except (OutputOverflow, ValueError) as exc:
-                v = dict(d)
                 recovery.degraded(ctx, chapter=number, stage="p5_refine", unit=label,
                                   kind="refine_skipped", identifiers=ids, error=str(exc))
             draft.update(d)
@@ -321,6 +331,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                         repaired = _call(p6, repair_name, prompts["refine"], repair_payload, schema([sid]),
                                           role="refine", one=True,
                                           validator=repair_valid)["data"]
+                        repaired = joined(repaired)
                         better = checks.choose(check([target], {sid: v[sid]}), check([target], repaired))
                         failure = {"id": sid, "accepted": better, "output": repaired, "error": ""}
                     except (ValueError, OutputOverflow) as exc:
@@ -336,6 +347,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
                     chosen[sid] = d[sid]
                     draft_kept.append(sid)
             final.update(chosen)
+            pairs = compact.remember_pairs(pairs, contexts, chosen, ids)
             after = check(selected, chosen)
             record = {"chunk": label, "ids": ids, "before": checked, "after": after,
                       "repairs": [{k: v for k, v in r.items() if k != "output"} for r in repairs],
@@ -416,7 +428,7 @@ def run(ctx, numbers, work, *, explicit=False, full_volume=False):
         _propose(ctx, series, p7, proposals)
         p7.finish({"memories": memories, "proposals": proposals, "story_memory": story,
                    "rejected_claims": rejected_memory, "claim_filter_version": memory.FILTER_VERSION,
-                   "recent_history": recent_history, "chapter_result": report,
+                   "recent_history": recent_history, "pair_lines": pairs, "chapter_result": report,
                    "provenance": ctx.models.fingerprint("analysis"), **metrics(p7)})
         history = recent_history
         results[number] = report

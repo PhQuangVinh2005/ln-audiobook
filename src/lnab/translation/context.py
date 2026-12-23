@@ -5,11 +5,11 @@ import re
 
 import yaml
 
-from lnab.translation import cues, formatting, rich
+from lnab.translation import compact, cues, formatting, rich
 from lnab.translation.evidence import appears, link_known, position, visible
 from lnab.glossary.automatic import AutoGlossary, forms_key, prompt_entries
 
-STAGE_VERSION = 2
+STAGE_VERSION = 3
 POLICY = (
     "Approved policy and manual P2 overrides > literal English attribution > P2 hints "
     "> PROVISIONAL proposals. Rejected history is excluded. Person IDs identify speakers; "
@@ -176,14 +176,14 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
         approved_fields = {f["field"] for f in facts if f["status"] == "approved"}
         facts = [f for f in facts if f["status"] == "approved" or f["field"] not in approved_fields]
         # Name/mention evidence can be enormous. Keep names once, never inject history.
-        compact = []
+        kept = []
         for f in facts:
             item = {k: f[k] for k in ("field", "value", "status", "reveal")}
-            if f["field"] not in {"mention", "question"} and item not in compact:
-                compact.append(item)
+            if f["field"] not in {"mention", "question"} and item not in kept:
+                kept.append(item)
         relevant.append({"id": card["id"], "label": card["label"], "entity_kind": card["entity_kind"],
                          "context_label": "APPROVED" if card["status"] == "approved" else "PROVISIONAL",
-                         "facts": compact})
+                         "facts": kept})
     for unit in units:
         a, b = unit.get("speaker"), unit.get("addressee")
         pairs = [p for p in data["address"] if p["from_id"] == a and p["to_id"] == b
@@ -202,6 +202,11 @@ def segment_context(row, hint, store, index, *, book, volume, pov, previous=None
         approved = [p for p in gated if p["status"] == "approved"]
         unit["address"] = [{k: p[k] for k in ("id", "self_term", "other_term", "status", "condition")}
                            for p in (approved or gated)]
+        # Pairs withheld by a knowledge gate stay withheld; nothing may hint around the gate.
+        people = {c["id"] for c in relevant}
+        if not approved and (gated or not pairs) and a != b and {a, b} <= people:
+            unit["pair_hint"] = {"relations": compact.relation_hint(
+                [r for r in data["relations"] if visible(r, index, sid, book=book, volume=volume)], a, b)}
     return {"id": sid, "en": formatting.tagged(row), "plain": row["text"], "pov": pov,
             "protected_titles": [quotes[qid]["text"].strip('“”"‘’')
                                  for qid, q in hint.get("quote_attribution", {}).items()
@@ -243,7 +248,7 @@ def fit(client, prompt, payload, schema, *, require_glossary=False):
     """Drop lowest-priority optional memory; never truncate targets/cards/policy."""
     payload = copy.deepcopy(payload)
     dropped = []
-    keys = ["retrieved_edit_examples", "story_memory", "recent_bilingual_sentences"]
+    keys = ["retrieved_edit_examples", "address_hints", "story_memory", "recent_bilingual_sentences", "recent_bilingual"]
     if not require_glossary:
         keys.append("glossary")  # exact V3.2 production budget order
     for key in keys:

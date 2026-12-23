@@ -10,11 +10,11 @@ from lnab.translation.enrichment import segment_payload
 from lnab.translation.evidence import bind, position
 from lnab.translation.knowledge import attribution_view
 from lnab.translation.inference import OutputOverflow, ValidationExhausted, call, metrics
-from lnab.translation import cues, rich, p2_recovery
+from lnab.translation import compact, cues, rich, p2_recovery
 from lnab.translation import overrides, turns
 from lnab.providers.router import provider_for
 
-STAGE_VERSION = 7
+STAGE_VERSION = 8
 WINDOW_SEGMENTS = 24
 OVERLAP = 10
 SPEECH = {"dialogue", "thought", "message"}
@@ -22,6 +22,14 @@ SPEECH = {"dialogue", "thought", "message"}
 
 def context_for(store, index, scene_ids, target_ids, *, book, volume):
     return attribution_view(store, index, scene_ids, target_ids, book=book, volume=volume)
+
+
+def attribution_inputs(knowledge):
+    """The part of a view P2 is given: editing forms of address must not stale attribution."""
+    view = {k: v for k, v in knowledge.items() if k not in {"address", "relations"}}
+    # Names are used by value only; where they were learned is bookkeeping.
+    return {**view, "characters": [{**c, "names": list(dict.fromkeys(n["value"] for n in c["names"]))}
+                                   for c in view["characters"]]}
 
 
 def plan_windows(scenes, window_segments=WINDOW_SEGMENTS):
@@ -88,6 +96,7 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                 pov in characters and not any(c["field"] == "speaker" for c in candidates)):
             row.update(speaker=pov, confidence="medium", cue_type="pov_inner_voice", cue_quote="")
             row["warnings"].append("pov_inner_voice_default")
+        drop_foreign_persona(row, knowledge, sid)
         validate_participants(row, knowledge)
         if position(index, known) > position(index, sid):
             if index[known].get("scene_id") != index[sid].get("scene_id"):
@@ -121,6 +130,7 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
                 continue
             if knowledge.get("require_quote_labels") and "type" not in quote:
                 raise ValueError(f"{qid}: quotation requires a category")
+            drop_foreign_persona(quote, knowledge, qid, row["warnings"])
             validate_participants(quote, knowledge)
             if not rich.literal_cue(quote.get("cue_quote", ""), [index[e]["text"] for e in row["evidence"]]):
                 row["warnings"].append(f"{qid}:invalid_cue")
@@ -134,6 +144,16 @@ def sanitize(data, target_ids, input_rows, knowledge, *, book, volume):
         warnings.extend(f"{sid}:{message}" for message in row["warnings"])
         full_rows[sid] = row
     return full_rows, warnings
+
+
+def drop_foreign_persona(row, knowledge, scope, warnings=None):
+    """as_persona is optional metadata: a wrong one must not discard a valid attribution."""
+    if not row.get("as_persona"):
+        return
+    owner = next((p["person_id"] for p in knowledge.get("personas", []) if p["id"] == row["as_persona"]), None)
+    if owner != row.get("speaker"):
+        del row["as_persona"]
+        (row["warnings"] if warnings is None else warnings).append(f"{scope}:invalid_as_persona_dropped")
 
 
 def validate_participants(row, knowledge):
@@ -220,23 +240,15 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
         first, last = scene_ids.index(targets[0]), scene_ids.index(targets[-1]) + 1
         # Attribution reads source normally. Only later naming/address views use
         # persona reveal gates; never forbid citing already-read action evidence.
-        protected = set()
         knowledge["withheld_evidence_ids"] = []
 
         def payload_for(radius):
-            chosen = scene_ids[max(0, first - radius):min(len(scene_ids), last + radius)]
-            read_only = []
-            for sid in chosen:
-                if sid in targets:
-                    continue
-                if sid in protected and position(index, sid) > position(index, targets[-1]):
-                    read_only.append({"id": sid, "en": "[later marked reveal withheld]", "plain": ""})
-                else:
-                    read_only.append(segment_payload(index[sid]))
-            return {"scene_id": window["scene"], "target_ids": targets, "knowledge": knowledge,
-                    "already_labelled": prior, "read_only_scene": read_only,
-                    "segments": [{**segment_payload(index[sid]), "quoted_spans": rich.quotes(index[sid])}
-                                 for sid in targets]}, chosen
+            chosen = compact.scene_window(scene_ids, first, last, radius, knowledge["characters"], index)
+            return compact.analysis_payload(
+                targets, knowledge, prior,
+                [segment_payload(index[sid]) for sid in chosen if sid not in targets],
+                [{**segment_payload(index[sid]), "quoted_spans": rich.quotes(index[sid])}
+                 for sid in targets]), chosen
 
         radius = len(scene_ids)
         payload, ids = payload_for(radius)
@@ -278,7 +290,7 @@ def run(pass_state, scenes, source, store, profile, prompt, *, book, volume, man
                   "read_only_context_segments": len(ids) - len(targets),
                   "whole_scene_context": len(ids) == len(scene_ids),
                   "planned_input_ceiling": planned_input,
-                  "scope": "whole_scene_window_not_scene_so_far"}
+                  "scope": "local_scene_window_not_scene_so_far"}
         try:
             called = call(pass_state, name, prompt, payload, schema,
                           max_attempts=1 if recovery_once else None, resume_validation_batch=False,

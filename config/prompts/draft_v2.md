@@ -10,6 +10,9 @@ Preserve meaning, numbers, tone, source viewpoint, honorifics, English names,
 skills and titles. Translate idioms by meaning. Do not add explanations or reveals.
 Use the persona/name/form used by the English, not its owner's name. Identity IDs
 are only attribution metadata. Address pairs are directional and knowledge-gated.
+address_hints cover directed pairs without an approved address: known relations and
+their earlier translated lines. They are reference, not policy: keep the same forms
+of address unless the story shows that the relationship or situation has changed.
 
 Follow approved narration references, neutral objective narration except source
 free indirect discourse. In inner thoughts use the focal character's inner_self

@@ -65,7 +65,7 @@ def test_production_p3_payload_has_empty_glossary_even_with_auto_file(tmp_path, 
     job = ctx.state.job("ch004", "p3_context")
     base = ctx.paths.path(f"analysis/v2/p3_context/ch004/{job['input_hash']}/chunks")
     payloads = [json.loads(path.read_text())["context"] for path in sorted(base.glob("*.json"))]
-    assert payloads and all(payload["glossary"] == [] for payload in payloads)
+    assert payloads and all("glossary" not in payload for payload in payloads)
     assert not any("Lưới Mây" in json.dumps(payload, ensure_ascii=False) for payload in payloads)
     assert (work/"v3.2/export/school/ch004.vi.md").is_file()
     assert (work/"v3.2/export/school/school.vi.md").is_file()
@@ -100,10 +100,11 @@ def test_term_drift_is_observability_only(tmp_path):
     assert summary["terms"] == len(data["terms"])
 
 
-def _run_with_failure(tmp_path, monkeypatch, stage, unit="ch004"):
+def _run_with_failure(tmp_path, monkeypatch, stage, unit="ch004", refine=False):
     from lnab import volume_run
     from lnab.translation import literary
     settings, root, work, ctx, pool, _, _ = full_fixture(tmp_path, monkeypatch)
+    settings.translate.refine = refine
     original = literary._call
     def failing(state, name, prompt, payload, schema, **kwargs):
         if state.stage == stage and state.unit == unit:
@@ -129,7 +130,7 @@ def test_p4_validation_failure_splits_then_keeps_visible_english(tmp_path, monke
 
 
 def test_p5_failure_keeps_draft(tmp_path, monkeypatch):
-    result, ctx, work = _run_with_failure(tmp_path, monkeypatch, "p5_refine")
+    result, ctx, work = _run_with_failure(tmp_path, monkeypatch, "p5_refine", refine=True)
     degradations = json.loads((work/"v3.2/degradations.json").read_text())
     assert any(row["kind"] == "refine_skipped" for row in degradations)
 
