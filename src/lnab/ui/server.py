@@ -222,6 +222,36 @@ def create_app(config: Path, work: Path | None = None, *, token: str | None = No
             assemble(rows, target, trial.dsp())
             return Response(io.BytesIO(target.read_bytes()).getvalue(), media_type="audio/wav")
 
+    # --- People, address and terms: explicit decisions, used by later translation -------
+
+    def decide(ws, book, operation, **values):
+        application.edit_knowledge(book, current(), root, space(ws), operation, **values)
+        return library.people(space(ws), book)
+
+    @app.get("/api/{ws}/books/{book}/people")
+    def show_people(ws: str, book: str):
+        return library.people(space(ws), book)
+
+    @app.post("/api/{ws}/books/{book}/address")
+    def save_address(ws: str, book: str, from_id: str = Body(), to_id: str = Body(), self_term: str = Body(""),
+                     other_term: str = Body(""), id: str | None = Body(None), status: str = Body("approved")):
+        return decide(ws, book, "address", from_id=from_id, to_id=to_id, self_term=self_term,
+                      other_term=other_term, identifier=id, status=status)
+
+    @app.post("/api/{ws}/books/{book}/characters/{identifier}")
+    def save_character(ws: str, book: str, identifier: str, status: str | None = Body(None),
+                       narration: str | None = Body(None), inner_self: str | None = Body(None)):
+        return decide(ws, book, "character", identifier=identifier, status=status, narration=narration,
+                      inner_self=inner_self)
+
+    @app.post("/api/{ws}/books/{book}/glossary")
+    def save_term(ws: str, book: str, source: list[str] = Body(), vi: str = Body()):
+        return decide(ws, book, "term", sources=source, rendering=vi)
+
+    @app.delete("/api/{ws}/books/{book}/glossary")
+    def remove_term(ws: str, book: str, source: str = Body(embed=True)):
+        return decide(ws, book, "remove_term", source=source)
+
     # --- Jobs --------------------------------------------------------------------------
 
     @app.post("/api/{ws}/books/{book}/audio-jobs")

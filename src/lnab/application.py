@@ -527,6 +527,22 @@ def set_sentence_tempo(book_id: str, chapter: int, settings: Settings, root: Pat
         return set_override(ctx.paths, chapter, json.loads(manifest.read_text())["audio"], chunk_id, tempo)
 
 
+def edit_knowledge(book_id: str, settings: Settings, root: Path, work: Path, operation: str, **values) -> None:
+    """One explicit user decision about people, address or terms. Applies to later translation only."""
+    from lnab.glossary import edit
+    operations = {"address": edit.set_address, "character": edit.set_character,
+                  "term": edit.set_term, "remove_term": edit.remove_term}
+    if operation not in operations:
+        raise ValueError(f"Unknown knowledge operation: {operation}")
+    with library_lock(work):  # Refused while a translation runs: its knowledge must stay fixed.
+        ctx = book_context(book_id, settings, root, work, verify_source=False)
+        if not ctx.series_id:
+            raise ValueError("Sách này chưa thuộc bộ nào nên chưa có danh sách nhân vật")
+        if operation in {"address", "character"}:
+            values["volume"] = ctx.volume or 1
+        operations[operation](work / "series" / ctx.series_id, **values)
+
+
 def submit_job(book_id: str, settings: Settings, root: Path, work: Path, *,
                chapters="1", action="run", explicit=False, idempotency_key=None) -> dict:
     from lnab.queue import Queue

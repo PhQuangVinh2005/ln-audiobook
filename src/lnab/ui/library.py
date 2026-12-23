@@ -290,6 +290,109 @@ def chapter(work, book_id, number, settings):
         if timeline else None}
 
 
+@lru_cache(maxsize=16)
+def _yaml(path, stamp):
+    import yaml
+    return yaml.load(Path(path).read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or []
+
+
+def _entries(path):
+    return _yaml(str(path), path.stat().st_mtime_ns) if path.is_file() else []
+
+
+def story_terms(series, book_id, glossary, limit=40):
+    """Terms the translation uses, those with more than one rendering first; decided ones left out."""
+    chapters = sorted((series / "story" / book_id).glob("ch*.json"))
+    terms = json.loads(chapters[-1].read_text())["terms"].values() if chapters else []
+    settled = {s.casefold() for g in glossary for s in g["source"]}
+    result = []
+    for term in terms:
+        used = sorted(([v, n] for v, n in term["vi"].items() if n), key=lambda x: -x[1])
+        if term["en"].casefold() not in settled and sum(n for _, n in used) > 1:
+            result.append({"en": term["en"], "renderings": used})
+
+    def consistent(term):  # "các avatar" is not another way to say "avatar".
+        main = term["renderings"][0][0].casefold()
+        return all(main in v.casefold() or v.casefold() in main for v, _ in term["renderings"])
+    return sorted(result, key=lambda t: (consistent(t), -sum(n for _, n in t["renderings"])))[:limit]
+
+
+def telling(samples, limit=3):
+    """First, middle and last line that really contain a form of address."""
+    from lnab.translation.checks import OTHER, SELF
+    words = SELF | OTHER - {"bạn"}
+    shown = [s for s in samples if words & set(re.findall(r"\w+", s["vi"].casefold()))] or samples
+    picks = {round(i * (len(shown) - 1) / max(1, limit - 1)) for i in range(limit)} if shown else ()
+    return [shown[i] for i in sorted(picks)]
+
+
+def people(work, book_id):
+    """Characters, who talks to whom in this book, and terms: what a person decides before translating on."""
+    from lnab.glossary import edit
+    from lnab.translation.compact import grouped, lasting
+    record = next((b for b in rows(work / "library.db", "SELECT * FROM books WHERE book_id=?",
+                                   (validate_id(book_id),))), None)
+    if record is None:
+        raise ValueError(f"Unknown book: {book_id}")
+    series = work / "series" / (record["series_id"] or "-")
+    cards = [c for c in _entries(series / "characters.yaml") if not c.get("same_as")]
+    known = {c["id"] for c in cards}
+    paths = BookPaths(work, book_id)
+    jobs, talk, spoken = _jobs(paths), {}, {}
+    for unit in sorted(p.stem for p in paths.path("segments").glob("ch*.json")):
+        analysis = _result(paths, jobs, unit, "p2_analysis")
+        if not analysis:
+            continue
+        output = (_result(paths, jobs, unit, "p6_checks") or {}).get("output")
+        for hint in analysis["segments"]:
+            for qid, quote in hint.get("quote_attribution", {}).items():
+                a, b = quote.get("speaker"), quote.get("addressee")
+                if quote.get("type") != "speech" or a not in known:
+                    continue
+                spoken[a] = spoken.get(a, 0) + 1
+                if b not in known or a == b:
+                    continue
+                pair = talk.setdefault((a, b), {"lines": 0, "samples": []})
+                pair["lines"] += 1
+                text = isinstance(output, dict) and formatting.region(output.get(hint["id"], ""), {"tag": "q", "id": qid})
+                if text and len(formatting.plain(text)) > 12:
+                    pair["samples"].append({"id": hint["id"], "vi": formatting.plain(text).strip()[:200]})
+    decided = {}
+    for item in _entries(series / "address.yaml"):
+        if item.get("status") != "rejected" and {item["from_id"], item["to_id"]} <= known:
+            decided.setdefault((item["from_id"], item["to_id"]), []).append({
+                "id": item["id"], "self_term": item["self_term"], "other_term": item["other_term"],
+                "status": item.get("status", "proposed"), "condition": item.get("knowledge_condition", "any"),
+                "persona": item.get("persona_id") or None})
+    pairs = []
+    for key in {**talk, **decided}:
+        seen, address = talk.get(key, {"lines": 0, "samples": []}), decided.get(key, [])
+        address = [a for a in address if a["status"] == "approved"] or list(
+            {(a["self_term"], a["other_term"], a["condition"], a["persona"]): a for a in reversed(address)}.values())[::-1]
+        pairs.append({"from": key[0], "to": key[1], "lines": seen["lines"],
+                      "samples": telling(seen["samples"]),
+                      "address": address})
+    pairs.sort(key=lambda p: (any(a["status"] == "approved" for a in p["address"]), -p["lines"]))
+
+    def person(card):
+        facts = [f for f in card.get("facts", []) if f.get("status") != "rejected"]
+        def approved(field):
+            return next((f["value"] for f in facts if f["field"] == field and f.get("status") == "approved"), "")
+        label = card["label"]
+        aliases = dict.fromkeys(f["value"] for f in facts if f["field"] in {"name", "alias"} and f["value"] != label)
+        roles = grouped(lasting([{"status": "proposed", **f} for f in facts if f["field"] == "role"])).get("role", [])
+        return {"id": card["id"], "label": label, "status": card.get("status", "proposed"),
+                "kind": card.get("entity_kind", "person"), "lines": spoken.get(card["id"], 0),
+                "aliases": list(aliases)[:8], "roles": roles[:4], "narration": approved("narration_default"),
+                "inner_self": approved("inner_self")}
+    order = {"approved": 0, "proposed": 1, "rejected": 2}
+    characters = sorted(map(person, cards), key=lambda c: (order[c["status"]], -c["lines"], c["label"]))
+    glossary = edit.glossary(series)
+    return {"series": record["series_id"], "volume": record["volume"], "analyzed": bool(talk or spoken),
+            "characters": characters, "pairs": pairs, "glossary": glossary,
+            "terms": story_terms(series, book_id, glossary)}
+
+
 def run_report(work, run_id):
     folder = work / "runs" / validate_id(run_id)
     job = json.loads((folder / "job.json").read_text())

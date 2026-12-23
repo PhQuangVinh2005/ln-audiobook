@@ -542,6 +542,144 @@ function jobRow(job, run, open) {
 }
 
 /* ---------- settings ---------- */
+/* ---------- people, address and terms ---------- */
+const box = (value, label, props = {}) => {
+  const input = h("input", { type: "text", "aria-label": label, maxlength: "120", ...props });
+  input.value = value;
+  return input;
+};
+
+/** Opens the sentence where it stands in the chapter. */
+async function openSegment(id) {
+  state.number = Number(id.slice(1, 4));
+  state.chapter = null;
+  store.set("place", { library: state.library, book: state.bookId, number: state.number });
+  location.hash = "read";
+  for (let tries = 0; tries < 40 && !document.getElementById(id); tries++) await new Promise((r) => setTimeout(r, 100));
+  document.getElementById(id)?.scrollIntoView({ block: "center" });
+}
+
+async function renderPeople() {
+  if (!state.book) return view.replaceChildren(emptyLibrary());
+  let data = await api(`${base()}/people`);
+  const names = () => new Map(data.characters.map((c) => [c.id, c.label]));
+  const decide = async (path, body, method) => { data = await api(`${base()}/${path}`, { body, method }); };
+  const isApproved = (p) => p.address.some((a) => a.status === "approved");
+
+  /* Rows replace themselves after saving, so what is being typed in other rows stays. */
+  function pairRow(p) {
+    const label = `${names().get(p.from)} nói với ${names().get(p.to)}`;
+    const choices = p.address.length ? p.address : [{ self_term: "", other_term: "" }];
+    const best = choices[0], approved = best.status === "approved", conditional = approved && (best.persona || best.condition !== "any");
+    const list = `alt-${p.from}-${p.to}`;
+    const self = box(best.self_term, `${label}: tự xưng`, { list: `${list}-a`, placeholder: "tự xưng" });
+    const other = box(best.other_term, `${label}: gọi người kia`, { list: `${list}-b`, placeholder: "gọi người kia" });
+    const options = (id, key) => h("datalist", { id }, [...new Set(choices.map((a) => a[key]).filter(Boolean))].map((v) => h("option", { value: v })));
+    const refresh = () => row.replaceWith(pairRow(data.pairs.find((x) => x.from === p.from && x.to === p.to) || { ...p, address: [] }));
+    const save = async () => {
+      if (!self.value.trim() || !other.value.trim()) throw new Error("Điền cả hai cách gọi rồi duyệt");
+      await decide("address", { from_id: p.from, to_id: p.to, id: best.id || null, self_term: self.value, other_term: other.value });
+      refresh();
+      toast(`Đã chốt: ${label}, ${self.value.trim()} – ${other.value.trim()}. Áp dụng từ lần dịch sau.`);
+    };
+    const row = h("div", { class: "decision" },
+      h("div", {}, h("strong", {}, names().get(p.from), " → ", names().get(p.to)),
+        h("small", {}, [p.lines ? `${p.lines} câu thoại` : "", approved ? "" : p.address.length ? "máy đề xuất, chưa chốt" : "chưa chốt",
+          conditional ? "chỉ dùng trong hoàn cảnh riêng" : ""].filter(Boolean).join(" · "), approved && h("span", { class: "good" }, p.lines ? " · đã chốt" : "đã chốt")),
+        p.samples.length > 0 && h("details", { open: !approved }, h("summary", {}, "Bản dịch đang gọi thế này"),
+          p.samples.map((s) => h("p", { class: "sample" }, s.vi, " ", h("button", { type: "button", class: "plain", onclick: () => openSegment(s.id) }, "xem trong bài"))))),
+      h("form", { class: "choice", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").click(); } },
+        self, other, options(`${list}-a`, "self_term"), options(`${list}-b`, "other_term"),
+        act(approved ? "Lưu" : "Duyệt", save, { class: approved ? "" : "primary" }),
+        best.id && act(approved ? "Bỏ chốt" : "Loại", async () => {
+          await decide("address", { from_id: p.from, to_id: p.to, id: best.id, status: "rejected" });
+          refresh();
+          toast(approved ? "Đã bỏ chốt. Lần dịch sau model tự chọn." : "Đã loại đề xuất này.");
+        }, { class: "plain" })));
+    return row;
+  }
+
+  function addPair() {
+    const people = data.characters.filter((c) => c.status !== "rejected");
+    const pick = (label) => h("select", { "aria-label": label }, h("option", { value: "" }, label), people.map((c) => h("option", { value: c.id }, c.label)));
+    const from = pick("Người nói"), to = pick("Người nghe");
+    const self = box("", "Tự xưng", { placeholder: "tự xưng" }), other = box("", "Gọi người kia", { placeholder: "gọi người kia" });
+    return h("form", { class: "choice wide", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").click(); } }, from, to, self, other,
+      act("Thêm cặp", async () => {
+        if (!from.value || !to.value || from.value === to.value) throw new Error("Chọn hai người khác nhau");
+        await decide("address", { from_id: from.value, to_id: to.value, self_term: self.value, other_term: other.value });
+        await show();
+        toast("Đã chốt cặp này. Áp dụng từ lần dịch sau.");
+      }));
+  }
+
+  function personRow(c) {
+    const narration = box(c.narration, `Lời kể gọi ${c.label} là`, { placeholder: "cậu, cô, anh…" });
+    const inner = box(c.inner_self, `${c.label} tự xưng khi nghĩ`, { placeholder: "mình" });
+    const send = async (body, message) => {
+      await decide(`characters/${encodeURIComponent(c.id)}`, body);
+      row.replaceWith(personRow(data.characters.find((x) => x.id === c.id)));
+      toast(message);
+    };
+    const words = c.kind === "person" && c.status !== "rejected";
+    const row = h("div", { class: "decision" },
+      h("div", {}, h("strong", {}, c.label), h("small", {}, [c.lines ? `${c.lines} câu thoại` : "", { persona: "thân phận khác", group: "nhóm" }[c.kind],
+        c.aliases.length ? `còn gọi: ${c.aliases.join(", ")}` : ""].filter(Boolean).join(" · ")),
+      c.roles.length > 0 && h("p", { class: "sample" }, c.roles.join("; "))),
+      h("form", { class: "choice", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").click(); } },
+        words && h("label", {}, "Lời kể gọi là", narration), words && h("label", {}, "Khi nghĩ tự xưng", inner),
+        c.status === "rejected" ? act("Lấy lại", () => send({ status: "proposed" }, "Đã đưa lại vào danh sách."))
+          : act(c.status === "approved" ? "Lưu" : "Duyệt", () => send({ status: "approved", ...(words ? { narration: narration.value, inner_self: inner.value } : {}) },
+            `Đã lưu ${c.label}. Áp dụng từ lần dịch sau.`), { class: c.status === "approved" ? "" : "primary" }),
+        c.status !== "rejected" && act("Loại", async () => {
+          if (!await ask(`Loại ${c.label}?`, h("p", {}, "Lần dịch sau sẽ không dùng nhân vật này nữa, kể cả xưng hô đã chốt với người này. Lấy lại được ở cuối danh sách."), "Loại")) return;
+          await send({ status: "rejected" }, `Đã loại ${c.label}.`);
+        }, { class: "plain" })));
+    return row;
+  }
+
+  function termRow(en, vi, renderings) {
+    const value = box(vi, `Cách dịch ${en}`, { class: "long" });
+    const row = h("div", { class: "decision" },
+      h("div", {}, h("strong", {}, en), renderings && h("small", {}, `Đang dịch: ${renderings.map(([v, n]) => `${v} (${n})`).join(", ")}`)),
+      h("form", { class: "choice", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").click(); } }, value,
+        act(renderings ? "Chốt" : "Lưu", async () => {
+          const known = data.glossary.find((g) => g.source.includes(en));
+          await decide("glossary", { source: known ? known.source : [en], vi: value.value });
+          if (renderings) await show(); else toast("Đã lưu. Áp dụng từ lần dịch sau.");
+        }), !renderings && act("Xoá", async () => { await decide("glossary", { source: en }, "DELETE"); await show(); }, { class: "plain" })));
+    return row;
+  }
+
+  function addTerm() {
+    const en = box("", "Tiếng Anh", { placeholder: "tiếng Anh" }), vi = box("", "Tiếng Việt", { class: "long", placeholder: "cách dịch, hoặc giữ tiếng Anh" });
+    return h("form", { class: "choice wide", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").click(); } }, en, vi,
+      act("Thêm thuật ngữ", async () => {
+        if (!en.value.trim() || !vi.value.trim()) throw new Error("Điền cả tiếng Anh và cách dịch");
+        await decide("glossary", { source: [en.value], vi: vi.value });
+        await show();
+      }));
+  }
+
+  const more = (label, rows) => rows.length > 0 && h("details", {}, h("summary", {}, `${label} (${rows.length})`), rows);
+  const open = data.pairs.filter((p) => !isApproved(p) && p.lines), settled = data.pairs.filter(isApproved);
+  const silent = data.pairs.filter((p) => !isApproved(p) && !p.lines);
+  const main = data.characters.filter((c) => c.status === "approved" || (c.status === "proposed" && c.lines));
+  const minor = data.characters.filter((c) => c.status === "proposed" && !c.lines), out = data.characters.filter((c) => c.status === "rejected");
+  view.replaceChildren(h("div", { class: "make people" },
+    h("section", {}, h("h1", {}, "Nhân vật và cách gọi"),
+      h("p", { class: "state" }, "Những gì chốt ở đây được dùng từ lần dịch sau, cho cả bộ. Chương đã dịch không tự đổi.")),
+    h("section", {}, h("h2", {}, "Ai gọi ai thế nào"),
+      !data.analyzed && h("p", { class: "state" }, "Chưa có chương nào của tập này được phân tích, nên chưa biết ai nói với ai. Dịch một chương trước, rồi quay lại đây."),
+      open.length > 0 && h("p", { class: "warn" }, `${open.length} cặp có thoại nhưng chưa chốt cách gọi.`),
+      h("div", {}, open.map(pairRow)), more("Đã chốt", settled.map(pairRow)), more("Máy đề xuất, chưa thấy nói chuyện trực tiếp", silent.map(pairRow)), addPair()),
+    h("section", {}, h("h2", {}, "Nhân vật"), h("div", {}, main.map(personRow)), more("Nhân vật khác máy tìm thấy", minor.map(personRow)), more("Đã loại", out.map(personRow))),
+    h("section", {}, h("h2", {}, "Thuật ngữ"),
+      h("p", { class: "state" }, "Bản dịch phải dùng đúng cách dịch đã chốt. Muốn giữ tiếng Anh thì điền lại y tiếng Anh."),
+      h("div", {}, data.glossary.map((g) => termRow(g.source[0], g.vi))), addTerm(),
+      more("Từ bản dịch đang dùng, chưa chốt", data.terms.map((t) => termRow(t.en, t.renderings[0][0], t.renderings))))));
+}
+
 const APPLIES = { export: "Xuất lại audio là áp dụng, không phải đọc lại.", tts: "Phải đọc lại các chương đã có audio.", text: "Áp dụng cho lần dịch sau." };
 const pending = new Map();
 const previewAudio = new Audio();
@@ -700,6 +838,7 @@ async function show(before) {
   try {
     if (before) await before();
     if (state.view === "read") { if (!state.chapter && state.book) await loadChapter(); renderRead(); }
+    if (state.view === "people") await renderPeople();
     if (state.view === "make") await renderMake();
     if (state.view === "settings") await renderSettings();
   } catch (error) {
@@ -709,7 +848,7 @@ async function show(before) {
 }
 
 function route() {
-  state.view = ["read", "make", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "read";
+  state.view = ["read", "people", "make", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "read";
   document.querySelectorAll("nav a").forEach((a) => a.dataset.view === state.view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   previewAudio.pause();
   scrollTo(0, 0);

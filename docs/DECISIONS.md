@@ -2810,3 +2810,17 @@ equal. The first chapter of the next volume took over the earlier volume's group
 names. Cost there was 5% higher. Remaining weakness: the majority rendering may be a poor
 one and then persists; fix it in the glossary. The name and nested-term rules were settled
 after the last API run and are covered by tests only.
+
+## People screen and hand edits (2026-12-23)
+
+- **People screen:** characters, address pairs and glossary are decided in the UI. Everything
+  shown comes from the book's own analysis, translation and term memory; no name, pair or term
+  is in the code. Approved pairs are policy for later translation, checked by P6, which allows
+  omitted pronouns and one repair; text is never replaced by code. One entry is rewritten per
+  decision (`glossary/edit.py`): other bytes and notes stay, the previous file is archived, and an
+  entry with a note inside is left for editing by hand.
+- One approved form per direction and knowledge condition, for the whole series. A change of
+  address from a given chapter on is not supported yet.
+- **Approving a hand-edited chapter** no longer marks later P2–P7 chapters STALE: they continue
+  from the saved translation, never from edited text. Older single-pass translations keep the rule.
+- The page offers to replace the text only when a newer translation exists.

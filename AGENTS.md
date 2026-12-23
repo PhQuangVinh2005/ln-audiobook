@@ -3,7 +3,7 @@
 Latest authorization (2026-12-22): **local web UI (`lnab ui`) and DeepSeek baseline**, see the
 last entry of docs/DECISIONS.md. Supersedes "No UI" and the local-Qwen default below.
 Smaller P2/P4 prompts, pair hints, P5 off by default, and long-story memory (terms, volume
-change, capped unapproved facts) were authorized on 2026-12-23.
+change, capped unapproved facts) and the UI people screen were authorized on 2026-12-23.
 Other prompt/model changes, OCR and further paid translation wait for a new user request.
 
 Latest authorization: **T2b persistent SecretStore + isolated Piper/FPT smoke**.

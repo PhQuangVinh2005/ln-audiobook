@@ -91,6 +91,10 @@ lnab ui                 # http://127.0.0.1:8765, this machine only
 
 - **Đọc và nghe:** English and Vietnamese side by side, word highlight that follows
   the audio, in-place edits, comparison with another library, approval, sentence speed.
+- **Nhân vật:** who addresses whom and how, taken from the analyzed chapters and shown with
+  translated lines; approve, change or reject characters, forms of address and glossary terms.
+  Decisions are written into the private series files, apply to later translation, and are
+  refused while a translation runs.
 - **Sản xuất:** translate and make audio for chosen chapters, progress, cost, pause/resume.
   API models need consent and a cost cap before anything is queued.
 - **Cài đặt:** voice, reading speed, pauses, loudness, subtitle length, model per role, API keys.
