@@ -2819,6 +2819,8 @@ after the last API run and are covered by tests only.
   omitted pronouns and one repair; text is never replaced by code. One entry is rewritten per
   decision (`glossary/edit.py`): other bytes and notes stay, the previous file is archived, and an
   entry with a note inside is left for editing by hand.
+- Only undecided pairs with at least five lines in the volume ask for a decision. Rarer pairs are
+  listed closed and translated from context; they can still be settled by hand.
 - One approved form per direction and knowledge condition, for the whole series. A change of
   address from a given chapter on is not supported yet.
 - **Approving a hand-edited chapter** no longer marks later P2–P7 chapters STALE: they continue

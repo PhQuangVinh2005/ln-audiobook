@@ -16,6 +16,7 @@ from lnab.translation import formatting
 TEXT_STAGES = ("p2_analysis", "p4_draft", "p5_refine", "p6_checks", "p7_memory")
 MAIN = "main"
 WHOLE_BOOK_STAGES = ("e1_extract", "e1_merge", "e1_consolidate")
+ASK_FROM_LINES = 5  # Fewer lines in a volume say too little to settle how two people talk; context decides.
 
 
 def rows(path, sql, values=()):
@@ -370,8 +371,8 @@ def people(work, book_id):
         address = [a for a in address if a["status"] == "approved"] or list(
             {(a["self_term"], a["other_term"], a["condition"], a["persona"]): a for a in reversed(address)}.values())[::-1]
         pairs.append({"from": key[0], "to": key[1], "lines": seen["lines"],
-                      "samples": telling(seen["samples"]),
-                      "address": address})
+                      "samples": telling(seen["samples"]), "address": address,
+                      "ask": seen["lines"] >= ASK_FROM_LINES and all(a["status"] != "approved" for a in address)})
     pairs.sort(key=lambda p: (any(a["status"] == "approved" for a in p["address"]), -p["lines"]))
 
     def person(card):

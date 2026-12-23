@@ -662,8 +662,8 @@ async function renderPeople() {
   }
 
   const more = (label, rows) => rows.length > 0 && h("details", {}, h("summary", {}, `${label} (${rows.length})`), rows);
-  const open = data.pairs.filter((p) => !isApproved(p) && p.lines), settled = data.pairs.filter(isApproved);
-  const silent = data.pairs.filter((p) => !isApproved(p) && !p.lines);
+  const open = data.pairs.filter((p) => p.ask), settled = data.pairs.filter(isApproved);
+  const few = data.pairs.filter((p) => !isApproved(p) && !p.ask && p.lines), silent = data.pairs.filter((p) => !isApproved(p) && !p.lines);
   const main = data.characters.filter((c) => c.status === "approved" || (c.status === "proposed" && c.lines));
   const minor = data.characters.filter((c) => c.status === "proposed" && !c.lines), out = data.characters.filter((c) => c.status === "rejected");
   view.replaceChildren(h("div", { class: "make people" },
@@ -671,8 +671,9 @@ async function renderPeople() {
       h("p", { class: "state" }, "Những gì chốt ở đây được dùng từ lần dịch sau, cho cả bộ. Chương đã dịch không tự đổi.")),
     h("section", {}, h("h2", {}, "Ai gọi ai thế nào"),
       !data.analyzed && h("p", { class: "state" }, "Chưa có chương nào của tập này được phân tích, nên chưa biết ai nói với ai. Dịch một chương trước, rồi quay lại đây."),
-      open.length > 0 && h("p", { class: "warn" }, `${open.length} cặp có thoại nhưng chưa chốt cách gọi.`),
-      h("div", {}, open.map(pairRow)), more("Đã chốt", settled.map(pairRow)), more("Máy đề xuất, chưa thấy nói chuyện trực tiếp", silent.map(pairRow)), addPair()),
+      open.length > 0 && h("p", { class: "warn" }, `${open.length} cặp nói chuyện nhiều nhưng chưa chốt cách gọi.`),
+      h("div", {}, open.map(pairRow)), more("Đã chốt", settled.map(pairRow)),
+      more("Ít thoại, bản dịch tự chọn theo ngữ cảnh, không cần chốt", few.map(pairRow)), more("Máy đề xuất, chưa thấy nói chuyện trực tiếp", silent.map(pairRow)), addPair()),
     h("section", {}, h("h2", {}, "Nhân vật"), h("div", {}, main.map(personRow)), more("Nhân vật khác máy tìm thấy", minor.map(personRow)), more("Đã loại", out.map(personRow))),
     h("section", {}, h("h2", {}, "Thuật ngữ"),
       h("p", { class: "state" }, "Bản dịch phải dùng đúng cách dịch đã chốt. Muốn giữ tiếng Anh thì điền lại y tiếng Anh."),

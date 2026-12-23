@@ -167,6 +167,20 @@ def test_decisions_do_not_disturb_translated_or_approved_chapters(page):
     assert after["approved"] and after["revision"] == shown["revision"]
 
 
+@pytest.mark.parametrize("extra, ask", [(0, True), (1, False)])
+def test_only_undecided_pairs_with_enough_lines_ask_for_a_decision(page, monkeypatch, extra, ask):
+    def shown():
+        pairs = page.get("/api/main/books/school/people").json()["pairs"]
+        return next(p for p in pairs if (p["from"], p["to"]) == key)
+    first = next(p for p in page.get("/api/main/books/school/people").json()["pairs"] if p["lines"])
+    key = first["from"], first["to"]
+    monkeypatch.setattr(library, "ASK_FROM_LINES", first["lines"] + extra, raising=False)
+    assert shown().get("ask") is ask
+    page.post("/api/main/books/school/address", json={"from_id": key[0], "to_id": key[1], "self_term": "em",
+                                                      "other_term": "thầy"})
+    assert shown().get("ask") is False
+
+
 def test_repeated_proposals_are_shown_once_and_not_beside_a_decision(page):
     s, root, work, ctx = page.parts
     path = work / "series/school-series/address.yaml"
