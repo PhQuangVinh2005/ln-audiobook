@@ -11,7 +11,7 @@ def admit_desktop(snapshot, ignore_pids=()):
     desktop = {"/usr/libexec/gnome-remote-desktop-daemon", "/usr/bin/gnome-shell",
                "/usr/bin/Xwayland", "/usr/bin/ptyxis", "/usr/bin/gnome-terminal-server",
                "/usr/bin/konsole", "/usr/bin/alacritty", "/usr/bin/kitty",
-               "/usr/bin/kwin_wayland", "/usr/bin/kwin_x11"}
+               "/usr/bin/kwin_wayland", "/usr/bin/kwin_x11", "/usr/bin/nautilus"}
     for line in snapshot["compute_processes"].splitlines():
         fields = line.split(",")
         if len(fields) != 2 or not fields[0].strip().isdigit():

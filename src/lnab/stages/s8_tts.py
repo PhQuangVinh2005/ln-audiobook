@@ -9,6 +9,7 @@ from lnab.audio.checks import inspect_audio
 from lnab.cache import CacheIdentity, StaleWork
 from lnab.models import StageResult
 from lnab.revisions import require_approval
+from lnab.services.audition_engines import SHORT_LINE, is_short_line
 from lnab.services.tts_adapters import require_engine, tts_identity, tts_session
 from lnab.services.voices import configured_voice
 from lnab.storage import file_hash
@@ -48,9 +49,9 @@ def chunk_identity(ctx, chunk, *, resolved=None, stage_version=STAGE_VERSION):
         "name_mode": voice.get("name_mode"),
         "response_format": synthesis.get("response_format"),
     }
-    text = chunk.get("tts_text")
-    if text is None:
-        text = chunk.get("text", "")
+    text = _tts_text(chunk)
+    if resolved.get("engine") == "f5" and is_short_line(text):
+        cache_settings["short_line"] = SHORT_LINE  # Only these lines are timed by this rule.
     return CacheIdentity(
         stage_version,
         model,
@@ -67,7 +68,7 @@ def chapter_identity(ctx, manifest):
     resolved = tts_identity(ctx.settings, ctx.root)
     identities = {chunk["id"]: chunk_identity(ctx, chunk, resolved=resolved)
                   for chunk in manifest["chunks"]
-                  if chunk.get("tts_text", chunk.get("text", ""))}
+                  if _speakable(chunk)}
     exemplar = next(iter(identities.values()), None)
     identity = CacheIdentity(
         STAGE_VERSION,
@@ -109,6 +110,11 @@ def _tts_text(chunk):
     return chunk.get("text", "") if text is None else text
 
 
+def _speakable(chunk):
+    """A line of punctuation only is a silence; a voice model would turn it into a noise."""
+    return any(c.isalnum() for c in _tts_text(chunk))
+
+
 def synthesize_chapter(ctx, number, *, explicit=False, adapter=None, get_adapter=None):
     require_voice(ctx.settings.tts)
     require_engine(ctx.settings.tts)
@@ -146,7 +152,7 @@ def synthesize_chapter(ctx, number, *, explicit=False, adapter=None, get_adapter
             for chunk in manifest["chunks"]:
                 ctx.cancel_check()
                 text = _tts_text(chunk)
-                if not text:
+                if not _speakable(chunk):
                     audio.append(chunk | {"path": None, "seconds": 0, "inference_seconds": 0,
                                           "cache_hit": True})
                     ctx.state.progress(unit, "tts", {"chunks_done": len(audio),

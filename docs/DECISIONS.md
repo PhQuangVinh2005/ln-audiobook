@@ -2826,3 +2826,20 @@ after the last API run and are covered by tests only.
 - **Approving a hand-edited chapter** no longer marks later P2–P7 chapters STALE: they continue
   from the saved translation, never from edited text. Older single-pass translations keep the rule.
 - The page offers to replace the text only when a newer translation exists.
+
+## Very short spoken lines (2026-12-24)
+
+- Upstream F5 gives a line time by its UTF-8 bytes and slows it only below ten bytes. Curly
+  quotes take three bytes each, so a quoted one-word line crossed that limit and got about a
+  third of the time of a slightly shorter one: too little to say a word.
+- Lines under 20 letters now get at least 0.8 s plus 0.04 s per letter, and lose their
+  quotation marks before synthesis. Silence at the edges is still trimmed at assembly. Longer
+  lines keep the upstream rule, their text and their cached audio.
+- The rule is part of the cache identity of those lines only, so a finished chapter becomes
+  STALE and, on request, re-reads just them.
+- A line of punctuation only is a silence and is no longer sent to the voice model.
+- Measured on 194 private short lines with two seeds, transcribed with the same small ASR
+  model: renderings with at least half the characters wrong fell from 157 to 108 of 388. Sound
+  effects, stutters and interjections make up much of the rest; that ASR is weak on them, so
+  a listener decides.
+- The GPU guard also accepts the GNOME file manager as a desktop program.

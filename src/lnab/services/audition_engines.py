@@ -24,6 +24,33 @@ def f5_duration_frames(samples, rate, transcript, text, speed):
                            len(text.encode("utf-8")) / effective_speed)
 
 
+# Upstream F5 gives a line time by its UTF-8 bytes, which leaves a one- or two-word line no room
+# to start and finish a word. Below this many letters a line gets a fixed base as well.
+SHORT_LINE = {"below_letters": 20, "base_s": .8, "per_letter_s": .04}
+QUOTES = str.maketrans("", "", "“”‘\"«»")
+
+
+def is_short_line(text):
+    return sum(c.isalpha() for c in text) < SHORT_LINE["below_letters"]
+
+
+def f5_plan(samples, rate, transcript, text, speed):
+    """The text given to F5 and its total frames, reference included.
+
+    Quotation marks are silent but cost time and disturb short lines, so those lose them.
+    Longer lines keep the upstream rule, and with it their existing audio.
+    """
+    total = f5_duration_frames(samples, rate, transcript, text, speed)
+    if not is_short_line(text):
+        return text, total
+    text = text.translate(QUOTES).strip() or text
+    letters = sum(c.isalpha() for c in text)
+    reference = int(samples * 24000 / rate) // 256
+    natural = reference / len(transcript.encode("utf-8")) * len(text.encode("utf-8"))
+    floor = (SHORT_LINE["base_s"] + SHORT_LINE["per_letter_s"] * letters) * 24000 / 256
+    return text, reference + round(max(natural, floor) / speed)
+
+
 class VieNeuEngine:
     def __init__(self, config):
         from vieneu import Vieneu
@@ -82,7 +109,8 @@ class F5Engine:
         transcript = transcript.rstrip() + (" " if transcript.rstrip().endswith(".") else ". ")
         import inspect
         cap = inspect.signature(self.model.sample).parameters["max_duration"].default
-        if f5_duration_frames(audio[0].shape[-1], audio[1], transcript, text, self.config["speed"]) > cap:
+        text, frames = f5_plan(audio[0].shape[-1], audio[1], transcript, text, self.config["speed"])
+        if frames > cap:
             raise ValueError("F5 duration would exceed its cap; do not silently truncate")
         # One external chunk per call, avoiding the upstream byte-based re-chunker.
         # Do not use API.infer(seed=...): this checkout fails to assign self.seed.
@@ -90,7 +118,9 @@ class F5Engine:
             audio, transcript, [text], self.model, self.vocoder, progress=None,
             cross_fade_duration=0, nfe_step=self.config["nfe"], cfg_strength=self.config["cfg"],
             speed=self.config["speed"], sway_sampling_coef=self.config["sway"],
-            target_rms=self.config["target_rms"], device="cuda"))
+            target_rms=self.config["target_rms"], device="cuda",
+            # Half a frame up, because upstream truncates seconds back to frames.
+            fix_duration=(frames + .5) * 256 / 24000 if is_short_line(text) else None))
         return Render(samples, rate)
 
 

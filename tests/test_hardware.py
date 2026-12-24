@@ -13,7 +13,7 @@ def fake_process(monkeypatch, executable):
 
 
 @pytest.mark.parametrize("executable", ["/opt/google/chrome/chrome", "/usr/bin/gnome-shell",
-    "/usr/libexec/gnome-remote-desktop-daemon", "/usr/bin/ptyxis"])
+    "/usr/libexec/gnome-remote-desktop-daemon", "/usr/bin/ptyxis", "/usr/bin/nautilus"])
 def test_desktop_has_no_fixed_memory_ceiling(monkeypatch, executable):
     fake_process(monkeypatch, executable)
     assert hardware.admit_desktop({"gpus": [{"used_mib": 5000}], "compute_processes": "123, 4000"})
